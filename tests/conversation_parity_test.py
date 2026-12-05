@@ -3,6 +3,7 @@
 import codecs, fcntl, http.server, json, os, pty, select, struct, subprocess, sys, tempfile, termios, threading, time
 from pathlib import Path
 from rapid_resize_test import Screen
+from nubols_home import write_config
 binary=str(Path(sys.argv[1]).resolve())
 class Provider(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args):pass
@@ -18,7 +19,7 @@ for enabled in (False,True):
         root=Path(directory);state=root/'state';(state/'chats').mkdir(parents=True)
         server=http.server.ThreadingHTTPServer(('127.0.0.1',0),Provider);server.calls=0
         threading.Thread(target=server.serve_forever,daemon=True).start()
-        (state/'config.json').write_text(json.dumps({'provider':'mock','model':'mock','url':f'http://127.0.0.1:{server.server_port}/agent','conversation_screen':enabled}))
+        write_config(state / 'config.json', json.dumps({'provider':'mock','model':'mock','url':f'http://127.0.0.1:{server.server_port}/agent','conversation_screen':enabled}))
         (state/'chats/parity.json').write_text(json.dumps([{'role':'user','content':'SEED'},{'role':'assistant','content':'SEED_REPLY'}]))
         (state/'chats/parity.session').write_text(json.dumps({'cwd':directory,'project_root':directory,'workspace_root':directory}))
         env={k:v for k,v in os.environ.items() if not k.startswith(('NUBOLS_','LINENOISE_'))};env.update(HOME=directory,TERM='xterm-256color')

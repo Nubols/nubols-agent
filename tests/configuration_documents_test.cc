@@ -248,17 +248,18 @@ int main() {
     for (int writer = 0; writer < 4; ++writer)
         require(shared_content.find("field-" + std::to_string(writer) + "=20\n") != std::string::npos,
                 "disjoint concurrent file-tool updates retained");
-    // The Default agent shares model, effort and security with /config.
+    // The Default agent is an ordinary profile: its settings stay in agents/default.md.
     const auto default_doc = read_configuration_document("agents", "Default");
-    save_configuration_document("agents", "Default", "---\nreasoning_effort: high\nsecurity_mode: full\n---\nBe brief.\n",
-                                default_doc.revision);
+    const auto saved_default = save_configuration_document(
+        "agents", "Default", "---\nreasoning_effort: high\nsecurity_mode: full\n---\nBe brief.\n", default_doc.revision);
     const auto global = load_config();
-    require(global.value("reasoning_effort", "") == "high" && global.value("security_mode", "") == "full",
-            "saving the Default agent's effort and security changes the global defaults");
+    require(!global.contains("reasoning_effort") && !global.contains("security_mode") &&
+                saved_default.path.find("/agents/default.md") != std::string::npos,
+            "saving the Default agent writes agents/default.md, not config.json");
     const auto shared_default = capabilities(root.string())->default_agent;
-    require(shared_default && !shared_default->reasoning_effort && !shared_default->security_mode &&
+    require(shared_default && shared_default->reasoning_effort == "high" && shared_default->security_mode == SecurityMode::Full &&
                 shared_default->prompt.find("Be brief.") != std::string::npos,
-            "the Default agent file never overrides the global defaults");
+            "the Default agent file supplies effort, security and prompt");
     std::filesystem::remove_all(root);
     std::cout << "configuration document persistence tests passed\n";
 }

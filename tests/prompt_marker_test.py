@@ -3,6 +3,7 @@
 and unchanged in default mode."""
 import fcntl, json, os, pty, select, struct, subprocess, sys, tempfile, termios, time
 from pathlib import Path
+from nubols_home import write_config
 
 binary = str(Path(sys.argv[1]).resolve())
 
@@ -11,7 +12,7 @@ def prompt_bytes(mode):
     with tempfile.TemporaryDirectory(prefix='nubols-prompt-') as directory:
         state = Path(directory) / 'state'
         state.mkdir()
-        (state / 'config.json').write_text(json.dumps({'model': 'mock-model', 'provider': 'mock',
+        write_config(state / 'config.json', json.dumps({'model': 'mock-model', 'provider': 'mock',
                                                         'url': 'http://127.0.0.1:1/agent'}))
         env = {k: v for k, v in os.environ.items() if not k.startswith('NUBOLS_')}
         env.update(HOME=directory, TERM='xterm-256color', NUBOLS_MODELS_FETCH='0', NUBOLS_MODELS_PREFETCH='0')

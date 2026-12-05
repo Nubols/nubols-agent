@@ -13,6 +13,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from nubols_home import write_config
 
 requests = []
 quota_requests = []
@@ -76,10 +77,10 @@ with tempfile.TemporaryDirectory(prefix='nubols-inherited-route-') as directory:
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]
-    (state / 'config.json').write_text(json.dumps({'port': port, 'http_token': 'route-test',
+    write_config(state / 'config.json', json.dumps({'port': port, 'http_token': 'route-test',
                                                  'model': 'opencode-go/deepseek-v4-pro'}))
-    # Default's model is the global one (/config); its file sets the rest.
-    (state / 'default-agent.md').write_text('---\ntools: {}\n---\nReply briefly.\n')
+    # The Default agent carries the model; config.json only the runtime settings.
+    (state / 'agents' / 'default.md').write_text('---\nmodel: opencode-go/deepseek-v4-pro\ntools: {}\n---\nReply briefly.\n')
     env = {k:v for k,v in os.environ.items() if not k.startswith('NUBOLS_')}
     env.update(NUBOLS_OPENCODE_GO_BASE_URL=f'http://127.0.0.1:{provider.server_port}/v1', NUBOLS_OPENCODE_GO_API_KEY='test-only')
     with (root / 'runtime.log').open('w') as log:

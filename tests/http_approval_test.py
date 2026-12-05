@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+from nubols_home import write_config
 
 class Provider(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_): pass
@@ -50,7 +51,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-http-approval-') as directory:
     config = {'port': port, 'http_token': 'approval-test', 'provider': 'openai',
               'model': 'fixture', 'url': f'http://127.0.0.1:{provider.server_port}/v1/chat/completions',
               'api_key': 'test-only', 'auto_summarize': False}
-    (state / 'config.json').write_text(json.dumps(config))
+    write_config(state / 'config.json', json.dumps(config))
     (state / 'agents/ask.md').write_text('---\ntools:\n  bash: ask\n  edit_file: ask\n---\nUse the requested tools.\n')
     env = {k:v for k,v in os.environ.items() if not k.startswith('NUBOLS_')}
     base = f'http://127.0.0.1:{port}'

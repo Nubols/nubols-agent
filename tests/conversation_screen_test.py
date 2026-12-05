@@ -3,6 +3,7 @@
 import codecs, fcntl, http.server, json, os, pty, re, select, struct, subprocess, sys, tempfile, termios, threading, time
 from pathlib import Path
 from rapid_resize_test import Screen
+from nubols_home import write_config
 class Provider(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_): pass
     def do_POST(self):
@@ -18,7 +19,7 @@ for enabled in ([False,True]*3 if profile else [True]):
         root=Path(directory); state=root/'state'; (state/'chats').mkdir(parents=True)
         server=http.server.ThreadingHTTPServer(('127.0.0.1',0),Provider)
         threading.Thread(target=server.serve_forever,daemon=True).start()
-        (state/'config.json').write_text(json.dumps({'provider':'mock','model':'mock','url':f'http://127.0.0.1:{server.server_port}/agent','conversation_screen':enabled}))
+        write_config(state / 'config.json', json.dumps({'provider':'mock','model':'mock','url':f'http://127.0.0.1:{server.server_port}/agent','conversation_screen':enabled}))
         seed=[]
         for i in range(60): seed += [{'role':'user','content':f'SEED_{i}'},{'role':'assistant','content':f'SEED_REPLY_{i}\n' + 'some representative saved conversation text\n'*12}]
         (state/'chats/profile.json').write_text(json.dumps(seed))
