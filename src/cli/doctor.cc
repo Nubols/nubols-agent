@@ -3,6 +3,7 @@
 #include "auth/api_key_store.hpp"
 #include "auth/codex_auth.hpp"
 #include "auth/firecrawl_auth.hpp"
+#include "config/agent_md.hpp"
 #include "config/config.hpp"
 #include "platform/process.hpp"
 #include "platform/sandbox.hpp"
@@ -144,11 +145,17 @@ std::vector<DoctorCheck> run_doctor_checks() {
 
     // Active model.
     const std::string provider_source = config_value_source("provider");
-    const std::string model_source = env("NUBOLS_MODEL").empty() ? config_value_source("model") : "NUBOLS_MODEL";
+    const auto default_profile = load_default_agent_file();
+    const std::string model_source = !env("NUBOLS_MODEL").empty() ? "NUBOLS_MODEL"
+                                     : default_profile          ? default_profile->source_file
+                                                                : "";
     if (active_model.empty())
-        add("Model", "Default model", "warn", "none chosen; pick one with /models");
+        add("Model", "Default model", "warn",
+            "none chosen; set model: on the Default agent (" + nebula_dir() + "/agents/default.md) or pick one with /models");
     else
         add("Model", "Default model", "ok", active_model + (model_source.empty() ? "" : " (from " + model_source + ")"));
+    if (const auto leftovers = config_leftover_agent_settings_message(); !leftovers.empty())
+        add("Model", "Old settings", "warn", leftovers);
     add("Model", "Provider", active_provider.empty() ? "warn" : "ok",
         active_provider.empty() ? "none configured"
                                 : active_provider + (provider_source.empty() ? "" : " (from " + provider_source + ")"));

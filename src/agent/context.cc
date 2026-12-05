@@ -63,7 +63,9 @@ static ContextLimits context_limits(const std::string& chat_name) {
         limits.limit_source = "config";
     }
     limits.auto_summarize = cfg.value("auto_summarize", true);
-    int output = cfg.value("max_tokens", 16384);
+    int output = 16384;
+    if (const auto profile = load_default_agent_file(session ? session->cwd : ""); profile && profile->max_tokens)
+        output = *profile->max_tokens;
     if (session && session->agent) {
         if (session->agent->context_limit) {
             limits.display = *session->agent->context_limit;

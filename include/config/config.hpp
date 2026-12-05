@@ -3,6 +3,8 @@
 #include "json.hpp"
 #include <functional>
 #include <string>
+#include <utility>
+#include <vector>
 
 using json = nlohmann::json;
 
@@ -18,10 +20,6 @@ using json = nlohmann::json;
 //  url          (string)   Backend endpoint.
 //                          Default: "http://localhost:8000/agent"
 //                          Env override: NUBOLS_URL
-//
-//  model        (string)   Model name passed to the backend.
-//                          Default: "" (backend decides)
-//                          Env override: NUBOLS_MODEL
 //
 //  api_key      (string)   API key sent in the Authorization header.
 //                          Default: "" (unauthenticated)
@@ -83,7 +81,21 @@ void save_config(const json& cfg);
 // cache mutex, then writes the result to ~/.nubols/config.json.
 void update_config(const std::function<void(json&)>& mutate);
 
+// Agent settings (model, reasoning effort, security mode, generation) belong to
+// agent profiles; load_config() never returns them. The Default agent
+// (agents/default.md, else the built-in profile) supplies the inherited values.
+const std::vector<const char*>& agent_setting_keys();
+// load_config() plus the Default agent's model and generation settings, the
+// base that provider requests apply session/agent overrides on.
+json config_with_default_agent();
+// Leftover agent keys in config.json layers and old default-agent.md files
+// (key empty), as {path, key}. Reported by startup and `nubols doctor`.
+std::vector<std::pair<std::string, std::string>> config_leftover_agent_settings();
+// One user-facing warning for the leftovers above; empty when there are none.
+std::string config_leftover_agent_settings_message();
+
 // Convenience accessors (also check env vars — see above).
+// config_get_model(): NUBOLS_MODEL, else the Default agent's model.
 std::string config_get_url();
 std::string config_get_model();
 std::string config_get_api_key();
