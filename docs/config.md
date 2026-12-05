@@ -29,7 +29,12 @@ These options are organization-neutral. Local use needs no Nubols account,
 but HTTP clients, including desktop hosts, still authenticate with the runtime
 bearer token. Cloud organization identity remains outside the binary.
 
-The agent is configured with `config.json` files placed inside `.nubols/` directories.
+Runtime and installation settings live in `config.json` files placed inside
+`.nubols/` directories: provider credentials and endpoints, server, paths,
+hooks/MCP and command rules. Model, reasoning effort, security mode, thinking
+and generation settings belong to an [agent profile](agents.md); the ones every
+chat inherits come from the Default agent, `.nubols/agents/default.md`
+(see [Default agent](agents.md#default-agent)).
 
 ## Where to put config.json
 
@@ -63,25 +68,22 @@ through to the outer config.
 | `api_key` | string | `""` | API key sent as `Authorization: Bearer <key>`. Can be a literal value or a `"$ENV_VAR"` reference (e.g. `"$OPENAI_API_KEY"`). |
 | `opencode_go_api_key` | string | `""` | OpenCode Go key. `NUBOLS_OPENCODE_GO_API_KEY` takes precedence; `api_key` remains the fallback. |
 | `providers.<id>.api_key` | string | `""` | Provider-scoped personal key for custom provider packs. Environment references such as `"$MY_KEY"` are supported. |
-| `model` | string | `""` | Model identifier, passed as-is to the API (e.g. `"gpt-4o"`, `"claude-3-5-sonnet-20241022"`). |
 
-### Generation
+### Model, generation and security (on the agent)
+
+`model`, `reasoning_effort`, `security_mode`, `thinking`, `temperature` and
+`max_tokens` are [agent fields](agents.md#frontmatter-fields). Set the defaults
+on the Default agent (`.nubols/agents/default.md`, or `/models`, `/effort` and
+`/config`). `NUBOLS_MODEL` still overrides the Default model for one process.
+
+`config.json` no longer reads these keys. Older homes that still have them (or
+a `.nubols/default-agent.md`) start normally; Nubols prints a warning at
+startup and `nubols doctor` lists each ignored key. Move the values to
+`agents/default.md` and delete them from `config.json`.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `temperature` | number | `1.0` | Randomness of the output. Lower = more deterministic. Typical range 0.0–2.0. |
 | `top_p` | number | `0.95` | Nucleus sampling threshold. Most models work fine with the default. |
-| `max_tokens` | integer | `16384` | Maximum tokens the model can generate in a single response. |
-
-### Thinking / Reasoning (DeepSeek and NVIDIA models)
-
-Some models (DeepSeek R1, NVIDIA NIM variants) support an extended reasoning
-step before they answer. These fields control that feature.
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `thinking` | boolean | *(absent)* | When set, sends `chat_template_kwargs: {thinking: true/false}` to the model. Omit entirely to let the model use its own default. Set `false` to explicitly disable thinking on models that think by default (e.g. Qwen3). Set `true` to enable on models where it is opt-in. |
-| `reasoning_effort` | string | `"medium"` | Default reasoning effort for models that support it. Each model accepts its own levels (for example `"low"`, `"medium"`, `"high"`). Chat-template endpoints with `thinking: true` use `"high"` when this is unset. |
 
 ### Context window
 
@@ -164,9 +166,16 @@ Or reference it from personal config:
 ```json
 {
   "provider": "opencode-go",
-  "model": "opencode-go/gpt-5.6-luna",
   "opencode_go_api_key": "$NUBOLS_OPENCODE_GO_API_KEY"
 }
+```
+
+On the Default agent (`~/.nubols/agents/default.md`):
+
+```markdown
+---
+model: opencode-go/gpt-5.6-luna
+---
 ```
 
 Nubols strips the `opencode-go/` catalog prefix before sending the model ID.
@@ -184,10 +193,17 @@ avoiding one hardcoded entry per model.
 {
   "provider": "openai",
   "url":      "https://api.openai.com/v1/chat/completions",
-  "model":    "gpt-4o",
-  "api_key":  "$OPENAI_API_KEY",
-  "thinking": false
+  "api_key":  "$OPENAI_API_KEY"
 }
+```
+
+On the Default agent (`~/.nubols/agents/default.md`):
+
+```markdown
+---
+model: gpt-4o
+thinking: false
+---
 ```
 
 Set the key in your shell:
@@ -214,10 +230,17 @@ OpenAI-compatible endpoint:
 {
   "provider": "openai",
   "url":      "https://openrouter.ai/api/v1/chat/completions",
-  "model":    "anthropic/claude-sonnet-4-5",
-  "api_key":  "$OPENROUTER_API_KEY",
-  "thinking": false
+  "api_key":  "$OPENROUTER_API_KEY"
 }
+```
+
+On the Default agent (`~/.nubols/agents/default.md`):
+
+```markdown
+---
+model: anthropic/claude-sonnet-4-5
+thinking: false
+---
 ```
 
 ---
@@ -231,11 +254,18 @@ DeepSeek R1 and Qwen3 support the `thinking` / `reasoning_effort` fields.
 {
   "provider":        "nvidia",
   "url":             "https://integrate.api.nvidia.com/v1/chat/completions",
-  "model":           "qwen/qwen3-coder-480b-a35b-instruct",
-  "api_key":         "$NVIDIA_API_KEY",
-  "thinking":        false,
-  "reasoning_effort": "high"
+  "api_key":         "$NVIDIA_API_KEY"
 }
+```
+
+On the Default agent (`~/.nubols/agents/default.md`):
+
+```markdown
+---
+model: qwen/qwen3-coder-480b-a35b-instruct
+thinking: false
+reasoning_effort: high
+---
 ```
 
 To enable the thinking step:
@@ -243,11 +273,18 @@ To enable the thinking step:
 {
   "provider":        "nvidia",
   "url":             "https://integrate.api.nvidia.com/v1/chat/completions",
-  "model":           "deepseek-ai/deepseek-r1",
-  "api_key":         "$NVIDIA_API_KEY",
-  "thinking":        true,
-  "reasoning_effort": "high"
+  "api_key":         "$NVIDIA_API_KEY"
 }
+```
+
+On the Default agent (`~/.nubols/agents/default.md`):
+
+```markdown
+---
+model: deepseek-ai/deepseek-r1
+thinking: true
+reasoning_effort: high
+---
 ```
 
 ---
@@ -258,10 +295,17 @@ To enable the thinking step:
 {
   "provider": "openai",
   "url":      "https://api.groq.com/openai/v1/chat/completions",
-  "model":    "llama-3.3-70b-versatile",
-  "api_key":  "$GROQ_API_KEY",
-  "thinking": false
+  "api_key":  "$GROQ_API_KEY"
 }
+```
+
+On the Default agent (`~/.nubols/agents/default.md`):
+
+```markdown
+---
+model: llama-3.3-70b-versatile
+thinking: false
+---
 ```
 
 ---
@@ -274,11 +318,18 @@ Ollama runs on your machine and exposes an OpenAI-compatible endpoint on port 11
 {
   "provider":    "openai",
   "url":         "http://localhost:11434/v1/chat/completions",
-  "model":       "llama3.2",
-  "api_key":     "",
-  "thinking":    false,
-  "max_tokens":  4096
+  "api_key":     ""
 }
+```
+
+On the Default agent (`~/.nubols/agents/default.md`):
+
+```markdown
+---
+model: llama3.2
+thinking: false
+max_tokens: 4096
+---
 ```
 
 ---
@@ -291,10 +342,17 @@ LM Studio's local server uses the same format as Ollama.
 {
   "provider":    "openai",
   "url":         "http://localhost:1234/v1/chat/completions",
-  "model":       "lmstudio-community/Meta-Llama-3.1-8B-Instruct-GGUF",
-  "api_key":     "",
-  "thinking":    false
+  "api_key":     ""
 }
+```
+
+On the Default agent (`~/.nubols/agents/default.md`):
+
+```markdown
+---
+model: lmstudio-community/Meta-Llama-3.1-8B-Instruct-GGUF
+thinking: false
+---
 ```
 
 ---
@@ -319,207 +377,33 @@ python3 tests/fixtures/provider_server.py
 
 ## Layered override example
 
-Global default in `~/.nubols/config.json` — uses a cheap model for most work:
+Global default in `~/.nubols/config.json` — the endpoint and command rules:
 
 ```json
 {
   "provider":    "openai",
   "url":         "https://api.openai.com/v1/chat/completions",
-  "model":       "gpt-4o-mini",
   "api_key":     "$OPENAI_API_KEY",
-  "thinking":    false,
-  "max_tokens":  8192,
   "safe_commands": ["git *", "ls *", "cat *", "echo *"]
 }
 ```
 
-Project override in `/your/project/.nubols/config.json` — switch to a more
-capable model for this repo only:
+with a cheap model on the global Default agent, `~/.nubols/agents/default.md`:
 
-```json
-{
-  "model":      "gpt-4o",
-  "max_tokens": 16384
-}
+```markdown
+---
+model: gpt-4o-mini
+max_tokens: 8192
+---
 ```
 
-Only the fields you specify get overridden. The `provider`, `url`, `api_key`,
-and `safe_commands` are inherited from the global config.
+A project switches to a more capable model with its own
+`/your/project/.nubols/agents/default.md`. Like any same-name agent, it replaces
+the global Default as a whole, so repeat every field it needs:
 
-## Run budgets
-
-Runs pause with a recoverable failure when a budget is reached. Send a message
-in the same session to continue. These bounds include provider retries; zero disables request, elapsed-time and
-repetition bounds. The token bound is disabled unless `run_token_budget_enabled`
-is true (`/config` sets it for every chat). Tokens use provider usage when available, otherwise an estimate.
-
-| Field | Default | Meaning |
-|---|---|---|
-| `run_max_requests` | 100 | Model requests per turn |
-| `run_max_seconds` | 1800 | Elapsed seconds; cancels provider requests and tools |
-| `run_token_budget_enabled` | false | Enable the cumulative token limit |
-| `run_max_total_tokens` | 1000000 | Enabled token budget size (50k–5M) |
-| `run_max_repeated_results` | 3 | Identical results for the same tool and arguments |
-| `run_max_cost_usd` | none | Estimated API dollars per turn; the run pauses with `cost_budget` |
-| `daily_max_cost_usd` | none | Estimated API dollars per local calendar day across every chat; runs stop with `daily_cost_budget` |
-
-Dollar limits use the same estimates as `/usage`: the cost a provider reports,
-else the models.dev catalog or `model_prices`. Subscription plans (ChatGPT,
-Claude Code with a claude.ai sign-in, OpenCode Go) and local models cost
-nothing here and never trigger them. A limit is checked before each model
-request, so the request that crosses it completes. The daily total is read when
-a run starts; spend in other chats running at the same moment counts from
-their next run. For batch jobs, `--max-cost` caps the whole job.
-
-The elapsed budget signals the same cancellation flag used by tools and provider
-streams. User input and completed tool results are
-checkpointed so an interrupted run can be resumed without replaying known effects.
-
-Before summarizing anything, once a context passes 60% of the compaction
-threshold, old command outputs are cleared in one batch: each `bash` result
-older than the recent tail is replaced by its exit code, line count and log
-path, while every message stays. A batch only happens when it saves at least a
-tenth of the threshold, and where it ends is saved, so requests after it repeat
-the same prefix and keep the provider's prompt cache. The original transcript
-is never changed.
-
-Compaction keeps a recent tail of about 15,000 tokens (an eighth of the input
-budget for small windows), which can end inside the current turn, and the
-user's latest request word for word. It chooses prefix boundaries without
-separating tool calls from results. It summarizes the complete selected text in bounded
-fragments, carries forward previous memory, and never executes tools. Failure
-keeps the prior summary. If active input still cannot fit, the run fails with
-`context_budget` instead of sending an oversized request. Token estimates include
-system instructions, tool schemas, and message framing; they remain estimates.
-
-### Usage pricing snapshots
-
-`model_prices` optionally supplies USD API rates **per million tokens**, keyed
-by `provider/model` (the provider prefix is included exactly once):
-
-```json
-{
-  "model_prices": {
-    "local/my-model": {
-      "currency": "USD",
-      "input_per_million": 1.0,
-      "output_per_million": 3.0,
-      "cached_input_per_million": 0.25,
-      "source": "my API contract"
-    }
-  }
-}
+```markdown
+---
+model: gpt-4o
+max_tokens: 16384
+---
 ```
-
-Nubols captures the provider, model, and rates at the start of each request.
-The usage log stores provider-reported token counts and the resulting API cost
-estimate. Changing configuration only affects future requests.
-
-Use `cache_write_input_per_million` for a single cache-write rate. If the API
-reports writes by lifetime, set `cache_write_5m_per_million` and
-`cache_write_1h_per_million`. To set higher-context rates, add a
-`context_tiers` array to the model entry. Each tier has an
-`above_input_tokens` threshold and a complete set of applicable rates.
-Nubols picks the highest threshold strictly below the total prompt size.
-Prompt size includes uncached input, cache reads, and cache writes.
-
-When a provider reports what a request cost, Nubols records that amount
-instead of an estimate: Claude Code signed in with an API key reports
-`total_cost_usd`, and OpenRouter endpoints are asked for `usage.cost`. On a
-Claude subscription the reported figure is notional and is not counted.
-
-A custom provider at a loopback address (`localhost`, `127.0.0.1`, `[::1]` or a
-`*.localhost` name), such as Ollama or LM Studio, is recorded as local and free.
-Built-in providers such as `openai` are never assumed free, since a local proxy
-may front a paid API; give a local proxy a `model_prices` entry if it charges.
-
-`/usage` and the Desktop dashboard show where each priced amount came from:
-reported by the provider, a models.dev list price, your `model_prices` rates,
-or a local model.
-
-Without a `model_prices` entry, Nubols uses list prices from the
-[models.dev catalog](models.md#context-windows-and-prices) for the Anthropic
-and OpenAI APIs (only at `api.anthropic.com` and `api.openai.com`; a gateway in
-front of them may charge differently), Claude Code with an API key, Azure
-OpenAI, Vertex AI and Amazon Bedrock. Catalog prices include cache reads, cache
-writes and context tiers. For Anthropic models, one-hour cache writes are
-priced at twice the input rate, as Anthropic charges. The usage log records
-which catalog copy priced each request. A configured `model_prices` entry
-takes precedence. Estimates remain unknown when a required token count or rate
-is missing, such as a cache-write count without its five-minute/one-hour
-split. Subscription requests are tracked separately from API dollar totals.
-Service tiers (priority, flex, batch) and regional surcharges are not modelled.
-
-`scroll_chat_on_turn_end` defaults to `false`. In the TUI, finishing a turn
-preserves a scrolled-back review viewport until you submit another prompt or
-return to the bottom. Enable **Scroll chat on turn end** in `/config` to restore
-automatic scrolling on completion; the setting is saved with the session.
-
-`conversation_screen` defaults to `false`. The **Full conversation screen** checkbox
-in `/config` enables the alternate-screen renderer between turns as well as during
-runs. The mouse wheel and Page Up/Down scroll the conversation while idle.
-The input prompt scrolls with the conversation; editing the draft returns to the
-bottom. This also applies during turns with the option disabled. Native
-terminal scrollback returns when the option is disabled or Nubols exits. The
-choice is saved per session and as the default for new sessions.
-`/config conversation-screen on|off` also sets it.
-Interactive `!` commands and external draft editors temporarily receive the
-normal terminal; the conversation screen resumes when they finish.
-
-### Configuration agent
-
-`/agent configurer` provides inspection and validated changes through opt-in
-configuration tools. See [Configurer](agents.md#configurer--inspect-change-verify).
-Ordinary agents do not carry these tool schemas. Full security mode preserves
-agent tool selection; it bypasses prompts only for available tools.
-
-See [environment variables](environment.md) for the complete runtime variable
-reference and the provider-variable prefix change.
-
-### Changes from another process
-
-Session settings refresh when their settings file changes. Model, effort,
-capability selections, agent, security, numeric options and cwd changes take
-effect without restarting. Unchanged settings checks do not parse usage ledgers;
-usage-only updates preserve intentional in-memory overrides. Clearing a saved
-setting restores inheritance. Active turns keep their request snapshot; the next
-request resolves the refreshed settings. Skill and MCP selectors patch separate
-fields, and loading an MCP merges its name into the fresh persisted list.
-
-### New-chat initialization
-
-TUI and hook promotion, manual transient renaming, and subagent creation reserve
-both history and initial settings under the same pair of storage locks. Existing
-history, settings, or recovery backups occupy the name; initialization cannot
-replace them. Transient options, compact state and usage are copied before the
-chat is published, so later peer edits are not followed by a cached settings
-flush. Title discovery skips the entire occupied namespace.
-
-The two files are individually atomic, not a single filesystem transaction. A
-process killed between their writes can leave a settings-only reservation; that
-name remains occupied to protect the saved state rather than silently reusing it.
-
-Metadata changes (titles, subagent progress/completion and reports) mutate freshly
-read metadata under the same history/settings locks. Updating one field preserves
-peer fields; a terminal transition is claimed once before its notification is
-emitted. Missing or renamed chats are not recreated by stale metadata writers.
-
-### Concurrent writers and editors
-
-All runtime adapters use shared configuration services. Writes hold a stable
-sidecar lock across the fresh read, validation, mutation and atomic replacement.
-Independent Nubols processes therefore preserve unrelated settings updates.
-Agent, skill, rule and command documents use content revisions; hook and MCP
-entries also protect shared fields and retain omitted credentials. HTTP saves
-require the revision captured when opening the editor: a stale save or delete
-returns `409 Conflict`, and a missing precondition returns `428`. The frontend
-keeps the draft on conflict so it can be reconciled with the latest source.
-File-tool configuration edits use the same validation and conflict checks.
-
-Persistent turns additionally hold a per-chat process and filesystem lease.
-Different chats can run concurrently; two processes using the same chat queue
-and load its latest history after admission. HTTP/batch cancellation and TUI
-Ctrl+C cancel queued admission before provider work. OS closure releases the
-lease after a process exits or is killed. Sidecar files are deliberately retained:
-unlinking them would allow competing lock inodes. History checkpoints require
-the captured revision, rejecting stale drafts rather than overwriting peer data.
