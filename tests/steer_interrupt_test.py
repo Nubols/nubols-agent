@@ -4,6 +4,7 @@ still running is moved to a background terminal (not stopped), and the tool
 result names it; an answer still streaming is cut and its partial text kept."""
 import http.server, json, os, socket, subprocess, sys, tempfile, threading, time, urllib.request
 from pathlib import Path
+from nubols_home import write_config
 
 asked = []  # (chat, last message) of each model request
 
@@ -51,7 +52,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-steer-') as directory:
     threading.Thread(target=provider.serve_forever, daemon=True).start()
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0)); port = sock.getsockname()[1]
-    (state / 'config.json').write_text(json.dumps({'model': 'mock-model', 'provider': 'mock', 'auto_summarize': False,
+    write_config(state / 'config.json', json.dumps({'model': 'mock-model', 'provider': 'mock', 'auto_summarize': False,
         'url': f'http://127.0.0.1:{provider.server_port}/agent'}))
     env = {k: v for k, v in os.environ.items() if not k.startswith('NUBOLS_')}
     env.update(HOME=directory, NUBOLS_MODELS_FETCH='0', NUBOLS_HTTP_TOKEN='steer-test', NUBOLS_HTTP_PORT=str(port))

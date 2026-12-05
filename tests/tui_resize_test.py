@@ -7,6 +7,7 @@ The optional JS dependencies are needed only for this regression test.
 import argparse
 import os, pty, subprocess, json, http.server, threading, tempfile, fcntl, termios, struct, select, time, signal
 from pathlib import Path
+from nubols_home import write_config
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('binary')
 parser.add_argument('--simple', action='store_true', help='Exercise an empty composer without queued input')
@@ -60,7 +61,7 @@ with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     state = root / 'state'
     state.mkdir()
-    (state / 'config.json').write_text(json.dumps({'model': 'mock-model', 'provider': 'mock', 'url': f'http://127.0.0.1:{server.server_port}/agent'}))
+    write_config(state / 'config.json', json.dumps({'model': 'mock-model', 'provider': 'mock', 'url': f'http://127.0.0.1:{server.server_port}/agent'}))
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', args.rows, 100, 0, 0))
     env = dict(os.environ, HOME=directory, TERM='xterm-256color')

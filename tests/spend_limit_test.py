@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from nubols_home import write_config
 
 
 class Provider(http.server.BaseHTTPRequestHandler):
@@ -53,7 +54,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-spend-") as directory:
         state, workspace = root / f"{name}-state", root / name
         state.mkdir(exist_ok=True)
         workspace.mkdir(exist_ok=True)
-        (state / "config.json").write_text(json.dumps({"provider": "openrouter", "model": "vendor/model",
+        write_config(state / 'config.json', json.dumps({"provider": "openrouter", "model": "vendor/model",
                                                        "auto_summarize": False, **config}))
         before = server.posts
         proc = subprocess.run([binary, "--nubols-dir", state, "--workspace", workspace, "--batch", "List files forever",

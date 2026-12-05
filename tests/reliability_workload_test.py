@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+from nubols_home import write_config
 
 binary = str(Path(sys.argv[1]).resolve())
 active = peak = 0
@@ -69,7 +70,7 @@ try:
         root = Path(directory); state = root/"state"; (state/"chats").mkdir(parents=True); (state/"agents").mkdir()
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0)); port = sock.getsockname()[1]
-        (state/"config.json").write_text(json.dumps({"port":port,"http_token":"workload-test","provider":"openai","model":"fixture","api_key":"test-only","url":f"http://127.0.0.1:{provider.server_port}/v1/chat/completions","auto_summarize":False}))
+        write_config(state / 'config.json', json.dumps({"port":port,"http_token":"workload-test","provider":"openai","model":"fixture","api_key":"test-only","url":f"http://127.0.0.1:{provider.server_port}/v1/chat/completions","auto_summarize":False}))
         (state/"agents/runner.md").write_text("---\npermission:\n  read_file: allow\n  edit_file: allow\n  bash: allow\n---\nComplete the tiny coding task.\n")
         env = {k:v for k,v in os.environ.items() if not k.startswith("NUBOLS_")}; env["HOME"] = directory
         process = None; logs = []

@@ -12,6 +12,7 @@ import sys
 import tempfile
 import termios
 import time
+from nubols_home import write_config
 
 with tempfile.TemporaryDirectory(prefix='nubols-fork-tui-') as directory:
     root = Path(directory)
@@ -20,7 +21,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-fork-tui-') as directory:
     chats.mkdir(parents=True)
     project = root/'project'
     project.mkdir()
-    (state/'config.json').write_text(json.dumps({'provider':'mock','model':'mock-model','url':'http://127.0.0.1:1/agent'}))
+    write_config(state / 'config.json', json.dumps({'provider':'mock','model':'mock-model','url':'http://127.0.0.1:1/agent'}))
     messages = [{'role':'user','content':'first'}, {'role':'assistant','content':'first reply'},
                 {'role':'user','content':'second'}, {'role':'assistant','content':'latest reply'},
                 {'role':'user','content':'unanswered after latest reply'}]

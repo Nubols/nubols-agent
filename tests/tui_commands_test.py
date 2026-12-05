@@ -16,6 +16,7 @@ import tempfile
 import termios
 import threading
 import time
+from nubols_home import write_config
 
 ORDER = 'auth chats new context usage compact models effort security config cwd terminal skills mcps commands rules agent subagent report rename delete safe unsafe exit'.split()
 ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
@@ -40,7 +41,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
     root = Path(directory); state = root / 'state'
     (state / 'chats').mkdir(parents=True)
     (state / 'chats' / 'profile.json').write_text('[]')
-    (state / 'config.json').write_text(json.dumps({'provider': 'mock', 'model': 'mock-model', 'url': 'http://127.0.0.1:1/agent', 'context_limit': 272000}))
+    write_config(state / 'config.json', json.dumps({'provider': 'mock', 'model': 'mock-model', 'url': 'http://127.0.0.1:1/agent', 'context_limit': 272000}))
     (state / 'chats' / 'profile.session').write_text(json.dumps({'context_usage': {
         'usage': {'input_tokens': 160000, 'output_tokens': 3200, 'total_tokens': 163200}, 'message_count': 0},
         'cumulative_usage': {'requests': 2, 'prompt_tokens': 6416, 'completion_tokens': 516,
@@ -240,7 +241,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         assert b'\x1b[38;5;114mON' in context_raw and '(config)' not in context_text
         config = json.loads((state / 'config.json').read_text())
         config['auto_summarize'] = False
-        (state / 'config.json').write_text(json.dumps(config))
+        write_config(state / 'config.json', json.dumps(config))
         assert 'Auto-compact disabled' in command('/context'), 'chats follow the global /config value'
         command('/config auto-compact off')
         begin = len(output)
@@ -253,12 +254,12 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         assert len(next(line for line in narrow.splitlines() if '░' in line)) == 30
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 130, 0, 0))
         model_config = dict(config, provider='codex', model='gpt-5.6-luna')
-        (state / 'config.json').write_text(json.dumps(model_config))
+        write_config(state / 'config.json', json.dumps(model_config))
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 100, 130, 0, 0))
         begin = len(output); send('/models\r')
         wait(lambda: b'Configure a provider with /auth' in output[begin:] and output.endswith(b'\x1b[2C'))
         assert b'Second Model' not in output[begin:], 'unconfigured provider must not expose cached models'
-        (state / 'config.json').write_text(json.dumps(config))
+        write_config(state / 'config.json', json.dumps(config))
         for cmd, prompt, description in (
             ('/effort', b'Ctrl+D set default', b'medium'),
             ('/security', b'Select security mode:', b'agent permissions')):
@@ -291,7 +292,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         saved = json.loads((state / 'config.json').read_text())
         assert saved['security_mode'] == 'full' and saved['hide_thinking'] is True, saved
         command('/config security default hide-thinking off')
-        (state / 'config.json').write_text(json.dumps(config))
+        write_config(state / 'config.json', json.dumps(config))
         assert 'Usage: /auth chatgpt|claude|opencode|openrouter|ollama|firecrawl' in command('/auth unknown')
         assert 'Unknown command' in command('/oauth codex')
         assert 'Install Claude Code' in command('/auth claude')
@@ -379,7 +380,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         wait(lambda: b'Search: SECOND test' in output[begin:] and b'(1/' in output[begin:])
         send('\r')
         wait(lambda: 'model' not in json.loads(location_path.read_text()) and output.endswith(b'\x1b[2C'))
-        (state / 'config.json').write_text(json.dumps(config))
+        write_config(state / 'config.json', json.dumps(config))
         project = root / 'menu-project'
         command('/cwd ' + str(root))
         project.mkdir()

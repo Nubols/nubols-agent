@@ -2,6 +2,7 @@
 """Offline startup continuation: project scope, legacy locations, and persistence."""
 import fcntl, json, os, pty, re, select, struct, subprocess, sys, tempfile, termios, time
 from pathlib import Path
+from nubols_home import write_config
 
 binary = str(Path(sys.argv[1]).resolve())
 ansi = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -11,7 +12,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-continue-") as temp:
     nested.mkdir(parents=True); (project / ".git").write_text("gitdir: ignored\n")
     other = root / "other"; other.mkdir()
     state = root / "state"; (state / "chats").mkdir(parents=True)
-    (state / "config.json").write_text(json.dumps({"provider":"mock", "model":"mock-model", "url":"http://127.0.0.1:1"}))
+    write_config(state / 'config.json', json.dumps({"provider":"mock", "model":"mock-model", "url":"http://127.0.0.1:1"}))
     def seed(name, location, age):
         p = state / "chats" / (name + ".json")
         p.write_text(json.dumps([{"role":"user","content":"seed"},{"role":"assistant","content":"ANSWER_"+name}]))

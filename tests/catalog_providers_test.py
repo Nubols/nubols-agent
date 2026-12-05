@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+from nubols_home import write_config
 
 
 class Fixture(http.server.BaseHTTPRequestHandler):
@@ -74,7 +75,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-catalog-") as directory:
         state, workspace = root / f"{name}-state", root / name
         state.mkdir()
         workspace.mkdir()
-        (state / "config.json").write_text(json.dumps({"provider": provider, "model": model, "auto_summarize": False}))
+        write_config(state / 'config.json', json.dumps({"provider": provider, "model": model, "auto_summarize": False}))
         proc = subprocess.run([binary, "--nubols-dir", state, "--workspace", workspace, "--batch", "Say hello",
                                "--output", "json"], cwd=workspace, env={**env, **(extra_env or {})},
                               text=True, capture_output=True, timeout=30)
@@ -99,7 +100,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-catalog-") as directory:
     # Ollama's served window comes from num_ctx, not the model's trained maximum.
     state = root / "doctor-state"
     state.mkdir()
-    (state / "config.json").write_text(json.dumps({"provider": "ollama", "model": "llama-test:3b"}))
+    write_config(state / 'config.json', json.dumps({"provider": "ollama", "model": "llama-test:3b"}))
     proc = subprocess.run([binary, "--doctor", "--output", "json", "--nubols-dir", state, "--workspace", root],
                           env=env, text=True, capture_output=True, timeout=30)
     window = {c["name"]: c for c in json.loads(proc.stdout)["checks"]}["Context window"]
@@ -114,7 +115,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-catalog-") as directory:
     # reports Ollama's reachability; a saved key replaces the environment key.
     state = root / "http-state"
     state.mkdir()
-    (state / "config.json").write_text(json.dumps({"provider": "ollama", "model": "llama-test:3b", "auto_summarize": False}))
+    write_config(state / 'config.json', json.dumps({"provider": "ollama", "model": "llama-test:3b", "auto_summarize": False}))
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -160,7 +161,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-catalog-") as directory:
     stopped = {**env, "NUBOLS_OLLAMA_BASE_URL": "http://127.0.0.1:1/v1"}
     state = root / "stopped-state"
     state.mkdir()
-    (state / "config.json").write_text("{}")
+    write_config(state / 'config.json', "{}")
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]

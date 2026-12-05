@@ -555,3 +555,8 @@ steer_interrupt_test: nubols
 test: chat_title_pin_test
 chat_title_pin_test: nubols
 	python3 tests/chat_title_pin_test.py ./nubols
+
+.PHONY: legacy_home_test
+test: legacy_home_test
+legacy_home_test: nubols
+	python3 tests/legacy_home_test.py ./nubols

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from nubols_home import write_config
 
 class Provider(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_): pass
@@ -48,7 +49,7 @@ threading.Thread(target=provider.serve_forever,daemon=True).start()
 try:
     with tempfile.TemporaryDirectory(prefix="nubols-batch-contract-") as directory:
         root = Path(directory); state = root/"state"; (state/"agents").mkdir(parents=True)
-        (state/"config.json").write_text(json.dumps({"provider":"openai","model":"fixture","api_key":"test-only","url":f"http://127.0.0.1:{provider.server_port}/chat/completions","auto_summarize":False}))
+        write_config(state / 'config.json', json.dumps({"provider":"openai","model":"fixture","api_key":"test-only","url":f"http://127.0.0.1:{provider.server_port}/chat/completions","auto_summarize":False}))
         (state/"agents/deny.md").write_text("---\npermission:\n  bash: deny\n---\nComplete the request.\n")
         (state/"agents/ask.md").write_text("---\npermission:\n  bash: ask\n---\nComplete the request.\n")
         env = {k:v for k,v in os.environ.items() if not k.startswith("NUBOLS_")}; env["HOME"] = directory
