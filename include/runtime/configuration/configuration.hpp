@@ -39,7 +39,12 @@ SessionCwdChange configure_session_cwd(const std::string& chat, const std::strin
 // Returns an empty string when a shared setting is valid; never mutates state.
 std::string validate_configuration_setting(const std::string& key, const nlohmann::json& value);
 nlohmann::json configuration_defaults();
+// Model, effort and security write the Default agent profile; a model also
+// records its provider endpoint in config.json. Other keys write config.json.
 nlohmann::json configure_defaults(const nlohmann::json& changes);
+// Records the provider and URL a Default model routes to in config.json and
+// returns the model id to store on the profile.
+std::string save_default_model_endpoint(const std::string& model);
 nlohmann::json configuration_values(const std::string& chat, const nlohmann::json& messages);
 nlohmann::json inspect_configuration(const std::string& chat);
 nlohmann::json configure_session(const std::string& chat, const nlohmann::json& changes);

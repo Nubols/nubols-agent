@@ -42,7 +42,7 @@ std::string soft_system_prompt(const std::string& system) {
 }
 
 json effective_settings() {
-    json settings = load_config();
+    json settings = config_with_default_agent();
     const std::string& session_name = current_run_session_name();
     if (session_name.empty())
         return settings;

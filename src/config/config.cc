@@ -1,4 +1,5 @@
 #include "config/config.hpp"
+#include "config/agent_md.hpp"
 #include "auth/api_key_store.hpp"
 #include "auth/opencode_auth.hpp"
 #include "session/session.hpp"
@@ -109,6 +110,10 @@ static json load_config_unlocked(MtimeMap* out_snapshot = nullptr) {
             continue;
         merged = merge_configs(merged, layer);
     }
+    // Agent settings live on the agent profile (agents/default.md for Default);
+    // leftovers in config.json are reported, never read.
+    for (const auto* key : agent_setting_keys())
+        merged.erase(key);
 
     if (out_snapshot)
         *out_snapshot = current;
@@ -168,7 +173,69 @@ std::string config_get_url() {
 }
 
 std::string config_get_model() {
-    return env_or("NUBOLS_MODEL", load_config().value("model", ""));
+    const auto profile = load_default_agent_file();
+    return env_or("NUBOLS_MODEL", profile && profile->model ? *profile->model : "");
+}
+
+json config_with_default_agent() {
+    json settings = load_config();
+    if (const auto model = config_get_model(); !model.empty())
+        settings["model"] = model;
+    if (const auto profile = load_default_agent_file()) {
+        if (profile->reasoning_effort)
+            settings["reasoning_effort"] = *profile->reasoning_effort;
+        if (profile->temperature)
+            settings["temperature"] = *profile->temperature;
+        if (profile->max_tokens)
+            settings["max_tokens"] = *profile->max_tokens;
+        if (profile->thinking)
+            settings["thinking"] = *profile->thinking;
+    }
+    return settings;
+}
+
+const std::vector<const char*>& agent_setting_keys() {
+    static const std::vector<const char*> keys = {"model", "reasoning_effort", "security_mode", "thinking", "temperature", "max_tokens"};
+    return keys;
+}
+
+std::vector<std::pair<std::string, std::string>> config_leftover_agent_settings() {
+    std::vector<std::pair<std::string, std::string>> leftovers;
+    for (const auto& path : find_config_paths()) {
+        const json layer = nebula::json_io::load_object(path);
+        if (layer.is_object())
+            for (const auto* key : agent_setting_keys())
+                if (layer.contains(key))
+                    leftovers.emplace_back(path, key);
+        const auto old_profile = fs::path(path).parent_path() / "default-agent.md";
+        std::error_code ec;
+        if (fs::exists(old_profile, ec))
+            leftovers.emplace_back(old_profile.string(), "");
+    }
+    return leftovers;
+}
+
+std::string config_leftover_agent_settings_message() {
+    const auto leftovers = config_leftover_agent_settings();
+    if (leftovers.empty())
+        return "";
+    std::string fields, files;
+    for (const auto& [path, key] : leftovers) {
+        if (key.empty())
+            files += (files.empty() ? "" : ", ") + path;
+        else
+            fields += (fields.empty() ? "" : ", ") + path + " \"" + key + "\"";
+    }
+    std::string message;
+    if (!fields.empty())
+        message = "Ignored agent settings in config.json: " + fields +
+                  ". Model, reasoning effort, security mode and generation settings now live on the agent; set them on "
+                  "the Default agent (" +
+                  nebula_dir() + "/agents/default.md, /models, /effort or /config) and remove them from config.json.";
+    if (!files.empty())
+        message += std::string(message.empty() ? "" : " ") + "Ignored " + files +
+                   ": the Default agent is now agents/default.md; move its contents there and delete the old file.";
+    return message;
 }
 
 static std::string expand_env_reference(const std::string& value) {

@@ -1,4 +1,5 @@
 #include "http/session_json.hpp"
+#include "runtime/configuration/configuration.hpp"
 #include "runtime/configuration/tool_catalog.hpp"
 
 #include "config/config.hpp"
@@ -10,11 +11,12 @@
 namespace {
 
 json default_agent_definition_json() {
+    const auto defaults = nebula::runtime::configuration_defaults();
     json out = {{"description", "Default session configuration"},
-                {"model", config_get_model()},
-                {"reasoning_effort", load_config().value("reasoning_effort", "medium")},
-                {"security_mode", load_config().value("security_mode", "default")},
-                {"hide_thinking", load_config().value("hide_thinking", false)}};
+                {"model", defaults["model"]},
+                {"reasoning_effort", defaults["reasoning_effort"]},
+                {"security_mode", defaults["security_mode"]},
+                {"hide_thinking", defaults["hide_thinking"]}};
 
     json tools = json::object();
     for (const auto& tool : nebula::runtime::available_tools_json()) {
