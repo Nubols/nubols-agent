@@ -454,6 +454,26 @@ int main() {
     require(reopened_child.effective_model() == "parent-override" &&
                 reopened_child.effective_url() == "http://127.0.0.1:12345/v1/chat/completions",
             "child runtime inheritance survives reopening");
+    json picked = create_tool->fn({{"name", "cheap search"},
+                                   {"task", "find callers"},
+                                   {"model", "claude-agent/claude-haiku-4-5"},
+                                   {"reasoning_effort", "high"},
+                                   {"context", "Callers live in src/tools/*.cc (checked lines 1-40)."},
+                                   {"start", false}},
+                                  create_context);
+    const auto picked_runtime = SessionManager::instance().get(picked.value("chat", ""));
+    require(picked_runtime && picked_runtime->effective_provider() == "claude-agent" &&
+                picked_runtime->effective_model() == "claude-haiku-4-5" &&
+                picked_runtime->effective_reasoning_effort() == "high",
+            "the parent can pick a subagent's model and effort");
+    require(load_chat(picked.value("chat", ""))[0].value("content", "").find("Known context from the parent") != std::string::npos,
+            "the parent's known context reaches the child prompt");
+    require(create_tool->fn({{"name", "bad"}, {"task", "x"}, {"model", "no-such-model"}, {"start", false}}, create_context)
+                .contains("error"),
+            "an unknown subagent model is refused");
+    require(create_tool->fn({{"name", "bad"}, {"task", "x"}, {"reasoning_effort", "huge"}, {"start", false}}, create_context)
+                .contains("error"),
+            "an invalid subagent effort is refused");
 
     SessionMeta child_meta;
     child_meta.kind = "subagent";
@@ -490,6 +510,7 @@ int main() {
     save_session_meta("child-control", child_meta);
     const auto final_list = list_tool->fn(json::object(), parent_context);
     require(final_list["subagents"][0].value("report", "") == child_meta.summary, "subagent listing exposes the complete report");
+    require(final_list["subagents"][0].contains("tool_calls"), "subagent listing shows the child's tool-call count");
     const auto child_prompt = build_subagent_initial_messages("parent-control", "Investigate and cite files")[0].value("content", "");
     require(child_prompt.find("immediately ends your execution") != std::string::npos &&
                 child_prompt.find("file/line references") != std::string::npos,

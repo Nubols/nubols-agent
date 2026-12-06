@@ -46,7 +46,7 @@ std::string create_subagent_chat(const std::string& base, const json& messages, 
 }
 
 json subagent_initial_settings(const std::string& parent, const SessionMeta& meta, const std::optional<AgentDef>& agent,
-                               bool inherit_runtime) {
+                               bool inherit_runtime, const json& runtime_override) {
     Session initial;
     initial.agent = agent;
     initial.meta = meta;
@@ -62,6 +62,13 @@ json subagent_initial_settings(const std::string& parent, const SessionMeta& met
             initial.reasoning_effort = session->effective_reasoning_effort();
         }
     }
+    if (runtime_override.contains("model")) {
+        initial.provider = runtime_override.value("provider", "");
+        initial.url = runtime_override.value("url", "");
+        initial.model = runtime_override.value("model", "");
+    }
+    if (runtime_override.contains("reasoning_effort"))
+        initial.reasoning_effort = runtime_override.value("reasoning_effort", "");
     return nebula::runtime::initial_session_settings(initial);
 }
 
@@ -100,13 +107,22 @@ std::optional<AgentDef> inherited_subagent_agent(const std::string& parent) {
     return child;
 }
 
-json build_subagent_initial_messages(const std::string& parent, const std::string& task, const json* parent_messages) {
+json build_subagent_initial_messages(const std::string& parent, const std::string& task, const json* parent_messages,
+                                     const std::string& known_context) {
+    const std::string known =
+        known_context.empty()
+            ? ""
+            : "Known context from the parent (already verified: trust it and do not re-read or re-derive it; read "
+              "only what the task needs beyond it):\n" +
+                  known_context + "\n\n";
     return json::array({{{"role", "user"},
                          {"content", "You are a subagent created by a parent agent. Work on this task "
                                      "independently and keep the parent context clean.\n\n"
                                      "Task:\n" +
-                                         task + "\n\n" + subagent_parent_context(parent, parent_messages) +
+                                         task + "\n\n" + known + subagent_parent_context(parent, parent_messages) +
                                          "\n"
+                                         "Keep reads targeted: search before opening whole files. If the task changes "
+                                         "files, commit or save working progress at milestones so a pause loses nothing. "
                                          "Use update_subagent(state='working', report=...) for progress. "
                                          "When finished, call update_subagent with state 'done', 'failed', or "
                                          "'blocked' and put your complete task report in the report field: "

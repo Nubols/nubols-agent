@@ -78,6 +78,17 @@ When created, the child receives a small parent context packet:
 - parent compact summary, if available
 - otherwise a short recent parent context excerpt
 - the delegated task
+- the parent's `context`, when given: what it already found (files, line ranges,
+  decisions). The child is told to trust it instead of re-reading.
+
+`create_subagent` also takes optional `model` (a provider-prefixed id such as
+`claude-agent/claude-haiku-4-5`) and `reasoning_effort`; unset, the child uses
+the parent's. `list_subagents` reports each child's `tool_calls`, one model
+request each, so the cost of delegating is visible.
+
+A subagent starts without the parent's context and re-reads whatever it is not
+given. Delegate independent or parallel work, or reading-heavy work whose result
+is a short report; keep large, tightly connected changes in the parent.
 
 The child can inspect files and run tools according to inherited parent permissions, unless an explicit agent profile was selected. Its tool calls and intermediate messages stay in the child transcript.
 
