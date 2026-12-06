@@ -67,7 +67,7 @@ def alive(pid):
 
 try:
     with tempfile.TemporaryDirectory(prefix="nubols-reliability-jobs-") as directory:
-        root = Path(directory); state = root/"state"; (state/"chats").mkdir(parents=True); (state/"agents").mkdir()
+        root = Path(directory); state = root/"state"; (state/"chats").mkdir(parents=True); (state/"agents").mkdir(exist_ok=True)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0)); port = sock.getsockname()[1]
         write_config(state / 'config.json', json.dumps({"port":port,"http_token":"workload-test","provider":"openai","model":"fixture","api_key":"test-only","url":f"http://127.0.0.1:{provider.server_port}/v1/chat/completions","auto_summarize":False}))

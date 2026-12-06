@@ -159,7 +159,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         available.bind(('127.0.0.1', 0)); port = available.getsockname()[1]
     write_config(state / 'config.json', json.dumps({'port': port, 'http_bind': '0.0.0.0', 'http_allowed_origins': ['*'], 'model': 'mock-model', 'provider': 'mock',
         'url': f'http://127.0.0.1:{provider.server_port}/agent'}))
-    (state / 'agents').mkdir()
+    (state / 'agents').mkdir(exist_ok=True)
     (state / 'agents' / 'test.md').write_text('---\npermission:\n  list_files: allow\n  bash: ask\n  edit_file: ask\n---\nUse tools carefully.\n')
     editor = root / 'editor.sh'; editor.write_text('#!/bin/sh\nprintf EDITED_DRAFT > "$1"\n'); editor.chmod(0o700)
     env = {k: v for k, v in os.environ.items() if not k.startswith('NUBOLS_')}

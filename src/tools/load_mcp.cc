@@ -20,9 +20,11 @@ void register_load_mcp_tool() {
 
              const std::string& session_name = context.session_name;
              auto sess = session_name.empty() ? std::optional<Session>{} : SessionManager::instance().get(session_name);
+             // Default without an mcp: selector keeps the ordinary catalog; a
+             // named agent without one has no MCP servers.
              bool has_agent = sess && sess->agent;
              bool has_filter = has_agent && sess->agent->mcp;
-             if (has_agent && !has_filter)
+             if (has_agent && !has_filter && !sess->default_profile)
                  return {{"error", "no MCP servers configured for this session"}};
              if (sess && sess->selected_mcps) {
                  auto& allowed = *sess->selected_mcps;

@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-terminal-') as directory:
     threading.Thread(target=provider.serve_forever, daemon=True).start()
     write_config(state / 'config.json', json.dumps({'model': 'mock-model', 'provider': 'mock',
         'url': f'http://127.0.0.1:{provider.server_port}/agent'}))
-    (state / 'agents').mkdir()
+    (state / 'agents').mkdir(exist_ok=True)
     (state / 'agents' / 'test.md').write_text('---\npermission:\n  terminal: allow\n  bash: allow\n  list_files: ask\nhooks:\n  - watch-trigger\n---\nUse tools.\n')
     # A regular hook that fires into the open chat when a file changes.
     trigger = root / 'trigger.txt'; trigger.write_text('0')
