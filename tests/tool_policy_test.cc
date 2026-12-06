@@ -477,6 +477,16 @@ int main() {
                 child_meta.summary.find("cancelled") != std::string::npos &&
                 child_meta.summary.find("Last progress: Running checks") != std::string::npos,
             "cancelled child has a terminal cancellation summary and labelled last progress");
+    SessionMeta paused_meta;
+    paused_meta.summary = "Edited three files";
+    finish_subagent_meta(paused_meta, false, false, "Run paused: time budget reached.", "time_budget");
+    require(paused_meta.status == "paused" && paused_meta.terminal &&
+                paused_meta.summary.find("action=continue") != std::string::npos &&
+                paused_meta.summary.find("Last progress: Edited three files") != std::string::npos,
+            "a budget stop is a resumable pause, not a failure");
+    SessionMeta failed_meta;
+    finish_subagent_meta(failed_meta, false, false, "provider error", "provider_error");
+    require(failed_meta.status == "failed", "other errors still fail");
     save_session_meta("child-control", child_meta);
     const auto final_list = list_tool->fn(json::object(), parent_context);
     require(final_list["subagents"][0].value("report", "") == child_meta.summary, "subagent listing exposes the complete report");
@@ -500,6 +510,9 @@ int main() {
     child_meta.status = "working";
     child_meta.completion_id.clear();
     save_session_meta("child-control", child_meta);
+    require(control_tool->fn({{"chat", "child-control"}, {"action", "continue"}}, parent_context).value("error", "") ==
+                "subagent is still running",
+            "continue refuses a child that is still running");
 
     auto child_cancel = std::make_shared<std::atomic<bool>>(false);
     std::string cancel_run = RunRegistry::instance().start("child-control", "subagent", "test", "", child_cancel);

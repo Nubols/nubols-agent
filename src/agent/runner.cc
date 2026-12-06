@@ -15,6 +15,7 @@
 #include "tools/registry.hpp"
 #include "util/debug_log.hpp"
 
+#include <cstdlib>
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -244,7 +245,12 @@ TurnResult run_turn(TurnRequest turn) {
     RunContextScope run_context(std::move(context));
 
     const json config = load_config();
-    const int max_requests = turn.max_requests < 0 ? config.value("run_max_requests", 100) : turn.max_requests;
+    // Turns have no request cap unless NUBOLS_RUN_MAX_REQUESTS sets one; the
+    // time, repetition and cost bounds still apply. Batch jobs keep their own cap.
+    const char* request_cap = std::getenv("NUBOLS_RUN_MAX_REQUESTS");
+    const int max_requests = turn.max_requests >= 0          ? turn.max_requests
+                             : request_cap && *request_cap ? std::max(0, std::atoi(request_cap))
+                                                           : 0;
     const int max_seconds = turn.max_seconds < 0 ? config.value("run_max_seconds", 1800) : turn.max_seconds;
     const auto budget_session = SessionManager::instance().get(session_name);
     const bool budget_enabled = budget_session && budget_session->token_budget_enabled

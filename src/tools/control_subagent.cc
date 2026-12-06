@@ -2,6 +2,8 @@
 
 #include "agent/subagent.hpp"
 #include "runtime/execution/run_registry.hpp"
+#include "runtime/execution/run_service.hpp"
+#include "session/session_manager.hpp"
 #include "session/session.hpp"
 
 #include <string>
@@ -26,6 +28,24 @@ json run(const json& args, const ToolContext& context) {
     const SessionMeta child_meta = load_session_meta(chat);
     if (child_meta.kind != "subagent" || child_meta.parent_chat != parent)
         return {{"error", "subagent does not belong to the current parent"}};
+
+    if (action == "continue") {
+        // Resume a finished child in its own session: history, files and the
+        // investigation it already did stay, so nothing is redone.
+        if (!child_meta.terminal)
+            return {{"error", "subagent is still running"}};
+        std::string message = args.value("message", "");
+        if (message.empty())
+            message = "Continue the task from where you stopped. Do not repeat work already done.";
+        const auto meta = update_session_meta(chat, [](SessionMeta& current) {
+            current.status = "working";
+            current.terminal = false;
+        });
+        if (meta)
+            SessionManager::instance().set_meta(chat, *meta);
+        RunService::start_subagent(chat, message);
+        return {{"ok", true}, {"chat", chat}, {"action", action}, {"state", "working"}};
+    }
 
     const auto active = latest_run_for_chat(chat);
     if (!active)
@@ -62,7 +82,9 @@ json run(const json& args, const ToolContext& context) {
 void register_control_subagent_tool() {
     register_tool(
         {"control_subagent",
-         "Cancel an active child subagent or relay the user's decision to a child waiting for input. "
+         "Cancel an active child subagent, relay the user's decision to a child waiting for input, or continue a "
+         "finished child (for example one paused by a budget) in its own session with an optional message. "
+         "Prefer continue over creating a new subagent for the same task: the child keeps what it already read. "
          "When reporting a waiting child, offer to relay approval or denial rather than only saying it is blocked. "
          "Before respond_input, inspect the current input_prompt and input_options with list_subagents. "
          "For permission requests, respond only when the user explicitly authorized that operation; "
@@ -71,7 +93,9 @@ void register_control_subagent_tool() {
          {{"type", "object"},
           {"properties",
            {{"chat", {{"type", "string"}, {"description", "Child chat name returned by create_subagent or list_subagents."}}},
-            {"action", {{"type", "string"}, {"enum", {"cancel", "respond_input"}}}},
+            {"action", {{"type", "string"}, {"enum", {"cancel", "respond_input", "continue"}}}},
+            {"message",
+             {{"type", "string"}, {"description", "continue: next instruction for the child. Defaults to continuing the task."}}},
             {"choice", {{"type", "integer"}, {"minimum", 0}, {"description", "Zero-based option index for respond_input."}}}}},
           {"required", {"chat", "action"}}},
          run});

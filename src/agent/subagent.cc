@@ -197,14 +197,23 @@ void stamp_subagent_completion(SessionMeta& meta) {
     // Distinguish repeated runs of the same child, even with identical summaries.
     meta.completion_id = std::to_string(message_timestamp_ms()) + "_" + new_transient_chat_id();
 }
-void finish_subagent_meta(SessionMeta& meta, bool completed, bool cancelled, const std::string& error) {
+void finish_subagent_meta(SessionMeta& meta, bool completed, bool cancelled, const std::string& error,
+                          const std::string& error_code) {
     if (meta.terminal)
         return;
-    meta.status = cancelled ? "cancelled" : completed ? "done" : "failed";
+    const bool paused = !completed && !cancelled && error_code.size() > 7 &&
+                        error_code.compare(error_code.size() - 7, 7, "_budget") == 0;
+    meta.status = cancelled ? "cancelled" : completed ? "done" : paused ? "paused" : "failed";
     meta.terminal = true;
     if (cancelled) {
         const auto progress = meta.summary;
         meta.summary = "Subagent run was cancelled by its parent.";
+        if (!progress.empty())
+            meta.summary += "\nLast progress: " + progress;
+    } else if (paused) {
+        const auto progress = meta.summary;
+        meta.summary = "Subagent paused: " + error +
+                       "\nResume it with control_subagent action=continue; its history and work are kept.";
         if (!progress.empty())
             meta.summary += "\nLast progress: " + progress;
     } else if (!completed) {

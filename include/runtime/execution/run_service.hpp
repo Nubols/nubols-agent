@@ -17,7 +17,8 @@ public:
                std::shared_ptr<std::atomic<bool>> cancel = nullptr);
     RunService(const RunService&) = delete;
     RunService& operator=(const RunService&) = delete;
-    static void start_subagent(const std::string& child);
+    // A non-empty message is appended as the next user turn (control_subagent continue).
+    static void start_subagent(const std::string& child, const std::string& message = "");
     struct SubagentReport {
         TurnResult outcome;
         std::string text;
