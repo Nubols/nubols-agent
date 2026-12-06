@@ -448,7 +448,7 @@ int main() {
                 child_runtime->effective_url() == "http://127.0.0.1:12345/v1/chat/completions" &&
                 child_runtime->effective_reasoning_effort() == "low",
             "child inherits complete parent runtime overrides");
-    require(child_runtime && !child_runtime->agent, "an implicit subagent runs as a standard session");
+    require(child_runtime && child_runtime->default_profile, "an implicit subagent runs as a standard session");
     SessionManager::instance().remove(child_project);
     const auto reopened_child = SessionManager::instance().get_or_create(child_project);
     require(reopened_child.effective_model() == "parent-override" &&

@@ -136,13 +136,14 @@ int main() {
     check(manager.get("profile-reload")->agent->prompt == "explicit inline body", "inline name collision stays inline");
     manager.get_or_create("default-reload");
     manager.set_cwd("default-reload", (root / "one").string());
-    write(root / "one/.nubols/default-agent.md", "---\nsecurity_mode: full\n---\ndefault live body");
+    write(root / "one/.nubols/agents/default.md", "---\nsecurity_mode: full\n---\ndefault live body");
     check(manager.get("default-reload")->agent->prompt == "default live body", "new default profile detected after session creation");
     manager.set_security_mode("default-reload", SecurityMode::Sandbox);
-    write(root / "one/.nubols/default-agent.md", "changed default body");
+    write(root / "one/.nubols/agents/default.md", "changed default body");
     check(manager.get("default-reload")->security_mode == SecurityMode::Sandbox, "explicit security mode survives profile refresh");
-    fs::remove(root / "one/.nubols/default-agent.md");
-    check(!manager.get("default-reload")->agent, "removed default profile restores defaults");
+    fs::remove(root / "one/.nubols/agents/default.md");
+    check(manager.get("default-reload")->agent->source_file == "bundled:default",
+          "removed default profile restores the built-in Default");
 
     write(root / ".nubols/hooks.json", R"({"hooks":[{"name":"tick","event":"cron","every":"1m","prompt":"outer"}]})");
     write(root / "one/.nubols/hooks.json", R"({"telegram_token":"${NUBOLS_TEST_HOOK_TOKEN}","hooks":[

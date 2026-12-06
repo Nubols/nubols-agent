@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+from nubols_home import write_config
 
 binary = str(Path(sys.argv[1]).resolve())
 requests = []
@@ -98,7 +99,7 @@ try:
                   'url': f'http://127.0.0.1:{provider.server_port}/v1/chat/completions',
                   'port': 'invalid-unused-http-config', 'auto_summarize': False,
                   'unsafe_commands': ['printf banned > banned.txt']}
-        (state / 'config.json').write_text(json.dumps(config))
+        write_config(state / 'config.json', json.dumps(config))
         (state / 'agents/ask.md').write_text('---\ntools:\n  bash: ask\n  edit_file: ask\n---\nFollow the request.\n')
         (state / 'agents/childask.md').write_text('---\ntools:\n  bash: ask\n---\nRun the request and summarize.\n')
         (state / 'agents/deny.md').write_text('---\ntools:\n  bash: deny\n  read_file: allow\n---\nRead only.\n')
@@ -133,16 +134,16 @@ try:
         assert 'Usage 120 measured tokens · 100 in · 20 out · 40 cached' in simple.stderr, simple.stderr
         assert '1 unknown pricing' in simple.stderr and 'Cost Unknown' in simple.stderr
         subscription_config = dict(config, provider='opencode-go', protocol='openai_chat_completions')
-        (state / 'config.json').write_text(json.dumps(subscription_config))
+        write_config(state / 'config.json', json.dumps(subscription_config))
         subscription = batch('SUBSCRIPTION')
         assert subscription.returncode == 0 and 'Cost Subscription usage (tokens only)' in subscription.stderr, subscription
         assert '$' not in subscription.stderr and '1 subscription requests' in subscription.stderr
-        (state / 'config.json').write_text(json.dumps(config))
+        write_config(state / 'config.json', json.dumps(config))
         priced_config = dict(config, model_prices={'openai/fixture': {'input_per_million': 2, 'output_per_million': 10, 'cached_input_per_million': 1}})
-        (state / 'config.json').write_text(json.dumps(priced_config))
+        write_config(state / 'config.json', json.dumps(priced_config))
         priced = batch('PRICE')
         assert 'Cost $0.000360 estimated API cost · 1 priced · 0 unknown pricing' in priced.stderr, priced.stderr
-        (state / 'config.json').write_text(json.dumps(config))
+        write_config(state / 'config.json', json.dumps(config))
         before = len(requests)
         capped = batch('RUN','--agent','ask','--yes','--max-requests','1')
         assert capped.returncode == 1 and len(requests) - before == 1, capped
@@ -237,7 +238,7 @@ try:
             assert process.returncode == 130 and not (workspace / 'finished').exists(), (out,err,process.returncode)
         finally:
             if process.poll() is None: process.kill(); process.wait()
-        assert json.loads((state / 'config.json').read_text()) == config, 'CLI flags do not change global configuration'
+        assert json.loads((state / 'config.json').read_text()) == {k: v for k, v in config.items() if k != 'model'}, 'CLI flags do not change global configuration'
         parent_sessions = list((state / 'chats').glob('batch-*.session'))
         assert parent_sessions and all(json.loads(p.read_text())['cwd'] == str(workspace) for p in parent_sessions)
         for p in (state / 'chats').glob('*.json'):

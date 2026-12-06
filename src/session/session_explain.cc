@@ -5,6 +5,7 @@
 #include "session/session.hpp"
 #include "session/session_manager.hpp"
 
+#include <cstdlib>
 #include <filesystem>
 
 namespace {
@@ -90,12 +91,16 @@ SessionExplanation explain_session(const std::string& chat_name) {
     out.provider = value_from(sess->effective_provider(), sess->provider.empty() ? "config" : "session");
     out.url = value_from(sess->effective_url(), sess->url.empty() ? "config" : "session");
 
+    // "config" keeps meaning the inherited default, now the Default agent's.
     std::string model_source = "config";
     std::string model = config_get_model();
+    const char* env_model = std::getenv("NUBOLS_MODEL");
+    if (sess->default_profile && sess->agent && sess->agent->model && !(env_model && *env_model))
+        model = *sess->agent->model;
     if (!sess->model.empty()) {
         model_source = "session";
         model = sess->model;
-    } else if (sess->agent && sess->agent->model) {
+    } else if (sess->agent && sess->agent->model && !sess->default_profile) {
         model_source = "agent";
         model = *sess->agent->model;
     }
@@ -105,10 +110,10 @@ SessionExplanation explain_session(const std::string& chat_name) {
 
     if (!sess->reasoning_effort.empty()) {
         out.reasoning_effort = value_from(sess->reasoning_effort, "session");
-    } else if (sess->agent && sess->agent->reasoning_effort) {
+    } else if (sess->agent && sess->agent->reasoning_effort && !sess->default_profile) {
         out.reasoning_effort = value_from(*sess->agent->reasoning_effort, "agent");
     } else {
-        out.reasoning_effort = value_from(load_config().value("reasoning_effort", "medium"), "config");
+        out.reasoning_effort = value_from(sess->effective_reasoning_effort(), "config");
     }
 
     out.security_mode = security_mode_name(sess->security_mode);

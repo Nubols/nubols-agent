@@ -15,6 +15,7 @@ import tempfile
 import termios
 import threading
 import time
+from nubols_home import write_config
 
 
 class Provider(http.server.BaseHTTPRequestHandler):
@@ -43,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-http-mode-') as directory:
     occupied = socket.socket()
     occupied.bind(('127.0.0.1', 0))
     occupied.listen()
-    (state / 'config.json').write_text(json.dumps({
+    write_config(state / 'config.json', json.dumps({
         'port': occupied.getsockname()[1], 'provider': 'mock', 'model': 'mock-model',
         'http_allowed_origins': ['*'],
         'url': f'http://127.0.0.1:{provider.server_port}/agent'}))

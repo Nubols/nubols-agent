@@ -4,6 +4,7 @@
 for the open chat run as its turns: [hook] header, streaming, approvals."""
 import re, fcntl, http.server, json, os, pty, select, struct, subprocess, sys, tempfile, termios, threading, time
 from pathlib import Path
+from nubols_home import write_config
 
 REPL = "while printf 'calc> '; read line; do echo \"= $((line))\"; done"
 
@@ -58,9 +59,9 @@ with tempfile.TemporaryDirectory(prefix='nubols-terminal-') as directory:
     root = Path(directory); state = root / 'state'; state.mkdir()
     provider = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Provider)
     threading.Thread(target=provider.serve_forever, daemon=True).start()
-    (state / 'config.json').write_text(json.dumps({'model': 'mock-model', 'provider': 'mock',
+    write_config(state / 'config.json', json.dumps({'model': 'mock-model', 'provider': 'mock',
         'url': f'http://127.0.0.1:{provider.server_port}/agent'}))
-    (state / 'agents').mkdir()
+    (state / 'agents').mkdir(exist_ok=True)
     (state / 'agents' / 'test.md').write_text('---\npermission:\n  terminal: allow\n  bash: allow\n  list_files: ask\nhooks:\n  - watch-trigger\n---\nUse tools.\n')
     # A regular hook that fires into the open chat when a file changes.
     trigger = root / 'trigger.txt'; trigger.write_text('0')

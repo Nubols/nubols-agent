@@ -3,6 +3,7 @@
 #include "remote/claude_cli_source.hpp"
 #include "remote/model_registry.hpp"
 #include "runtime/configuration/configuration.hpp"
+#include "runtime/configuration/configuration_documents.hpp"
 #include "runtime/configuration/mcp_auth.hpp"
 #include <csignal>
 #include <mutex>
@@ -1424,7 +1425,7 @@ void register_builtin_commands() {
              std::string provider = cfg.value("provider", "");
              if (provider == "codex")
                  provider = "openai-chatgpt";
-             const std::string current = cfg.value("model", "");
+             const std::string current = config_get_model();
              std::string chat = active_chat();
              json runtime = chat.empty() ? json::object() : load_session_runtime(chat);
              const std::string session_model = runtime.value("model", "");
@@ -1506,7 +1507,7 @@ void register_builtin_commands() {
                  choice.efforts = reasoning_efforts_for(choice.model);
                  const auto selected_session = SessionManager::instance().get(chat);
                  choice.effort =
-                     selected_session ? selected_session->effective_reasoning_effort() : cfg.value("reasoning_effort", "medium");
+                     selected_session ? selected_session->effective_reasoning_effort() : nebula::runtime::configuration_defaults().value("reasoning_effort", "medium");
                  if (!choice.efforts.empty()) {
                      if (std::find(choice.efforts.begin(), choice.efforts.end(), choice.effort) == choice.efforts.end())
                          choice.effort = choice.efforts.front();
@@ -1560,21 +1561,24 @@ void register_builtin_commands() {
                      return;
                  const auto chosen = item;
                  try {
+                     // The endpoint stays in config.json; model and effort go on the Default agent.
                      update_config([&](json& config) {
                          config["provider"] = chosen.provider;
                          config["url"] = chosen.url;
-                         config["model"] = chosen.model;
-                         if (!chosen.efforts.empty())
-                             config["reasoning_effort"] = chosen.effort;
                          // The discovered route supplies its own protocol.
                          config.erase("protocol");
+                     });
+                     nebula::runtime::update_default_agent([&](AgentDef& agent) {
+                         agent.model = chosen.model;
+                         if (!chosen.efforts.empty())
+                             agent.reasoning_effort = chosen.effort;
                      });
                  } catch (const std::exception&) {
                      notice = "Could not save the default model.";
                      return;
                  }
                  saved_default = display[size_t(index)].title;
-                 if (load_config().value("model", "") != chosen.model) {
+                 if (load_config().value("provider", "") != chosen.provider) {
                      notice = "This project's configuration still takes precedence.";
                      return;
                  }
@@ -1642,7 +1646,7 @@ void register_builtin_commands() {
                                   return CommandResult::Continue;
                               }
                               std::string current = runtime.value("reasoning_effort", "");
-                              std::string inherited = cfg.value("reasoning_effort", "medium");
+                              std::string inherited = nebula::runtime::configuration_defaults().value("reasoning_effort", "medium");
                               if (auto session = SessionManager::instance().get(chat)) {
                                   session->reasoning_effort.clear();
                                   inherited = session->effective_reasoning_effort();

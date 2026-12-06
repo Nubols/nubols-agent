@@ -139,7 +139,7 @@ json build_openai_responses_request_impl(const json& agent_req, const json& cfg,
 }
 
 BuiltCodexRequest build_responses_request(const json& agent_req, bool chatgpt_request, const std::string& provider) {
-    json cfg = load_config();
+    json cfg = config_with_default_agent();
     const std::string& sname = current_run_session_name();
     if (!sname.empty()) {
         auto sess = SessionManager::instance().get(sname);

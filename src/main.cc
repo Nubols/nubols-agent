@@ -4,6 +4,8 @@
 #include "cli/options.hpp"
 #include "cli/update.hpp"
 #include "config/agent_md.hpp"
+#include "config/config.hpp"
+#include "session/session.hpp"
 #include "runtime/execution/command_owner.hpp"
 #include "runtime/runtime_info.hpp"
 #include "tui/app.hpp"
@@ -63,6 +65,14 @@ int main(int argc, char** argv) {
             capture = std::make_unique<tui::TerminalCapture>();
         AppState app;
         bootstrap_app(cli, app);
+        // No migration of pre-agent-profile settings: say clearly what is ignored.
+        if (const auto warning = config_leftover_agent_settings_message(); !warning.empty()) {
+            std::cerr << "nubols: warning: " << warning << "\n";
+            nebula::debug::write("config.ignored_agent_settings", {{"warning", warning}});
+        }
+        if (cli.server_mode && config_get_model().empty())
+            std::cerr << "nubols: warning: no model is set. Set model: on the Default agent (" << nebula_dir()
+                      << "/agents/default.md) or pick one in the model picker.\n";
         RuntimeThreads threads = start_runtime(app);
 
         try {

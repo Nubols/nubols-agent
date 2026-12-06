@@ -29,7 +29,12 @@ These options are organization-neutral. Local use needs no Nubols account,
 but HTTP clients, including desktop hosts, still authenticate with the runtime
 bearer token. Cloud organization identity remains outside the binary.
 
-The agent is configured with `config.json` files placed inside `.nubols/` directories.
+Runtime and installation settings live in `config.json` files placed inside
+`.nubols/` directories: provider credentials and endpoints, server, paths,
+hooks/MCP and command rules. Model, reasoning effort, security mode, thinking
+and generation settings belong to an [agent profile](agents.md); the ones every
+chat inherits come from the Default agent, `.nubols/agents/default.md`
+(see [Default agent](agents.md#default-agent)).
 
 ## Where to put config.json
 
@@ -63,25 +68,22 @@ through to the outer config.
 | `api_key` | string | `""` | API key sent as `Authorization: Bearer <key>`. Can be a literal value or a `"$ENV_VAR"` reference (e.g. `"$OPENAI_API_KEY"`). |
 | `opencode_go_api_key` | string | `""` | OpenCode Go key. `NUBOLS_OPENCODE_GO_API_KEY` takes precedence; `api_key` remains the fallback. |
 | `providers.<id>.api_key` | string | `""` | Provider-scoped personal key for custom provider packs. Environment references such as `"$MY_KEY"` are supported. |
-| `model` | string | `""` | Model identifier, passed as-is to the API (e.g. `"gpt-4o"`, `"claude-3-5-sonnet-20241022"`). |
 
-### Generation
+### Model, generation and security (on the agent)
+
+`model`, `reasoning_effort`, `security_mode`, `thinking`, `temperature` and
+`max_tokens` are [agent fields](agents.md#frontmatter-fields). Set the defaults
+on the Default agent (`.nubols/agents/default.md`, or `/models`, `/effort` and
+`/config`). `NUBOLS_MODEL` still overrides the Default model for one process.
+
+`config.json` no longer reads these keys. Older homes that still have them (or
+a `.nubols/default-agent.md`) start normally; Nubols prints a warning at
+startup and `nubols doctor` lists each ignored key. Move the values to
+`agents/default.md` and delete them from `config.json`.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `temperature` | number | `1.0` | Randomness of the output. Lower = more deterministic. Typical range 0.0–2.0. |
 | `top_p` | number | `0.95` | Nucleus sampling threshold. Most models work fine with the default. |
-| `max_tokens` | integer | `16384` | Maximum tokens the model can generate in a single response. |
-
-### Thinking / Reasoning (DeepSeek and NVIDIA models)
-
-Some models (DeepSeek R1, NVIDIA NIM variants) support an extended reasoning
-step before they answer. These fields control that feature.
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `thinking` | boolean | *(absent)* | When set, sends `chat_template_kwargs: {thinking: true/false}` to the model. Omit entirely to let the model use its own default. Set `false` to explicitly disable thinking on models that think by default (e.g. Qwen3). Set `true` to enable on models where it is opt-in. |
-| `reasoning_effort` | string | `"medium"` | Default reasoning effort for models that support it. Each model accepts its own levels (for example `"low"`, `"medium"`, `"high"`). Chat-template endpoints with `thinking: true` use `"high"` when this is unset. |
 
 ### Context window
 
@@ -164,9 +166,16 @@ Or reference it from personal config:
 ```json
 {
   "provider": "opencode-go",
-  "model": "opencode-go/gpt-5.6-luna",
   "opencode_go_api_key": "$NUBOLS_OPENCODE_GO_API_KEY"
 }
+```
+
+On the Default agent (`~/.nubols/agents/default.md`):
+
+```markdown
+---
+model: opencode-go/gpt-5.6-luna
+---
 ```
 
 Nubols strips the `opencode-go/` catalog prefix before sending the model ID.
@@ -184,10 +193,17 @@ avoiding one hardcoded entry per model.
 {
   "provider": "openai",
   "url":      "https://api.openai.com/v1/chat/completions",
-  "model":    "gpt-4o",
-  "api_key":  "$OPENAI_API_KEY",
-  "thinking": false
+  "api_key":  "$OPENAI_API_KEY"
 }
+```
+
+On the Default agent (`~/.nubols/agents/default.md`):
+
+```markdown
+---
+model: gpt-4o
+thinking: false
+---
 ```
 
 Set the key in your shell:
@@ -214,10 +230,17 @@ OpenAI-compatible endpoint:
 {
   "provider": "openai",
   "url":      "https://openrouter.ai/api/v1/chat/completions",
-  "model":    "anthropic/claude-sonnet-4-5",
-  "api_key":  "$OPENROUTER_API_KEY",
-  "thinking": false
+  "api_key":  "$OPENROUTER_API_KEY"
 }
+```
+
+On the Default agent (`~/.nubols/agents/default.md`):
+
+```markdown
+---
+model: anthropic/claude-sonnet-4-5
+thinking: false
+---
 ```
 
 ---
@@ -231,11 +254,18 @@ DeepSeek R1 and Qwen3 support the `thinking` / `reasoning_effort` fields.
 {
   "provider":        "nvidia",
   "url":             "https://integrate.api.nvidia.com/v1/chat/completions",
-  "model":           "qwen/qwen3-coder-480b-a35b-instruct",
-  "api_key":         "$NVIDIA_API_KEY",
-  "thinking":        false,
-  "reasoning_effort": "high"
+  "api_key":         "$NVIDIA_API_KEY"
 }
+```
+
+On the Default agent (`~/.nubols/agents/default.md`):
+
+```markdown
+---
+model: qwen/qwen3-coder-480b-a35b-instruct
+thinking: false
+reasoning_effort: high
+---
 ```
 
 To enable the thinking step:
@@ -243,11 +273,18 @@ To enable the thinking step:
 {
   "provider":        "nvidia",
   "url":             "https://integrate.api.nvidia.com/v1/chat/completions",
-  "model":           "deepseek-ai/deepseek-r1",
-  "api_key":         "$NVIDIA_API_KEY",
-  "thinking":        true,
-  "reasoning_effort": "high"
+  "api_key":         "$NVIDIA_API_KEY"
 }
+```
+
+On the Default agent (`~/.nubols/agents/default.md`):
+
+```markdown
+---
+model: deepseek-ai/deepseek-r1
+thinking: true
+reasoning_effort: high
+---
 ```
 
 ---
@@ -258,10 +295,17 @@ To enable the thinking step:
 {
   "provider": "openai",
   "url":      "https://api.groq.com/openai/v1/chat/completions",
-  "model":    "llama-3.3-70b-versatile",
-  "api_key":  "$GROQ_API_KEY",
-  "thinking": false
+  "api_key":  "$GROQ_API_KEY"
 }
+```
+
+On the Default agent (`~/.nubols/agents/default.md`):
+
+```markdown
+---
+model: llama-3.3-70b-versatile
+thinking: false
+---
 ```
 
 ---
@@ -274,11 +318,18 @@ Ollama runs on your machine and exposes an OpenAI-compatible endpoint on port 11
 {
   "provider":    "openai",
   "url":         "http://localhost:11434/v1/chat/completions",
-  "model":       "llama3.2",
-  "api_key":     "",
-  "thinking":    false,
-  "max_tokens":  4096
+  "api_key":     ""
 }
+```
+
+On the Default agent (`~/.nubols/agents/default.md`):
+
+```markdown
+---
+model: llama3.2
+thinking: false
+max_tokens: 4096
+---
 ```
 
 ---
@@ -291,10 +342,17 @@ LM Studio's local server uses the same format as Ollama.
 {
   "provider":    "openai",
   "url":         "http://localhost:1234/v1/chat/completions",
-  "model":       "lmstudio-community/Meta-Llama-3.1-8B-Instruct-GGUF",
-  "api_key":     "",
-  "thinking":    false
+  "api_key":     ""
 }
+```
+
+On the Default agent (`~/.nubols/agents/default.md`):
+
+```markdown
+---
+model: lmstudio-community/Meta-Llama-3.1-8B-Instruct-GGUF
+thinking: false
+---
 ```
 
 ---
@@ -319,32 +377,36 @@ python3 tests/fixtures/provider_server.py
 
 ## Layered override example
 
-Global default in `~/.nubols/config.json` — uses a cheap model for most work:
+Global default in `~/.nubols/config.json` — the endpoint and command rules:
 
 ```json
 {
   "provider":    "openai",
   "url":         "https://api.openai.com/v1/chat/completions",
-  "model":       "gpt-4o-mini",
   "api_key":     "$OPENAI_API_KEY",
-  "thinking":    false,
-  "max_tokens":  8192,
   "safe_commands": ["git *", "ls *", "cat *", "echo *"]
 }
 ```
 
-Project override in `/your/project/.nubols/config.json` — switch to a more
-capable model for this repo only:
+with a cheap model on the global Default agent, `~/.nubols/agents/default.md`:
 
-```json
-{
-  "model":      "gpt-4o",
-  "max_tokens": 16384
-}
+```markdown
+---
+model: gpt-4o-mini
+max_tokens: 8192
+---
 ```
 
-Only the fields you specify get overridden. The `provider`, `url`, `api_key`,
-and `safe_commands` are inherited from the global config.
+A project switches to a more capable model with its own
+`/your/project/.nubols/agents/default.md`. Like any same-name agent, it replaces
+the global Default as a whole, so repeat every field it needs:
+
+```markdown
+---
+model: gpt-4o
+max_tokens: 16384
+---
+```
 
 ## Run budgets
 

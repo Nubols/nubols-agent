@@ -19,7 +19,8 @@
 #include <unordered_set>
 
 SecurityMode default_security_mode() {
-    return parse_security_mode(load_config().value("security_mode", "default")).value_or(SecurityMode::Default);
+    const auto profile = load_default_agent_file();
+    return profile && profile->security_mode ? *profile->security_mode : SecurityMode::Default;
 }
 
 // ── Session ───────────────────────────────────────────────────────────────────
@@ -67,15 +68,23 @@ std::string Session::check_permission(const std::string& tool_name) const {
     return it == agent->permissions.end() ? "" : it->second;
 }
 
+// The Default agent's model uses config.json's provider/url endpoint when one
+// is set (custom endpoints such as Ollama); named agents route by model id.
+static std::string inherited_default_model(const Session& session) {
+    if (const char* env = std::getenv("NUBOLS_MODEL"); env && *env)
+        return env;
+    return session.default_profile && session.agent && session.agent->model ? *session.agent->model : config_get_model();
+}
+
 std::string Session::effective_provider() const {
-    if (provider.empty() && model.empty() && agent && agent->model)
+    if (provider.empty() && model.empty() && agent && agent->model && !default_profile)
         return resolve_runtime_model(*agent->model).provider;
     if (provider.empty() && model.empty()) {
-        // A configured default model with no provider, as in a hand-edited
-        // config.json, takes the provider its id names ("opencode-go/...").
-        const auto cfg = load_config();
-        if (cfg.value("provider", "").empty() && !cfg.value("model", "").empty())
-            if (const auto route = resolve_runtime_model(cfg.value("model", "")); !route.provider.empty())
+        // A default model with no configured provider takes the provider its
+        // id names ("opencode-go/...").
+        const auto default_model = inherited_default_model(*this);
+        if (load_config().value("provider", "").empty() && !default_model.empty())
+            if (const auto route = resolve_runtime_model(default_model); !route.provider.empty())
                 return route.provider;
     }
     const auto configured = provider.empty() ? load_config().value("provider", "") : provider;
@@ -85,19 +94,22 @@ std::string Session::effective_provider() const {
 std::string Session::effective_url() const {
     if (effective_provider() == "openai-chatgpt")
         return "https://api.openai.com/v1/responses";
-    if (url.empty() && model.empty() && agent && agent->model)
+    if (url.empty() && model.empty() && agent && agent->model && !default_profile)
         return resolve_runtime_model(*agent->model).url;
     if (url.empty() && model.empty()) {
         const auto cfg = load_config();
-        if (cfg.value("provider", "").empty() && cfg.value("url", "").empty() && !cfg.value("model", "").empty())
-            if (const auto route = resolve_runtime_model(cfg.value("model", "")); !route.url.empty())
+        const auto default_model = inherited_default_model(*this);
+        if (cfg.value("provider", "").empty() && cfg.value("url", "").empty() && !default_model.empty())
+            if (const auto route = resolve_runtime_model(default_model); !route.url.empty())
                 return route.url;
     }
     return url.empty() ? config_get_url() : url;
 }
 
 std::string Session::effective_model() const {
-    std::string resolved = !model.empty() ? model : ((agent && agent->model) ? *agent->model : config_get_model());
+    std::string resolved = !model.empty()                         ? model
+                           : (agent && agent->model && !default_profile) ? *agent->model
+                                                                         : inherited_default_model(*this);
     const auto provider = effective_provider();
     if (provider == "openai-chatgpt" && resolved.rfind("codex/", 0) == 0)
         resolved.erase(0, 6);
@@ -112,7 +124,8 @@ std::string Session::effective_reasoning_effort() const {
         return reasoning_effort;
     if (agent && agent->reasoning_effort)
         return *agent->reasoning_effort;
-    return load_config().value("reasoning_effort", "medium");
+    const auto profile = nebula::runtime::capabilities(cwd)->default_agent;
+    return profile && profile->reasoning_effort ? *profile->reasoning_effort : "medium";
 }
 
 std::string Session::effective_system_prompt(std::vector<nebula::runtime::CapabilityRule>* resolved_rules) const {

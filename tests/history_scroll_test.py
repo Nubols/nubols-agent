@@ -17,6 +17,7 @@ import termios
 import threading
 import time
 from rapid_resize_test import Screen
+from nubols_home import write_config
 
 finish = threading.Event()
 class Provider(http.server.BaseHTTPRequestHandler):
@@ -50,7 +51,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-wheel-') as directory:
     history = state / 'chats/profile.json'; history.write_text(json.dumps(messages))
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Provider)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    (state/'config.json').write_text(json.dumps({'scroll_chat_on_turn_end': scroll_on_end, 'provider': 'mock', 'model': 'mock-model',
+    write_config(state / 'config.json', json.dumps({'scroll_chat_on_turn_end': scroll_on_end, 'provider': 'mock', 'model': 'mock-model',
         'url': f'http://127.0.0.1:{server.server_port}/agent'}))
     env = {k:v for k,v in os.environ.items() if not k.startswith('NUBOLS_')}
     env.update(HOME=directory, TERM='xterm-256color')
