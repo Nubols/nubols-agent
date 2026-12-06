@@ -1,5 +1,4 @@
 #include "config/config.hpp"
-#include "config/agent_md.hpp"
 #include "auth/api_key_store.hpp"
 #include "auth/opencode_auth.hpp"
 #include "session/session.hpp"
@@ -170,28 +169,6 @@ static std::string env_or(const char* var, const std::string& fallback) {
 
 std::string config_get_url() {
     return env_or("NUBOLS_URL", load_config().value("url", "http://localhost:8000/agent"));
-}
-
-std::string config_get_model() {
-    const auto profile = load_default_agent_file();
-    return env_or("NUBOLS_MODEL", profile && profile->model ? *profile->model : "");
-}
-
-json config_with_default_agent() {
-    json settings = load_config();
-    if (const auto model = config_get_model(); !model.empty())
-        settings["model"] = model;
-    if (const auto profile = load_default_agent_file()) {
-        if (profile->reasoning_effort)
-            settings["reasoning_effort"] = *profile->reasoning_effort;
-        if (profile->temperature)
-            settings["temperature"] = *profile->temperature;
-        if (profile->max_tokens)
-            settings["max_tokens"] = *profile->max_tokens;
-        if (profile->thinking)
-            settings["thinking"] = *profile->thinking;
-    }
-    return settings;
 }
 
 const std::vector<const char*>& agent_setting_keys() {

@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
     (root / '.codex' / 'models_cache.json').write_text(json.dumps({'models': [
         {'slug': 'gpt-5.6-luna', 'display_name': 'GPT-5.6-Luna', 'description': 'Hidden test description'},
         {'slug': 'second-model', 'display_name': 'Second Model', 'description': 'Hidden second description'}]}))
-    (state / 'agents').mkdir()
+    (state / 'agents').mkdir(exist_ok=True)
     (state / 'agents' / 'list-test.md').write_text('A test agent.\n')
     noisy_mcp = root / 'noisy-mcp.py'
     noisy_mcp.write_text("import sys\nprint('MCP_CURSOR_NOISE\\033[9B', file=sys.stderr, flush=True)\n" +
@@ -285,12 +285,13 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         # Ctrl+D in /effort saves the global default, like /models.
         begin = len(output); send('/effort\r'); wait(lambda: b'[Current]' in output[begin:])
         send('\x1b[B' * 5 + '\x04')  # default, none, minimal, low, medium, high
-        wait(lambda: json.loads((state / 'config.json').read_text()).get('reasoning_effort') == 'high')
+        default_agent = lambda: (state / 'agents' / 'default.md').read_text()
+        wait(lambda: 'reasoning_effort: high' in default_agent())
         send('\x1b'); wait(lambda: output.endswith(b'\x1b[2C'))
         # /config sets the global security mode and hides thinking.
         command('/config security full hide-thinking on')
         saved = json.loads((state / 'config.json').read_text())
-        assert saved['security_mode'] == 'full' and saved['hide_thinking'] is True, saved
+        assert 'security_mode: full' in default_agent() and saved['hide_thinking'] is True, saved
         command('/config security default hide-thinking off')
         write_config(state / 'config.json', json.dumps(config))
         assert 'Usage: /auth chatgpt|claude|opencode|openrouter|ollama|firecrawl' in command('/auth unknown')
@@ -337,16 +338,17 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
             wait(lambda: model_header in output[begin:] and b'Second Test Model' in output[begin:])
             return begin
 
+        default_before = (state / 'agents' / 'default.md').read_text()
         open_model_picker()
         send('\x1b[B\r')
         wait(lambda: json.loads(location_path.read_text()).get('model') == 'opencode-go/kimi-first'
              and output.endswith(b'\x1b[2C'))
-        assert json.loads((state / 'config.json').read_text())['model'] == 'mock-model'
+        assert (state / 'agents' / 'default.md').read_text() == default_before, 'a chat pick keeps the default model'
 
         # Ctrl+D saves the default and keeps the picker open with the cursor on it.
         open_model_picker()
         begin = len(output); send('\x1b[B\x1b[B\x04')
-        wait(lambda: json.loads((state / 'config.json').read_text()).get('model') == 'opencode-go/kimi-second')
+        wait(lambda: 'model: opencode-go/kimi-second' in (state / 'agents' / 'default.md').read_text())
         def default_repainted():
             frames = ANSI.sub('', output[begin:].decode(errors='replace')).replace('\r', '')
             return re.search(r'❯ ?Second Test Model .*\[Default\]', frames) is not None

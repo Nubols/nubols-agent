@@ -238,7 +238,7 @@ try:
             assert process.returncode == 130 and not (workspace / 'finished').exists(), (out,err,process.returncode)
         finally:
             if process.poll() is None: process.kill(); process.wait()
-        assert json.loads((state / 'config.json').read_text()) == config, 'CLI flags do not change global configuration'
+        assert json.loads((state / 'config.json').read_text()) == {k: v for k, v in config.items() if k != 'model'}, 'CLI flags do not change global configuration'
         parent_sessions = list((state / 'chats').glob('batch-*.session'))
         assert parent_sessions and all(json.loads(p.read_text())['cwd'] == str(workspace) for p in parent_sessions)
         for p in (state / 'chats').glob('*.json'):

@@ -1,9 +1,11 @@
 #include "config/agent_md.hpp"
+#include "config/config.hpp"
 #include "config/frontmatter.hpp"
 #include "runtime/configuration/capabilities.hpp"
 #include "session/session.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -223,4 +225,29 @@ std::vector<std::string> list_agents(const std::string& cwd) {
 
 std::optional<AgentDef> load_default_agent_file(const std::string& cwd) {
     return nebula::runtime::capabilities(cwd)->default_agent;
+}
+
+// Declared in config.hpp; defined here so config.o stays below the capability layer.
+std::string config_get_model() {
+    if (const char* env = std::getenv("NUBOLS_MODEL"); env && *env)
+        return env;
+    const auto profile = load_default_agent_file();
+    return profile && profile->model ? *profile->model : "";
+}
+
+json config_with_default_agent() {
+    json settings = load_config();
+    if (const auto model = config_get_model(); !model.empty())
+        settings["model"] = model;
+    if (const auto profile = load_default_agent_file()) {
+        if (profile->reasoning_effort)
+            settings["reasoning_effort"] = *profile->reasoning_effort;
+        if (profile->temperature)
+            settings["temperature"] = *profile->temperature;
+        if (profile->max_tokens)
+            settings["max_tokens"] = *profile->max_tokens;
+        if (profile->thinking)
+            settings["thinking"] = *profile->thinking;
+    }
+    return settings;
 }

@@ -90,7 +90,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-http-approval-') as directory:
             assert not (root / 'denied.txt').exists()
             result = next(e['result'] for e in refused if e['type'] == 'tool_result')
             assert result['declined'] and result['error'] == 'What should Nubols do instead?', result
-            assert json.loads((state / 'config.json').read_text()) == config, 'approval must not persist policy'
+            assert json.loads((state / 'config.json').read_text()) == {k: v for k, v in config.items() if k != 'model'}, 'approval must not persist policy'
             print('PASS: HTTP auto-accept crosses tools, expires at turn end, and No asks for direction')
         finally:
             process.terminate()
