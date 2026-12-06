@@ -108,6 +108,11 @@ unknown feature.
 - The default session differs: omitted selectors retain the ordinary default
   catalog; an explicit empty list disables that category. `security_mode` changes
   prompting for listed tools but does not add omitted tools.
+- Default is the agent file `.nubols/agents/default.md` (a built-in profile when
+  absent; a project-level file replaces the global one as a whole). Default
+  model, `reasoning_effort`, `security_mode`, `thinking`, `temperature` and
+  `max_tokens` live there, never in `config.json`, which holds runtime and
+  provider settings only. `.nubols/default-agent.md` is obsolete and ignored.
 - Agents can start with `nubols --agent <name>`, switch with `/agent`, or be
   supplied on the first HTTP chat request. Agent changes apply next request/turn;
   configuration changes reload on inspection/next request.

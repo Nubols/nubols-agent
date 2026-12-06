@@ -156,7 +156,7 @@ struct BuiltOpenAIRequest {
 };
 
 static BuiltOpenAIRequest build_openai_request(const json& agent_req) {
-    json cfg = load_config();
+    json cfg = config_with_default_agent();
 
     // Apply agent-level overrides from the current session on top of base config.
     const std::string& sname = current_run_session_name();

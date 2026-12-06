@@ -12,6 +12,7 @@ import time
 import urllib.request
 import urllib.parse
 import urllib.error
+from nubols_home import write_config
 
 
 def event(item):
@@ -88,7 +89,7 @@ def main():
                 if provider == "anthropic":
                     config.update(temperature=0.6, reasoning_effort="high")
                     (workspace / "fixture.txt").write_text("fixture file")
-                (state / "config.json").write_text(json.dumps(config))
+                write_config(state / 'config.json', json.dumps(config))
                 proc = subprocess.run([binary, "--nubols-dir", state, "--workspace", workspace, "--batch",
                                        "Say hello", "--output", "json"], cwd=workspace,
                                       env={**env, **(credentials or {})}, text=True, capture_output=True, timeout=20)
@@ -178,7 +179,7 @@ def main():
                     sock.bind(("127.0.0.1", 0))
                     port = sock.getsockname()[1]
                 state.mkdir()
-                (state / "config.json").write_text(json.dumps({
+                write_config(state / 'config.json', json.dumps({
                     "provider": "claude-agent", "model": "sonnet", "auto_summarize": False,
                 }))
                 process = subprocess.Popen([binary, "--serve", "--workspace", root, "--nubols-dir", state],

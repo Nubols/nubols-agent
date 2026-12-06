@@ -1,4 +1,5 @@
 #include "runtime/configuration/configuration_documents.hpp"
+#include "config/builtin_agents.hpp"
 #include "config/config.hpp"
 #include "config/mcp.hpp"
 #include "runtime/configuration/capabilities.hpp"
@@ -42,7 +43,7 @@ fs::path target(const std::string& kind, const std::string& name, const std::str
     const fs::path root = fs::weakly_canonical(dirs.back());
     fs::path path;
     if (kind == "agents")
-        path = name == "default" || name == "Default" ? root / "default-agent.md" : root / "agents" / (name + ".md");
+        path = root / "agents" / ((name == "Default" ? std::string("default") : name) + ".md");
     else if (kind == "rules")
         path = root / "rules" / (name + ".md");
     else if (kind == "commands")
@@ -58,6 +59,11 @@ fs::path target(const std::string& kind, const std::string& name, const std::str
             path = packaged;
     } else
         throw DocumentError(DocumentFailure::Invalid, "Unsupported configuration document kind");
+    if (kind == "agents") {
+        // A fresh home may have no agents/ folder yet (Default's first save).
+        std::error_code ec;
+        fs::create_directories(path.parent_path(), ec);
+    }
     const auto parent = fs::weakly_canonical(path.parent_path());
     const auto relative = parent.lexically_relative(root);
     if (relative.empty() || *relative.begin() == "..")
@@ -163,23 +169,11 @@ ConfigurationDocument save_configuration_document(const std::string& kind, const
     if (current.revision != expected_revision)
         throw DocumentError(DocumentFailure::Conflict, "Configuration changed since it was loaded; reload before saving");
     const bool is_default = name == "Default" || name == "default";
-    if (agent && is_default) {
-        // The Default agent shares its model, effort and security with
-        // /config: saving them here changes the global defaults.
-        json shared = json::object();
-        if (agent->model)
-            shared["model"] = *agent->model;
-        if (agent->reasoning_effort)
-            shared["reasoning_effort"] = *agent->reasoning_effort;
-        if (agent->security_mode)
-            shared["security_mode"] = security_mode_name(*agent->security_mode);
-        const auto applied = configure_defaults(shared);
-        if (applied.contains("error"))
-            throw DocumentError(DocumentFailure::Invalid, applied["error"].get<std::string>());
-        agent->model.reset();
-        agent->reasoning_effort.reset();
-        agent->thinking.reset();
-        agent->security_mode.reset();
+    if (agent && is_default && agent->model) {
+        // A newly chosen Default model routes like /models: record its endpoint.
+        const auto previous = capabilities(cwd)->default_agent;
+        if (!previous || previous->model != agent->model)
+            (void)save_default_model_endpoint(*agent->model);
     }
     write(path, content, false);
     if (agent) {
@@ -211,6 +205,33 @@ bool delete_configuration_document(const std::string& kind, const std::string& n
         throw DocumentError(DocumentFailure::Io, "Cannot delete configuration document");
     (void)capabilities(cwd);
     return true;
+}
+
+void update_default_agent(const std::function<void(AgentDef&)>& mutate, const std::string& cwd) {
+    // Edit the file that currently supplies Default, so a project's own
+    // agents/default.md keeps winning; else create the global one.
+    const auto current_profile = capabilities(cwd)->default_agent;
+    fs::path path = current_profile && current_profile->source_file.rfind("bundled:", 0) != 0 && !current_profile->source_file.empty()
+                        ? fs::path(current_profile->source_file)
+                        : fs::path(nebula_root()) / "agents" / "default.md";
+    std::error_code ec;
+    fs::create_directories(path.parent_path(), ec);
+    std::string content;
+    {
+        persistence::FileLock lock(path.string());
+        const auto current = read(path);
+        auto agent = parse_agent_md(current.exists ? current.content : bundled_default_markdown());
+        mutate(agent);
+        content = serialize_agent_md(agent);
+        write(path, content, false);
+        agent.name = "Default";
+        agent.source_file = path.string();
+        std::array<unsigned char, SHA256_DIGEST_LENGTH> digest{};
+        SHA256(reinterpret_cast<const unsigned char*>(content.data()), content.size(), digest.data());
+        agent.source_revision.assign(reinterpret_cast<const char*>(digest.data()), digest.size());
+        SessionManager::instance().refresh_agent_profile(agent.name, agent, true);
+    }
+    (void)capabilities(cwd);
 }
 
 namespace {
@@ -410,8 +431,6 @@ std::string configuration_file_kind(const fs::path& input) {
                     return "mcps";
                 if (parts[0] == "hooks.json")
                     return "hooks";
-                if (parts[0] == "default-agent.md")
-                    return "agents";
             }
             if (parts.size() == 2) {
                 const auto ext = path.extension();

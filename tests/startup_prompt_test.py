@@ -12,12 +12,13 @@ import sys
 import tempfile
 import termios
 import time
+from nubols_home import write_config
 
 binary = str(Path(sys.argv[1]).resolve())
 with tempfile.TemporaryDirectory(prefix='nubols-startup-') as directory:
     state = Path(directory) / 'state'
     state.mkdir()
-    (state / 'config.json').write_text(json.dumps({
+    write_config(state / 'config.json', json.dumps({
         'provider': 'mock', 'model': 'mock-model', 'url': 'http://127.0.0.1:1/agent'}))
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(('NUBOLS_', 'LINENOISE_'))}

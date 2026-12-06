@@ -17,6 +17,7 @@ import tempfile
 import termios
 import threading
 import time
+from nubols_home import write_config
 
 TEXT = 'RAPID_BEGIN ' + ' '.join(f'word{i:03}' for i in range(250)) + ' RAPID_END'
 
@@ -159,7 +160,7 @@ def main():
         history.write_text(json.dumps([{'role': 'user', 'content': 'seed'}, {'role': 'assistant', 'content': 'ack'}]))
         server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Provider)
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        (state / 'config.json').write_text(json.dumps({'provider': 'mock', 'model': 'mock-model',
+        write_config(state / 'config.json', json.dumps({'provider': 'mock', 'model': 'mock-model',
             'url': f'http://127.0.0.1:{server.server_port}/agent'}))
         env = {k: v for k, v in os.environ.items() if not k.startswith('NUBOLS_')}
         env.update(HOME=directory, TERM='xterm-256color')

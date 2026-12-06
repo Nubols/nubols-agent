@@ -385,11 +385,15 @@ int main() {
     require(sessions.get("alpha")->effective_reasoning_effort() == "low", "clearing the session effort restores agent inheritance");
 
     Session default_profile_session = sessions.get_or_create("default-profile-live");
-    require(!default_profile_session.agent, "default session starts without a profile in the isolated home");
-    AgentDef default_profile;
+    require(default_profile_session.default_profile && default_profile_session.agent &&
+                default_profile_session.agent->source_file == "bundled:default",
+            "default session starts with the built-in Default profile in the isolated home");
+    // Sessions re-read agents/default.md, so the saved file is the profile.
+    const auto default_file = std::filesystem::path(std::getenv("HOME")) / ".nubols" / "agents" / "default.md";
+    std::filesystem::create_directories(default_file.parent_path());
+    std::ofstream(default_file) << "---\nmodel: profile-model\nsecurity_mode: sandbox\n---\n";
+    AgentDef default_profile = parse_agent_md("---\nmodel: profile-model\nsecurity_mode: sandbox\n---\n");
     default_profile.name = "Default";
-    default_profile.model = "profile-model";
-    default_profile.security_mode = SecurityMode::Sandbox;
     sessions.refresh_agent_profile("Default", default_profile, true);
     auto refreshed_default = sessions.get("default-profile-live");
     require(refreshed_default && refreshed_default->default_profile && refreshed_default->effective_model() == "profile-model" &&
@@ -401,23 +405,22 @@ int main() {
 
     save_session_security_mode("default-profile-live", SecurityMode::Full);
     sessions.set_security_mode("default-profile-live", SecurityMode::Full);
+    std::ofstream(default_file) << "---\nmodel: profile-model\n---\n";
     default_profile.security_mode = SecurityMode::Default;
     sessions.refresh_agent_profile("Default", default_profile, true);
     require(sessions.get("default-profile-live")->security_mode == SecurityMode::Full,
             "profile refresh preserves an explicit session security mode");
 
-    std::filesystem::create_directories(std::filesystem::path(std::getenv("HOME")) / ".nubols");
-    const auto default_profile_path = std::filesystem::path(std::getenv("HOME")) / ".nubols" / "default-agent.md";
+    std::filesystem::create_directories(std::filesystem::path(std::getenv("HOME")) / ".nubols" / "agents");
+    const auto default_profile_path = std::filesystem::path(std::getenv("HOME")) / ".nubols" / "agents" / "default.md";
     {
         std::ofstream profile(default_profile_path);
         profile << "---\nmodel: persisted-profile-model\nsecurity_mode: sandbox\n---\n";
     }
     const SessionExplanation persisted_default = explain_session("persisted-default-profile");
-    // Default's model and security are the global /config ones; the file
-    // cannot override them.
-    require(persisted_default.model.value != "persisted-profile-model" && persisted_default.model.source != "agent" &&
-                persisted_default.security_mode != "sandbox" && !persisted_default.has_agent,
-            "an inactive default session follows the global model and security");
+    // agents/default.md is the Default agent: its model and security apply.
+    require(persisted_default.model.value == "persisted-profile-model" && persisted_default.security_mode == "sandbox",
+            "an inactive default session follows the Default agent's model and security");
     std::filesystem::remove(default_profile_path);
 
     save_session_runtime("legacy-default-model", "codex", "https://example.invalid", "default", "medium");

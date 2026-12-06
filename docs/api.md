@@ -208,7 +208,11 @@ as `failed` and never silently fall back to stale tools.
 ### `PUT /agents/:name`
 
 Saves an agent Markdown document in the nearest workspace `.nubols/agents/`
-directory. The request body is `{"agent_md":"---\n..."}`.
+directory. The request body is `{"agent_md":"---\n..."}`. `Default` saves
+`agents/default.md`, the Default agent whose `model`, `reasoning_effort` and
+`security_mode` every chat inherits. `GET`/`PATCH /configuration/defaults` read
+and write those three fields on that file, with unchanged request and response
+shapes.
 
 ### `GET /chat/:name`
 

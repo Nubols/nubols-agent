@@ -5,6 +5,7 @@ the user can take back their own messages, never hooks, and steer with one:
 the running turn takes it: the answer is cut, the turn goes on."""
 import http.server, json, os, socket, subprocess, sys, tempfile, threading, time, urllib.request
 from pathlib import Path
+from nubols_home import write_config
 
 asked = []  # what each turn was started by, in order
 
@@ -42,7 +43,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-queue-') as directory:
     threading.Thread(target=provider.serve_forever, daemon=True).start()
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0)); port = sock.getsockname()[1]
-    (state / 'config.json').write_text(json.dumps({'model': 'mock-model', 'provider': 'mock', 'auto_summarize': False,
+    write_config(state / 'config.json', json.dumps({'model': 'mock-model', 'provider': 'mock', 'auto_summarize': False,
         'url': f'http://127.0.0.1:{provider.server_port}/agent'}))
     (state / 'hooks.json').write_text(json.dumps({'hooks': [
         {'name': 'ping', 'event': 'webhook', 'path': '/webhook/ping', 'default': True, 'prompt': 'ping arrived'}]}))

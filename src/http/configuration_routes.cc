@@ -227,15 +227,6 @@ void setup_configuration_routes(httplib::Server& svr) {
                 result["agent"] = agent_definition_json(agent, false);
                 result["agent"]["name"] = std::string(req.matches[2]);
                 result["agent"]["prompt"] = agent.prompt;
-                const std::string name = req.matches[2];
-                if (name == "Default" || name == "default") {
-                    // Shared with /config: the global values, not the file's.
-                    const auto defaults = nebula::runtime::configuration_defaults();
-                    result["agent"]["model"] = defaults["model"];
-                    result["agent"]["reasoning_effort"] = defaults["reasoning_effort"];
-                    result["agent"]["security_mode"] = defaults["security_mode"];
-                    result["agent"].erase("thinking");
-                }
             } else if (doc.exists && kind == "skills") {
                 SkillDef skill;
                 std::vector<nebula::runtime::CapabilityDiagnostic> diagnostics;
