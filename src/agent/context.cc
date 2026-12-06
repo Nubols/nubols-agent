@@ -254,6 +254,17 @@ static json project_message_for_context(const json& msg) {
         projected.erase("harness");
     }
     projected.erase("steered");
+    // Tracked edits carry the full ledger record (patch, blobs, commits) for
+    // the UI diff view. The model only needs the id; `workspace_changes show`
+    // returns the record, so that tool's own results stay intact.
+    if (projected.value("role", "") == "tool_result" && projected.value("name", "") != "workspace_changes" &&
+        projected.contains("result") && projected["result"].is_object()) {
+        json& result = projected["result"];
+        if (result.contains("change") && result["change"].is_object() && result["change"].contains("id")) {
+            result["change_id"] = result["change"]["id"];
+            result.erase("change");
+        }
+    }
     return projected;
 }
 

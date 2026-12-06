@@ -586,6 +586,20 @@ int main() {
                 !projected_steer[0].contains("harness") && !projected_steer[0].contains("steered"),
             "a harness note reaches the model as a system reminder beside the user's words");
     require(steered[0].value("content", "") == "also add tests", "the stored message keeps only what the user wrote");
+    const json change_record = {{"id", "chg_1"}, {"path", "a.txt"}, {"patch", "diff --git a/a.txt b/a.txt"}, {"after_blob", "abc"}};
+    json edits = json::array({{{"role", "tool_result"},
+                               {"name", "edit_file"},
+                               {"result", {{"ok", true}, {"path", "a.txt"}, {"action", "updated"}, {"replacements", 1}, {"change", change_record}}}},
+                              {{"role", "tool_result"},
+                               {"name", "workspace_changes"},
+                               {"result", {{"ok", true}, {"change", change_record}}}}});
+    json projected_edits = project_messages_for_model(edits);
+    const json& compact_edit = projected_edits[0]["result"];
+    require(!compact_edit.contains("change") && compact_edit.value("change_id", "") == "chg_1" &&
+                compact_edit.value("action", "") == "updated" && compact_edit.value("replacements", 0) == 1,
+            "edit results reach the model with only the change id");
+    require(projected_edits[1]["result"]["change"] == change_record, "workspace_changes keeps the record the model asked for");
+    require(edits[0]["result"]["change"] == change_record, "the stored edit result keeps the full record for the UI diff");
 
     {
         auto& manager = SessionManager::instance();
