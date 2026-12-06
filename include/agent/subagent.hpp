@@ -14,8 +14,10 @@ std::string subagent_slugify(const std::string& text, const std::string& fallbac
 // Atomically reserve a unique name and persist the initial child history.
 std::string create_subagent_chat(const std::string& base, const json& messages, const json& settings = json::object());
 // agent is the child's profile; nullopt makes a standard session.
+// runtime_override ({provider, url, model, reasoning_effort}, each optional)
+// replaces the inherited or profile runtime: the parent picked the child's model.
 json subagent_initial_settings(const std::string& parent, const SessionMeta& meta, const std::optional<AgentDef>& agent,
-                               bool inherit_runtime);
+                               bool inherit_runtime, const json& runtime_override = json::object());
 
 std::string subagent_parent_context(const std::string& parent, const json* parent_messages = nullptr);
 
@@ -24,7 +26,10 @@ std::string subagent_parent_context(const std::string& parent, const json* paren
 // so delegating never widens a restricted parent's tools.
 std::optional<AgentDef> inherited_subagent_agent(const std::string& parent);
 
-json build_subagent_initial_messages(const std::string& parent, const std::string& task, const json* parent_messages = nullptr);
+// known_context: what the parent already found (files, line ranges, decisions),
+// so the child starts from it instead of re-reading.
+json build_subagent_initial_messages(const std::string& parent, const std::string& task, const json* parent_messages = nullptr,
+                                     const std::string& known_context = "");
 
 bool is_subagent_terminal_state(const std::string& state);
 void stamp_subagent_completion(SessionMeta& meta);
