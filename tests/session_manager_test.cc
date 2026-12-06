@@ -574,6 +574,12 @@ int main() {
     require(projected_command.size() == with_command.size() && projected_command[2].value("role", "") == "internal" &&
                 projected_command[3].value("role", "") == "internal" && projected_command[2].value("content", "missing").empty(),
             "command output stays model-invisible without shifting compaction indexes");
+    json with_marker = timestamped;
+    with_marker.push_back({{"role", "event"}, {"event", "compaction"}, {"content", "Context compacted"}});
+    json projected_marker = project_messages_for_model(with_marker);
+    require(projected_marker.size() == with_marker.size() && projected_marker.back().value("role", "") == "internal" &&
+                projected_marker.back().value("content", "missing").empty(),
+            "the compaction marker is UI-only and never reaches the model as an event");
     json steered = json::array({{{"role", "user"}, {"content", "also add tests"}, {"harness", "Steering note."}, {"steered", true}}});
     json projected_steer = project_messages_for_model(steered);
     require(projected_steer[0].value("content", "") == "<system-reminder>\nSteering note.\n</system-reminder>\n\nalso add tests" &&
