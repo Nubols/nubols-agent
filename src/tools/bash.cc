@@ -448,7 +448,8 @@ static const char* const kBashDescription =
     "Do not wait for a background command. It keeps running on its own, and when it ends you get one notice with "
     "its exit code and last lines: before your next step if you are still working, or as a new turn if you have "
     "ended yours. So tell the user what is running and end your turn, or carry on with other work. Never wait with "
-    "sleep or a terminal read timeout. Look at its progress with terminal read (only output you have not seen) when "
+    "sleep or a terminal read timeout. To wait for outside work (CI, a deploy), start a command that blocks until it "
+    "ends, such as `gh run watch`, with `background: true` instead of polling. Look at its progress with terminal read (only output you have not seen) when "
     "useful; stop it with terminal close.";
 
 void register_bash_tool() {
