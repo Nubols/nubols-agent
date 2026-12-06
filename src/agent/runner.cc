@@ -1,5 +1,6 @@
 #include "agent/runner.hpp"
 #include "agent/context.hpp"
+#include "runtime/harness_messages.hpp"
 #include "agent/provider_factory.hpp"
 #include "agent/tool_executor.hpp"
 #include "config/config.hpp"
@@ -279,6 +280,8 @@ TurnResult run_turn(TurnRequest turn) {
         return text.str();
     };
     RunDeadline deadline(max_seconds, stop_flag);
+    const auto run_started = std::chrono::steady_clock::now();
+    bool limit_warned = false;
     int requests = 0;
     long long tokens = 0;
     std::map<std::string, std::pair<std::string, int>> repeated;
@@ -426,6 +429,26 @@ TurnResult run_turn(TurnRequest turn) {
                 request_messages.push_back(std::move(message));
         }
         request_messages = durable_chat_messages(request_messages);
+        // Once a run budget is 80% used, tell the model once, so it saves its
+        // work and reports instead of stopping mid-edit. The note is not stored.
+        if (!limit_warned) {
+            const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - run_started).count();
+            std::string near;
+            if (max_seconds > 0 && elapsed >= 0.8 * max_seconds)
+                near = "time";
+            else if (max_tokens > 0 && tokens >= max_tokens * 8 / 10)
+                near = "token";
+            else if (max_run_cost > 0 && run_cost >= 0.8 * max_run_cost)
+                near = "cost";
+            else if (max_requests > 0 && requests >= max_requests * 8 / 10)
+                near = "request";
+            if (!near.empty()) {
+                limit_warned = true;
+                request_messages.push_back(
+                    {{"role", "user"},
+                     {"content", nebula::harness::with_harness_note(nebula::harness::run_limit_note(near), "")}});
+            }
+        }
         json request = {{"messages", request_messages}, {"tools", live_tools}};
         if (!live_system.empty())
             request["system"] = live_system;

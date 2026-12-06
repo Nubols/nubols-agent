@@ -168,6 +168,31 @@ int main() {
     }
 
     {
+        // A run near its budget gets one model-only note to save work and report.
+        json history = json::array({{{"role", "user"}, {"content", "loop"}}});
+        std::vector<int> warned;
+        json last_checkpoint;
+        TurnRequest near(history);
+        near.max_requests = 5;
+        near.max_total_tokens = 0;
+        near.checkpoint = [&](const json& state) {
+            last_checkpoint = state;
+        };
+        int calls = 0;
+        near.source_factory = [&](const std::string&, const std::string&, const json& request, std::atomic<bool>*) {
+            ++calls;
+            if (request["messages"].dump().find("will pause soon") != std::string::npos)
+                warned.push_back(calls);
+            return std::make_unique<VectorSource>(
+                std::vector<Event>{Event::tool_event("loop_probe", {{"value", calls}}, "near-" + std::to_string(calls))});
+        };
+        const auto outcome = run_turn(std::move(near));
+        require(outcome.error_code == "request_budget" && calls == 5, "the near-limit run still stops at its budget");
+        require(warned == std::vector<int>{5}, "the limit note is sent once, at 80% of the budget");
+        require(last_checkpoint.dump().find("will pause soon") == std::string::npos, "the limit note is never stored");
+    }
+
+    {
         const auto chat = new_transient_chat_id();
         SessionManager::instance().get_or_create(chat);
         SessionManager::instance().update(chat, [](Session& session) {

@@ -37,6 +37,13 @@ inline std::string triggered_event_header() {
     return "An external event triggered this message.";
 }
 
+// Sent once when a run has used 80% of a budget ("time", "token", "cost", "request").
+inline std::string run_limit_note(const std::string& budget) {
+    return "This run has used most of its " + budget +
+           " budget and will pause soon. Finish the current step, commit or save your work, and report what is "
+           "done and what remains.";
+}
+
 // The model-visible text of a user message that carries a harness note.
 inline std::string with_harness_note(const std::string& note, const std::string& content) {
     if (note.empty())
