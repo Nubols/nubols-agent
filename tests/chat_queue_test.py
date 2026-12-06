@@ -107,6 +107,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-queue-') as directory:
         items = queues[-1]
         assert [(item['kind'], item['label']) for item in items] == [
             ('message', 'queued one'), ('hook', 'ping'), ('message', 'queued two')], items
+        assert items[1]['source'].startswith('webhook') and items[0]['source'] == '', items
         with request('/chat/default/queue') as response:
             assert json.load(response)['items'] == items, 'the queue can be read on connect'
 

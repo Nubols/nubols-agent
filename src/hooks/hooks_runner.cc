@@ -150,7 +150,8 @@ void hook_worker_notify() {
 
 namespace {
 struct Waiting {
-    std::string id, kind, label, content;
+    // source: what started a hook ("cron", "terminal:bash-1", …), so clients can show its icon.
+    std::string id, kind, label, content, source;
     std::shared_ptr<HookOrderState> state;
     unsigned long long ticket = 0;
     std::shared_ptr<std::atomic<bool>> removed = std::make_shared<std::atomic<bool>>(false);
@@ -166,6 +167,7 @@ json waiting_json(const std::vector<Waiting>& items) {
         if (item.shown)
             out.push_back({{"id", item.id},
                            {"kind", item.kind},
+                           {"source", item.source},
                            {"label", item.label},
                            {"content", item.content},
                            {"steer", item.steer->load()}});
@@ -386,6 +388,7 @@ void hook_worker_run() {
                               : !hook_name.empty() ? hook_name
                                                    : content.substr(0, content.find('\n'));
                 entry.content = content;
+                entry.source = queued_message ? "" : source;
                 entry.state = ticket.state;
                 entry.ticket = ticket.ticket;
                 const auto removed = entry.removed;
