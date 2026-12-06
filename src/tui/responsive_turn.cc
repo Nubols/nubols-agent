@@ -395,7 +395,7 @@ std::string start_tui_run(const Session& session, json messages, const std::stri
                                     current.summary = (*it)["content"].get<std::string>().substr(0, 2000);
                                     break;
                                 }
-                            finish_subagent_meta(current, outcome.completed(), cancel->load(), outcome.error);
+                            finish_subagent_meta(current, outcome.completed(), cancel->load(), outcome.error, outcome.error_code);
                         }
                     });
                     if (meta) {

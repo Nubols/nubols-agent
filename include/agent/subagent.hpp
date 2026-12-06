@@ -29,7 +29,10 @@ json build_subagent_initial_messages(const std::string& parent, const std::strin
 bool is_subagent_terminal_state(const std::string& state);
 void stamp_subagent_completion(SessionMeta& meta);
 bool subagent_completion_observed(const json& messages, const std::string& source, const std::string& prompt);
-void finish_subagent_meta(SessionMeta& meta, bool completed, bool cancelled, const std::string& error);
+// A run stopped by a budget (error_code "*_budget") is "paused": the parent can
+// resume it with control_subagent action=continue.
+void finish_subagent_meta(SessionMeta& meta, bool completed, bool cancelled, const std::string& error,
+                          const std::string& error_code = "");
 std::string subagent_terminal_prompt(const std::string& chat, const SessionMeta& meta);
 // One key per completion: "subagent:<chat>#<completion id>".
 std::string subagent_notice_key(const std::string& chat, const SessionMeta& meta);
