@@ -355,7 +355,7 @@ is true (`/config` sets it for every chat). Tokens use provider usage when avail
 
 | Field | Default | Meaning |
 |---|---|---|
-| `run_max_requests` | 100 | Model requests per turn |
+| `NUBOLS_RUN_MAX_REQUESTS` (environment) | none | Model requests per turn; unset or 0 means no cap. Batch jobs use `--max-requests`. |
 | `run_max_seconds` | 1800 | Elapsed seconds; cancels provider requests and tools |
 | `run_token_budget_enabled` | false | Enable the cumulative token limit |
 | `run_max_total_tokens` | 1000000 | Enabled token budget size (50k–5M) |
