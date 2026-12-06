@@ -188,6 +188,9 @@ NUBOLS_SRCS = \
     $(SRC_DIR)/http/session_json.cc \
     $(SRC_DIR)/http/http_server.cc \
     $(SRC_DIR)/http/configuration_routes.cc \
+    $(SRC_DIR)/http/workspace_routes.cc \
+    $(SRC_DIR)/http/auth_routes.cc \
+    $(SRC_DIR)/http/chat_turn_routes.cc \
     $(TUI_CLI_SRCS)
 
 # ── nebulad-only ─────────────────────────────────────────────────────────────
