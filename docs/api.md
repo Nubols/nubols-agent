@@ -292,7 +292,8 @@ background terminal or subagent instead join the running turn before its next
 model request.)
 
 - `GET /chat/:name/queue` returns `{"items":[...]}` in run order. Each item is
-  `{"id", "kind": "message"|"hook", "label", "content", "steer"}`.
+  `{"id", "kind": "message"|"hook", "label", "content", "source", "steer"}`. `source` is
+  what started a hook (`cron`, `webhook:/path`, `terminal:<name>`, …); empty for messages.
 - `POST /chat/:name/queue` with `{"message": "..."}` queues a message and
   returns `202` with its `id`.
 - `DELETE /chat/:name/queue/:id` takes back one of the user's messages. Hooks
