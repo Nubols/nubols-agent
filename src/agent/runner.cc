@@ -284,6 +284,12 @@ TurnResult run_turn(TurnRequest turn) {
     bool limit_warned = false;
     int requests = 0;
     long long tokens = 0;
+    // Experimental (freehand.md): after each step the model sees its own
+    // context size, tokens and time, and decides what to do with them.
+    const bool context_meter = config.value("context_meter", false);
+    long long meter_in = 0, meter_cached = 0, meter_out = 0, meter_context = 0;
+    double meter_cost = 0;
+    bool meter_cost_known = true;
     std::map<std::string, std::pair<std::string, int>> repeated;
     auto checkpoint = [&] {
         if (turn.checkpoint)
@@ -677,6 +683,19 @@ TurnResult run_turn(TurnRequest turn) {
             if (price.value("status", "") == "estimated_api_cost" && price.contains("amount") && price["amount"].is_number())
                 run_cost += price["amount"].get<double>();
         }
+        if (context_meter && latest_usage.is_object() && !latest_usage.empty()) {
+            const auto details = nebula::runtime::request_usage_details(usage_identity, latest_usage);
+            const json counted = details.value("tokens", json::object());
+            meter_in += counted.value("input", 0LL);
+            meter_cached += counted.value("cached", 0LL);
+            meter_out += counted.value("output", 0LL);
+            meter_context = counted.value("input", 0LL) + counted.value("output", 0LL);
+            const json price = details.value("price_estimate", json::object());
+            if (price.value("status", "") == "estimated_api_cost" && price.contains("amount") && price["amount"].is_number())
+                meter_cost += price["amount"].get<double>();
+            else
+                meter_cost_known = false;
+        }
         if (!session_name.empty() && latest_usage.is_object() && !latest_usage.empty()) {
             size_t usage_message_count =
                 update_context_usage ? effective_messages_for_session(session_name, messages).size() : request_messages.size();
@@ -769,6 +788,7 @@ TurnResult run_turn(TurnRequest turn) {
 
         if (responses_state.is_object() && !tool_calls.empty())
             tool_calls.front().responses_state = std::move(responses_state);
+        const size_t step_begin = messages.size();
         for (auto& call : tool_calls) {
             if (deadline.expired.load())
                 return fail("time_budget", "Run paused: time budget reached.");
@@ -794,6 +814,50 @@ TurnResult run_turn(TurnRequest turn) {
             }
             if (tool_result.return_to_caller)
                 return {TurnStatus::Completed};
+        }
+        // Stored on the step's last result, so later requests repeat it verbatim
+        // and the prompt cache keeps hitting.
+        if (context_meter && !tool_calls.empty() && !messages.empty() && messages.back().value("role", "") == "tool_result") {
+            // Steps are numbered across the chat, so trim_context can name them.
+            long long step = 1;
+            for (size_t i = 0; i < step_begin && i < messages.size(); ++i)
+                if (messages[i].contains("meter"))
+                    ++step;
+            for (size_t i = step_begin; i < messages.size(); ++i)
+                if (messages[i].value("role", "") == "tool_result")
+                    messages[i]["step"] = step;
+            for (size_t i = step_begin; i < messages.size(); ++i) {
+                const json& trim = messages[i].value("result", json::object());
+                if (messages[i].value("name", "") != "trim_context" || !trim.is_object() || !trim.value("ok", false))
+                    continue;
+                const long long first = trim.value("first_step", 0LL), last = trim.value("last_step", 0LL);
+                for (size_t j = 0; j < step_begin; ++j)
+                    if (messages[j].value("role", "") == "tool_result" && messages[j].contains("step") &&
+                        messages[j]["step"].is_number_integer() && messages[j]["step"].get<long long>() >= first &&
+                        messages[j]["step"].get<long long>() <= last && !messages[j].contains("trimmed"))
+                        messages[j]["trimmed"] = trim.value("note", "");
+            }
+            auto grouped = [](long long value) {
+                std::string digits = std::to_string(value), out;
+                for (size_t i = 0; i < digits.size(); ++i) {
+                    if (i && (digits.size() - i) % 3 == 0)
+                        out += ',';
+                    out += digits[i];
+                }
+                return out;
+            };
+            const double minutes = std::chrono::duration<double>(std::chrono::steady_clock::now() - run_started).count() / 60;
+            std::ostringstream line;
+            line << "step " << step << " | context " << grouped(meter_context);
+            if (!session_name.empty())
+                line << " / " << grouped(input_context_limit(session_name));
+            line << " tokens | this run: in " << grouped(meter_in) << " (cached " << grouped(meter_cached) << ") out "
+                 << grouped(meter_out);
+            if (meter_cost_known && meter_cost > 0)
+                line << " | " << usd(meter_cost);
+            line << " | " << std::fixed << std::setprecision(1) << minutes << " min";
+            messages.back()["meter"] = line.str();
+            checkpoint();
         }
         // All results sent back in one request on the next loop iteration.
     }

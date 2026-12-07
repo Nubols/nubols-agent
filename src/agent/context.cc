@@ -256,6 +256,22 @@ static json project_message_for_context(const json& msg) {
         projected.erase("harness");
     }
     projected.erase("steered");
+    // An output the agent trimmed (trim_context) reaches it as its own note.
+    if (projected.contains("trimmed")) {
+        if (projected.value("role", "") == "tool_result")
+            projected["result"] = {{"trimmed", true},
+                                   {"note", "Output removed from context by you. Your note: " +
+                                                (projected["trimmed"].is_string() ? projected["trimmed"].get<std::string>() : "")}};
+        projected.erase("trimmed");
+    }
+    projected.erase("step");
+    // The meter line (context_meter) reaches the model with the result it follows.
+    if (projected.contains("meter")) {
+        if (projected["meter"].is_string() && projected.value("role", "") == "tool_result" && projected.contains("result") &&
+            projected["result"].is_object())
+            projected["result"]["meter"] = projected["meter"];
+        projected.erase("meter");
+    }
     // Tracked edits carry the full ledger record (patch, blobs, commits) for
     // the UI diff view. The model only needs the id; `workspace_changes show`
     // returns the record, so that tool's own results stay intact.

@@ -19,9 +19,11 @@ void register_list_subagents_tool();
 void register_control_subagent_tool();
 void register_create_subagent_tool();
 void register_workspace_changes_tool();
+void register_trim_context_tool();
 
 void register_builtin_tools() {
     register_bash_tool();
+    register_trim_context_tool();
     register_terminal_tool();
     register_read_file_tool();
     register_edit_file_tool();

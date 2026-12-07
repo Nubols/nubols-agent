@@ -131,6 +131,7 @@ TOOL_SRCS = \
     $(SRC_DIR)/tools/list_files.cc \
     $(SRC_DIR)/tools/firecrawl.cc \
     $(SRC_DIR)/tools/web_fetch.cc \
+    $(SRC_DIR)/tools/trim_context.cc \
     $(SRC_DIR)/tools/web_search.cc \
     $(SRC_DIR)/tools/set_agent.cc \
     $(SRC_DIR)/tools/configuration.cc \

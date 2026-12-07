@@ -258,6 +258,8 @@ json Session::effective_tools_json() const {
                 continue;
         }
 
+        if (name == "trim_context" && !load_config().value("context_trim", false))
+            continue;
         if (name == "update_subagent") {
             if (meta.kind == "subagent")
                 filtered.push_back(tool);
