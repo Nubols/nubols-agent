@@ -204,6 +204,17 @@ int main() {
     execute_tool_call(call_for("bash"), missing_bash_messages, callbacks, "unrestricted", "", &stop, context_scope);
     require(last_tool_result(missing_bash_messages).value("error", "") == "arg 'cmd' is required",
             "bash tells the model which argument its schema requires");
+    PendingToolCall unlabelled_bash = call_for("bash");
+    unlabelled_bash.args = {{"cmd", "true"}};
+    json unlabelled_messages = json::array();
+    execute_tool_call(unlabelled_bash, unlabelled_messages, callbacks, "unrestricted", "", &stop, context_scope);
+    require(last_tool_result(unlabelled_messages).value("error", "").find("description") == std::string::npos,
+            "a bash call without its description still runs; the description only labels it");
+    const json bash_schema = ToolRegistry::instance().find("bash")->schema;
+    require(bash_schema["properties"].contains("description") &&
+                std::find(bash_schema["required"].begin(), bash_schema["required"].end(), json("description")) !=
+                    bash_schema["required"].end(),
+            "bash asks for a plain-words description of each command");
     PendingToolCall alias_call = call_for("bash");
     alias_call.args = {{"command", "pwd"}};
     json alias_messages = json::array();
@@ -566,9 +577,8 @@ int main() {
             "set external system context");
     json definitions = ToolRegistry::instance().definitions();
     const std::string prompt = build_hard_prompt(definitions, "test-model");
-    require(prompt.find("## Available Tools\n\n### ") != std::string::npos, "tools heading introduces the assembled tool definitions");
-    require(build_hard_prompt(json::array(), "test-model").find("## Available Tools") == std::string::npos,
-            "tool-free prompts have no dangling tools heading");
+    require(prompt.find("## Available Tools") == std::string::npos && prompt.find("### bash") == std::string::npos,
+            "tools reach providers natively; the system prompt does not repeat them");
     require(prompt.find("Ask the user to run /agent configurer") != std::string::npos &&
                 prompt.find("do not ask the user to switch again") != std::string::npos,
             "system prompt routes configuration to Configurer without recursive switching");

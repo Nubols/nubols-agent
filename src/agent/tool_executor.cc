@@ -34,6 +34,9 @@ std::string required_argument_error(const Tool& tool, const json& args) {
         if (!required.is_string())
             continue;
         const std::string key = required.get<std::string>();
+        // The description only labels the command for the user; never refuse a command for lacking it.
+        if (tool.name == "bash" && key == "description")
+            continue;
         const bool bash_alias =
             tool.name == "bash" && key == "cmd" && args.is_object() && !args.contains("cmd") && args.contains("command");
         if (!args.is_object() || (!args.contains(key) && !bash_alias))

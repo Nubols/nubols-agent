@@ -940,13 +940,8 @@ class ClaudeCliSource final : public EventSource {
         }
         const auto messages = request.value("messages", json::array());
         tool_catalog_ = request.value("tools", json::array());
-        // Nubols' system prompt replaces Claude Code's. Tools reach Claude
-        // natively, so the prompt's own tool list is not repeated.
-        auto system = request.value("system", std::string());
-        if (const auto start = system.find("## Available Tools\n"); start != std::string::npos) {
-            const auto end = system.find("\n## ", start + 1);
-            system.erase(start, end == std::string::npos ? std::string::npos : end + 1 - start);
-        }
+        // Nubols' system prompt replaces Claude Code's.
+        const auto system = request.value("system", std::string());
         const std::string fingerprint = directory + "\n" + model + "\n" + effort + "\n" +
                                         std::to_string(std::hash<std::string>{}(system)) + "\n" +
                                         std::to_string(std::hash<std::string>{}(tool_catalog_.dump()));
