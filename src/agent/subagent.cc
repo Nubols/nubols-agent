@@ -217,8 +217,9 @@ void finish_subagent_meta(SessionMeta& meta, bool completed, bool cancelled, con
                           const std::string& error_code) {
     if (meta.terminal)
         return;
-    const bool paused = !completed && !cancelled && error_code.size() > 7 &&
-                        error_code.compare(error_code.size() - 7, 7, "_budget") == 0;
+    // A budget stop also sets the run's stop flag; it is a pause, not a cancel.
+    const bool paused = !completed && error_code.size() > 7 && error_code.compare(error_code.size() - 7, 7, "_budget") == 0;
+    cancelled = cancelled && !paused;
     meta.status = cancelled ? "cancelled" : completed ? "done" : paused ? "paused" : "failed";
     meta.terminal = true;
     if (cancelled) {

@@ -515,6 +515,11 @@ int main() {
                 paused_meta.summary.find("action=continue") != std::string::npos &&
                 paused_meta.summary.find("Last progress: Edited three files") != std::string::npos,
             "a budget stop is a resumable pause, not a failure");
+    SessionMeta timed_out_meta;
+    finish_subagent_meta(timed_out_meta, false, true, "Run paused: it reached its time limit of 30 minutes.", "time_budget");
+    require(timed_out_meta.status == "paused" && timed_out_meta.summary.find("time limit") != std::string::npos &&
+                timed_out_meta.summary.find("cancelled") == std::string::npos,
+            "a time limit stop is reported as a pause even though it set the stop flag");
     SessionMeta failed_meta;
     finish_subagent_meta(failed_meta, false, false, "provider error", "provider_error");
     require(failed_meta.status == "failed", "other errors still fail");

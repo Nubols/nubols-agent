@@ -252,7 +252,12 @@ TurnResult run_turn(TurnRequest turn) {
     const int max_requests = turn.max_requests >= 0          ? turn.max_requests
                              : request_cap && *request_cap ? std::max(0, std::atoi(request_cap))
                                                            : 0;
-    const int max_seconds = turn.max_seconds < 0 ? config.value("run_max_seconds", 1800) : turn.max_seconds;
+    // Likewise no time limit unless NUBOLS_RUN_MAX_SECONDS or run_max_seconds
+    // sets one; batch jobs pass their own deadline.
+    const char* time_cap = std::getenv("NUBOLS_RUN_MAX_SECONDS");
+    const int max_seconds = turn.max_seconds >= 0        ? turn.max_seconds
+                            : time_cap && *time_cap ? std::max(0, std::atoi(time_cap))
+                                                    : config.value("run_max_seconds", 0);
     const auto budget_session = SessionManager::instance().get(session_name);
     const bool budget_enabled = budget_session && budget_session->token_budget_enabled
                                     ? *budget_session->token_budget_enabled
@@ -299,6 +304,13 @@ TurnResult run_turn(TurnRequest turn) {
         checkpoint();
         return TurnResult{TurnStatus::Failed, code, detail};
     };
+    auto time_limit = [&] {
+        const int minutes = (max_seconds + 59) / 60;
+        return fail("time_budget", "Run paused: it reached its time limit of " + std::to_string(minutes) +
+                                       (minutes == 1 ? " minute" : " minutes") +
+                                       " (NUBOLS_RUN_MAX_SECONDS or run_max_seconds). Its work is saved; send a message to "
+                                       "continue.");
+    };
     checkpoint();
     int provider_retry_attempt = 0;
     json anthropic_replay = json::object();
@@ -324,7 +336,7 @@ TurnResult run_turn(TurnRequest turn) {
 
     while (true) {
         if (deadline.expired.load())
-            return fail("time_budget", "Run paused: time budget reached.");
+            return time_limit();
         if (stop_flag->load())
             return {TurnStatus::Cancelled};
         if (max_requests > 0 && requests >= max_requests)
@@ -405,7 +417,7 @@ TurnResult run_turn(TurnRequest turn) {
             };
             auto_compact_if_needed(session_name, messages, turn.on_compaction_start, summarize, stop_flag);
             if (deadline.expired.load())
-                return fail("time_budget", "Run paused: time budget reached.");
+                return time_limit();
             if (stop_flag->load())
                 return {TurnStatus::Cancelled};
             if (max_requests > 0 && requests >= max_requests)
@@ -495,7 +507,7 @@ TurnResult run_turn(TurnRequest turn) {
                                                                   : make_provider_source(provider, url, request, &interrupt.stop);
 
         if (!source)
-            return {TurnStatus::Cancelled};
+            return deadline.expired.load() ? time_limit() : TurnResult{TurnStatus::Cancelled};
 
         std::string assistant_text;
         long long assistant_started_at_ms = 0;
@@ -716,7 +728,7 @@ TurnResult run_turn(TurnRequest turn) {
                 cbs.on_retry(provider_retry_attempt + 1, max_provider_retries + 1, provider_error);
             if (!wait_for_retry(std::chrono::milliseconds(delay_ms), stop_flag)) {
                 if (deadline.expired.load())
-                    return fail("time_budget", "Run paused: time budget reached.");
+                    return time_limit();
                 return {TurnStatus::Cancelled};
             }
             continue;
@@ -733,7 +745,7 @@ TurnResult run_turn(TurnRequest turn) {
         }
 
         if (deadline.expired.load())
-            return fail("time_budget", "Run paused: time budget reached.");
+            return time_limit();
         if (cancelled) {
             nebula::debug::write("provider.request.cancelled",
                                  {{"provider", provider}, {"session", session_name}, {"run_id", run_id}, {"error", provider_error}});
@@ -771,13 +783,13 @@ TurnResult run_turn(TurnRequest turn) {
             tool_calls.front().responses_state = std::move(responses_state);
         for (auto& call : tool_calls) {
             if (deadline.expired.load())
-                return fail("time_budget", "Run paused: time budget reached.");
+                return time_limit();
             if (stop_flag->load())
                 return {TurnStatus::Cancelled};
             auto tool_result = execute_tool_call(call, messages, cbs, session_name, run_id, stop_flag, run_context);
             checkpoint();
             if (deadline.expired.load())
-                return fail("time_budget", "Run paused: time budget reached.");
+                return time_limit();
             if (stop_flag->load())
                 return {TurnStatus::Cancelled};
             if (max_repeated > 0 && !messages.empty() && messages.back().contains("result")) {
