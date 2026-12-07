@@ -161,6 +161,7 @@ struct ExecOptions {
     int timeout_seconds = kDefaultTimeoutSeconds;
     bool background = false;    // start in a background terminal right away
     bool may_background = true; // false: stop at the time limit (user shell commands)
+    std::string description;    // shown with its terminal if it moves to the background
 };
 
 json finished_json(Terminal& terminal, const std::string& note = "", int exit_code = -2) {
@@ -181,6 +182,7 @@ json exec_cmd(const std::string& cmd, const ToolContext& context, const ExecOpti
     TerminalSpec spec;
     spec.chat = context.session_name;
     spec.command = cmd;
+    spec.description = options.description;
     spec.working_directory = context.working_directory;
     spec.workspace_root = context.workspace_root;
     spec.security_mode = context.security_mode;
@@ -349,6 +351,8 @@ static json run(const json& args, const ToolContext& context) {
     if (args.contains("timeout") && args["timeout"].is_number())
         options.timeout_seconds = std::clamp(static_cast<int>(args["timeout"].get<double>()), 1, kMaximumTimeoutSeconds);
     options.background = args.value("background", false);
+    if (args.contains("description") && args["description"].is_string())
+        options.description = args["description"].get<std::string>();
     options.may_background = !context.session_name.empty();
 
     // Explicit command denials apply in every mode. Full skips approval

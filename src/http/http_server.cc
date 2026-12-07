@@ -25,6 +25,7 @@
 #include "session/chat_registry.hpp"
 #include "session/chat_search.hpp"
 #include "session/chat_title.hpp"
+#include "session/session_manager.hpp"
 #include "tools/changes.hpp"
 #include "tools/terminals.hpp"
 #include "util/allocator.hpp"
@@ -50,6 +51,34 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     nebula::http::setup_workspace_routes(svr);
     nebula::http::setup_auth_routes(svr);
     nebula::http::setup_chat_turn_routes(svr, stream_slots);
+
+    // The chat's terminals: GET lists them; changes stream on
+    // /chat/:name/events as {"type":"terminals","items":[...]}.
+    terminals::set_change_listener([](const std::string& chat) {
+        if (auto bus = SessionManager::instance().event_bus(chat))
+            bus->push({{"type", "terminals"}, {"items", terminals::list_json(chat)}});
+    });
+    svr.Get(R"(/chat/([^/]+)/terminals)", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        res.set_content(json{{"items", terminals::list_json(req.matches[1])}}.dump(), "application/json");
+    });
+    // POST /chat/:name/terminals/:terminal/stop: the user stops it. As in the
+    // TUI, no notice starts a turn; the agent sees the exit when it next reads.
+    svr.Post(R"(/chat/([^/]+)/terminals/([^/]+)/stop)", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        const auto terminal = terminals::find(req.matches[1], req.matches[2]);
+        if (!terminal) {
+            res.status = 404;
+            res.set_content(R"({"ok":false,"error":"no terminal with that name"})", "application/json");
+            return;
+        }
+        if (terminal->running()) {
+            terminal->claim_report();
+            terminal->stop();
+            terminal->wait({}, std::chrono::seconds(3), std::nullopt, nullptr);
+        }
+        res.set_content(json{{"ok", true}, {"exit_code", terminal->exit_code().value_or(-1)}}.dump(), "application/json");
+    });
 
     // ── Health check ──────────────────────────────────────────────────────────
     svr.Get("/", [](const httplib::Request&, httplib::Response& res) {
