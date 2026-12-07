@@ -31,8 +31,13 @@
 // ── Globals ───────────────────────────────────────────────────────────────────
 
 static bool g_serve_mode = false;
+void drop_waiting_notice(const std::string& key);
 void set_serve_mode(bool serve) {
     g_serve_mode = serve;
+    // A running turn takes a finished terminal's or subagent's notice between
+    // its steps; the queue must stop showing that notice as waiting.
+    if (serve)
+        set_session_notice_settled_listener(drop_waiting_notice);
 }
 
 static std::queue<WorkItem> g_queue;
@@ -230,6 +235,32 @@ void unregister_waiting(const std::string& chat, const std::string& id) {
         publish_waiting(chat);
 }
 } // namespace
+
+// The notice's own worker still runs later, finds it claimed and stops;
+// only its queue row goes now.
+void drop_waiting_notice(const std::string& key) {
+    std::lock_guard<std::mutex> lock(g_waiting_mtx);
+    for (auto found = g_waiting.begin(); found != g_waiting.end();) {
+        auto& items = found->second;
+        const auto before = items.size();
+        bool shown = false;
+        items.erase(std::remove_if(items.begin(), items.end(),
+                                   [&](const Waiting& item) {
+                                       const bool match = item.kind == "hook" && item.source == key;
+                                       shown = shown || (match && item.shown);
+                                       return match;
+                                   }),
+                    items.end());
+        const std::string chat = found->first;
+        const bool removed = items.size() != before;
+        if (items.empty())
+            found = g_waiting.erase(found);
+        else
+            ++found;
+        if (removed && shown)
+            publish_waiting(chat);
+    }
+}
 
 std::string enqueue_user_message(const std::string& chat_name, const std::string& text) {
     if (chat_name.empty() || text.empty())

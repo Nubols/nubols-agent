@@ -12,6 +12,7 @@
 // key: "terminal:<serial>" or "subagent:<chat>#<completion id>".
 
 #include "json.hpp"
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -28,3 +29,6 @@ std::optional<json> claim_session_notice(const std::string& key);
 void settle_session_notice(const std::string& key);
 void rename_session_notices(const std::string& from, const std::string& to);
 void drop_session_notices(const std::string& chat);
+// Called (outside the notice lock) with each key once it is delivered or
+// settled, so a queue that shows the notice as waiting can drop it.
+void set_session_notice_settled_listener(std::function<void(const std::string& key)> listener);
