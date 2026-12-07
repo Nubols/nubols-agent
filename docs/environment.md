@@ -34,6 +34,7 @@ uses only its stored browser sign-in, and Claude Code owns its own login.
 | `NUBOLS_MODEL` | Override the global model default. |
 | `NUBOLS_URL` | Override the configured provider URL default. |
 | `NUBOLS_RUN_MAX_REQUESTS` | Cap model requests per turn (default: no cap). |
+| `NUBOLS_RUN_MAX_SECONDS` | Cap a turn's elapsed seconds (default: no limit; overrides `run_max_seconds`). |
 | `NUBOLS_API_KEY` | API key fallback when a provider-specific key is unavailable. |
 | `NUBOLS_OPENCODE_GO_API_KEY` | OpenCode Go key; a stored member key takes priority. |
 | `NUBOLS_OPENCODE_GO_KEY_FILE` | Organization key file, after stored member key and provider env override. |

@@ -418,7 +418,7 @@ is true (`/config` sets it for every chat). Tokens use provider usage when avail
 | Field | Default | Meaning |
 |---|---|---|
 | `NUBOLS_RUN_MAX_REQUESTS` (environment) | none | Model requests per turn; unset or 0 means no cap. Batch jobs use `--max-requests`. |
-| `run_max_seconds` | 1800 | Elapsed seconds; cancels provider requests and tools |
+| `run_max_seconds` | none | Elapsed seconds per turn; unset or 0 means no limit. `NUBOLS_RUN_MAX_SECONDS` overrides it. At the limit the turn (or subagent) pauses with its work saved. Batch jobs use `--timeout`. |
 | `run_token_budget_enabled` | false | Enable the cumulative token limit |
 | `run_max_total_tokens` | 1000000 | Enabled token budget size (50k–5M) |
 | `run_max_repeated_results` | 3 | Identical results for the same tool and arguments |
