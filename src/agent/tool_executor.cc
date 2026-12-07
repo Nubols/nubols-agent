@@ -8,11 +8,33 @@
 #include "session/session_manager.hpp"
 #include "util/debug_log.hpp"
 
+#include <chrono>
 #include <filesystem>
+#include <map>
+#include <mutex>
 #include <iostream>
 #include <vector>
 
 namespace {
+struct RunningTool {
+    std::string name, session, run_id;
+    std::chrono::steady_clock::time_point started;
+};
+std::mutex running_tools_mutex;
+std::map<std::string, RunningTool> running_tools;
+
+struct RunningToolScope {
+    std::string key;
+    RunningToolScope(const PendingToolCall& call, const std::string& session, const std::string& run_id)
+        : key(run_id + "/" + call.id) {
+        std::lock_guard<std::mutex> lock(running_tools_mutex);
+        running_tools[key] = {call.name, session, run_id, std::chrono::steady_clock::now()};
+    }
+    ~RunningToolScope() {
+        std::lock_guard<std::mutex> lock(running_tools_mutex);
+        running_tools.erase(key);
+    }
+};
 
 std::string tool_status(const std::string& tool_name) {
     return tool_name == "update_subagent" ? "finishing" : "tool:" + tool_name;
@@ -128,11 +150,24 @@ ToolPermissionDecision tool_permission_for_call(const Session& session, const st
     return ToolPermissionDecision::Allow;
 }
 
+json running_tool_calls() {
+    json out = json::array();
+    const auto now = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lock(running_tools_mutex);
+    for (const auto& [key, tool] : running_tools)
+        out.push_back({{"name", tool.name},
+                       {"session", tool.session},
+                       {"run_id", tool.run_id},
+                       {"seconds", std::chrono::duration_cast<std::chrono::seconds>(now - tool.started).count()}});
+    return out;
+}
+
 ToolExecutionResult execute_tool_call(const PendingToolCall& call, json& messages, const RunCallbacks& cbs,
                                       const std::string& session_name, const std::string& run_id, std::atomic<bool>* stop_flag,
                                       RunContextScope& run_context) {
     nebula::debug::write("tool.started",
                          {{"name", call.name}, {"session", session_name}, {"run_id", run_id}, {"tool_call_id", call.id}});
+    RunningToolScope running(call, session_name, run_id);
     RunRegistry::instance().set_status(run_id, "thinking");
     messages.push_back({{"role", "tool_use"},
                         {"name", call.name},

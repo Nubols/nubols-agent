@@ -3,6 +3,7 @@
 #include "config/config.hpp"
 #include "config/env.hpp"
 #include "session/session.hpp"
+#include "util/debug_log.hpp"
 
 #include <openssl/rand.h>
 
@@ -217,6 +218,9 @@ void install_http_security(httplib::Server& server, const HttpSecurityConfig& co
         throw std::invalid_argument(*error);
 
     server.set_pre_routing_handler([config](const httplib::Request& request, httplib::Response& response) {
+        // Messages, steers, stops and approvals; GETs (polling, streams) would drown them.
+        if (request.method != "GET" && request.method != "OPTIONS")
+            nebula::debug::write("http.received", {{"method", request.method}, {"path", request.path}});
         if (request.method == "OPTIONS") {
             if (!origin_allowed(request, config)) {
                 response.status = 403;

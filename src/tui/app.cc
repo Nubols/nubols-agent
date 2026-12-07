@@ -9,6 +9,7 @@
 #include "tui/shell.hpp"
 
 #include "agent/prompt.hpp"
+#include "agent/tool_executor.hpp"
 #include "config/ext_commands.hpp"
 #include "config/mcp.hpp"
 #include "config/skills.hpp"
@@ -161,8 +162,13 @@ void bootstrap_app(const CliOptions& cli, AppState& app) {
     configure_model_registry((nebula::runtime::nebula_root() / "cache").string());
     // Long-running TUI and server processes keep model limits current.
     enable_model_registry_refresh(load_config().value("model_registry_fetch", true));
-    if (cli.debug) {
-        const auto log_path = nebula::runtime::nebula_root() / "nubols-debug.log";
+    // The server always keeps a log (rotated at 10 MB): a hang or a lost
+    // message on a remote workspace can't be diagnosed after a restart otherwise.
+    if (cli.debug || cli.server_mode) {
+        const auto log_path = cli.debug ? nebula::runtime::nebula_root() / "nubols-debug.log"
+                                        : nebula::runtime::nebula_root() / "logs" / "server.log";
+        std::error_code ignored;
+        std::filesystem::create_directories(log_path.parent_path(), ignored);
         nebula::debug::initialize(log_path);
         std::cerr << "[debug] logging to " << log_path << "\n";
         nebula::debug::write("runtime.bootstrap.started", {{"mode", cli.server_mode ? "server" : "tui"},
@@ -733,8 +739,22 @@ void run_tui(AppState& app) {
 }
 
 void run_server() {
-    while (!g_stop)
+    // Once a minute while work runs: what is running and for how long. A tool
+    // that should have returned (bash moves to a terminal after its limit)
+    // shows up here even if the rest of the server is stuck.
+    auto next = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+    while (!g_stop) {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        if (std::chrono::steady_clock::now() < next)
+            continue;
+        next += std::chrono::minutes(1);
+        json runs = json::array();
+        for (const auto& run : RunRegistry::instance().snapshot())
+            runs.push_back({{"run_id", run.run_id}, {"chat", run.chat_name}, {"status", run.status}});
+        json tools = running_tool_calls();
+        if (!runs.empty() || !tools.empty())
+            nebula::debug::write("server.heartbeat", {{"runs", runs}, {"tools", tools}});
+    }
 }
 
 void shutdown_runtime(AppState& app, RuntimeThreads& threads) noexcept {

@@ -3,6 +3,7 @@
 #include "runtime/execution/session_notices.hpp"
 #include "security/security_mode.hpp"
 #include "session/session.hpp"
+#include "util/debug_log.hpp"
 
 #include <algorithm>
 #include <array>
@@ -362,7 +363,7 @@ void Terminal::on_bytes(const char* data, std::size_t size) {
 
 void Terminal::finished(int exit_code) {
     bool announce = false, listed = false;
-    std::string chat;
+    std::string chat, terminal_name;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         whole_->finish();
@@ -372,10 +373,13 @@ void Terminal::finished(int exit_code) {
         announce = visible_ && notify_ && !reported_.load();
         listed = visible_;
         chat = chat_;
+        terminal_name = name_;
     }
     changed_.notify_all();
-    if (listed)
+    if (listed) {
+        nebula::debug::write("terminal.finished", {{"chat", chat}, {"terminal", terminal_name}, {"exit_code", exit_code}, {"notice", announce}});
         changed(chat);
+    }
     if (!announce)
         return;
     post_session_notice(chat, {{"role", "event"},
@@ -918,6 +922,7 @@ bool move_to_background(const std::shared_ptr<Terminal>& terminal, const std::st
         registry.push_back(terminal);
         prune_finished(chat);
     }
+    nebula::debug::write("terminal.moved_to_background", {{"chat", chat}, {"terminal", terminal->name()}});
     changed(chat);
     return true;
 }
