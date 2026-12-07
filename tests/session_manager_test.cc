@@ -546,6 +546,16 @@ int main() {
     child_meta.completion_id = "after-rename-completion";
     notify_subagent_parent("delegation-child", child_meta); // stale parent snapshot
     require(take_session_notices("delegation-renamed").size() == 1, "completion snapshot resolves the current parent");
+    {
+        std::vector<std::string> announced;
+        set_session_notice_settled_listener([&](const std::string& key) { announced.push_back(key); });
+        post_session_notice("listener-chat", {{"role", "event"}, {"event", "terminal"}, {"source", "terminal:77"}, {"content", "done"}});
+        require(take_session_notices("listener-chat").size() == 1, "the running turn takes the notice");
+        settle_session_notice("terminal:77");
+        require(announced == std::vector<std::string>{"terminal:77"},
+                "a delivered notice is announced once, so the queue drops its waiting row");
+        set_session_notice_settled_listener(nullptr);
+    }
     require(take_session_notices("delegation-parent").empty(), "a stale snapshot cannot notify the old parent");
     delete_chat("delegation-child");
     delete_chat("delegation-renamed");
