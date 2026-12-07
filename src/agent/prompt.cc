@@ -11,29 +11,6 @@
 #include <iomanip>
 #include <sstream>
 
-// Renders the "properties" block of a JSON Schema into readable lines.
-static std::string render_args(const json& schema) {
-    if (!schema.contains("properties") || !schema["properties"].is_object())
-        return "  (no arguments)\n";
-
-    const json& props = schema["properties"];
-    const json required = schema.value("required", json::array());
-
-    std::string out;
-    for (auto& [name, prop] : props.items()) {
-        std::string type = prop.value("type", "any");
-        bool req = std::find(required.begin(), required.end(), json(name)) != required.end();
-
-        out += "  - " + name + " (" + type + ")";
-        if (prop.contains("description"))
-            out += ": " + prop["description"].get<std::string>();
-        if (req)
-            out += "  [required]";
-        out += "\n";
-    }
-    return out;
-}
-
 static std::string current_date() {
     auto now = std::chrono::system_clock::now();
     std::time_t t = std::chrono::system_clock::to_time_t(now);
@@ -138,23 +115,9 @@ static std::string build_header(const std::string& model) {
 std::string build_hard_prompt(const json& tools, const std::string& model) {
     std::string p = build_header(model);
 
-    // Collect and sort names for a stable, readable order.
-    std::vector<std::pair<std::string, const json*>> sorted;
-    for (auto& tool : tools)
-        sorted.push_back({tool.value("name", ""), &tool});
-    std::sort(sorted.begin(), sorted.end(), [](auto& a, auto& b) {
-        return a.first < b.first;
-    });
-
-    if (!sorted.empty())
-        p += "## Available Tools\n\n";
-    for (auto& [name, tool] : sorted) {
-        p += "### " + name + "\n";
-        p += tool->value("description", "") + "\n";
-        p += "Arguments:\n";
-        p += render_args(tool->value("parameters", json::object()));
-        p += "\n";
-    }
+    // Tools reach every provider natively, with their schemas; listing them here too only
+    // repeated about 2K tokens in every request.
+    (void)tools;
     const std::string external_context = nebula::runtime::external_system_context();
     if (!external_context.empty()) {
         p += "\n## External Runtime Context\n\n";

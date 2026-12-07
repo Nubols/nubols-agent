@@ -458,12 +458,19 @@ void register_bash_tool() {
                    {{"type", "object"},
                     {"properties",
                      {{"cmd", {{"type", "string"}, {"description", "The command line."}}},
+                      {"description",
+                       {{"type", "string"},
+                        {"description",
+                         "What the command does, in a few plain words in the user's language, active voice (about 5-10 "
+                         "words; more only for pipelines or obscure flags). The user often reads this instead of the "
+                         "command, so do not repeat its text, flags or paths. Examples: 'Show working tree status', "
+                         "'Run the unit tests', 'Find and delete temporary files'."}}},
                       {"timeout",
                        {{"type", "integer"},
                         {"minimum", 1},
                         {"maximum", 1800},
                         {"description", "Seconds to wait before moving it to a background terminal. Default 120."}}},
                       {"background", {{"type", "boolean"}, {"description", "Start in a background terminal and return at once."}}}}},
-                    {"required", {"cmd"}}},
+                    {"required", {"cmd", "description"}}},
                    run});
 }
