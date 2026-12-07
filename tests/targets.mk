@@ -560,3 +560,8 @@ chat_title_pin_test: nubols
 test: legacy_home_test
 legacy_home_test: nubols
 	python3 tests/legacy_home_test.py ./nubols
+
+.PHONY: chat_terminals_test
+test: chat_terminals_test
+chat_terminals_test: nubols
+	python3 tests/chat_terminals_test.py ./nubols

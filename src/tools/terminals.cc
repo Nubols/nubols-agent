@@ -35,6 +35,20 @@ std::mutex registry_mutex;
 std::vector<std::shared_ptr<Terminal>> registry; // listed terminals
 std::atomic<long> next_serial{1};
 
+std::mutex listener_mutex;
+std::function<void(const std::string&)> change_listener;
+
+// Not with registry_mutex held: the listener lists the chat's terminals.
+void changed(const std::string& chat) {
+    std::function<void(const std::string&)> listener;
+    {
+        std::lock_guard<std::mutex> lock(listener_mutex);
+        listener = change_listener;
+    }
+    if (listener && !chat.empty())
+        listener(chat);
+}
+
 std::string slug(const std::string& text) {
     std::string out;
     for (const unsigned char ch : text) {
@@ -280,6 +294,8 @@ struct Terminal::Log {
 Terminal::Terminal(long serial, const TerminalSpec& spec, bool interactive)
     : serial_(serial)
     , command_(spec.command)
+    , description_(spec.description)
+    , started_at_ms_(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count())
     , interactive_(interactive)
     , notify_(spec.notify)
     , chat_(spec.chat)
@@ -345,7 +361,7 @@ void Terminal::on_bytes(const char* data, std::size_t size) {
 }
 
 void Terminal::finished(int exit_code) {
-    bool announce = false;
+    bool announce = false, listed = false;
     std::string chat;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -354,9 +370,12 @@ void Terminal::finished(int exit_code) {
         exit_code_ = exit_code;
         ended_ = Clock::now();
         announce = visible_ && notify_ && !reported_.load();
+        listed = visible_;
         chat = chat_;
     }
     changed_.notify_all();
+    if (listed)
+        changed(chat);
     if (!announce)
         return;
     post_session_notice(chat, {{"role", "event"},
@@ -856,13 +875,16 @@ std::shared_ptr<Terminal> open(const TerminalSpec& spec, std::string* error) {
     auto terminal = TerminalAccess::make(spec, true);
     if (!TerminalAccess::start_pty(*terminal, spec, error))
         return nullptr;
-    std::lock_guard<std::mutex> lock(registry_mutex);
-    const std::string preferred = !spec.name.empty() ? spec.name : spec.command.empty() ? "shell" : name_from_command(spec.command);
-    TerminalAccess::set_visible(*terminal, unique_name(spec.chat, preferred));
-    // A new terminal's first read shows its start, such as a REPL banner.
-    TerminalAccess::read_from_start(*terminal);
-    registry.push_back(terminal);
-    prune_finished(spec.chat);
+    {
+        std::lock_guard<std::mutex> lock(registry_mutex);
+        const std::string preferred = !spec.name.empty() ? spec.name : spec.command.empty() ? "shell" : name_from_command(spec.command);
+        TerminalAccess::set_visible(*terminal, unique_name(spec.chat, preferred));
+        // A new terminal's first read shows its start, such as a REPL banner.
+        TerminalAccess::read_from_start(*terminal);
+        registry.push_back(terminal);
+        prune_finished(spec.chat);
+    }
+    changed(spec.chat);
     return terminal;
 }
 
@@ -883,17 +905,20 @@ std::size_t running_count(const std::string& chat) {
 }
 
 bool move_to_background(const std::shared_ptr<Terminal>& terminal, const std::string& preferred_name) {
-    std::lock_guard<std::mutex> lock(registry_mutex);
     const std::string chat = terminal->chat();
-    if (chat.empty() || running_locked(chat) >= kMaximumRunning)
-        return false;
-    // Commands bash moved are numbered per chat: bash-1, bash-2... A number
-    // is never reused, so a name in an old notice cannot mean another command.
-    static std::map<std::string, int> moved;
-    TerminalAccess::set_visible(*terminal, preferred_name.empty() ? unique_name(chat, "bash-" + std::to_string(++moved[chat]))
-                                                                  : unique_name(chat, preferred_name));
-    registry.push_back(terminal);
-    prune_finished(chat);
+    {
+        std::lock_guard<std::mutex> lock(registry_mutex);
+        if (chat.empty() || running_locked(chat) >= kMaximumRunning)
+            return false;
+        // Commands bash moved are numbered per chat: bash-1, bash-2... A number
+        // is never reused, so a name in an old notice cannot mean another command.
+        static std::map<std::string, int> moved;
+        TerminalAccess::set_visible(*terminal, preferred_name.empty() ? unique_name(chat, "bash-" + std::to_string(++moved[chat]))
+                                                                      : unique_name(chat, preferred_name));
+        registry.push_back(terminal);
+        prune_finished(chat);
+    }
+    changed(chat);
     return true;
 }
 
@@ -917,8 +942,33 @@ std::vector<std::shared_ptr<Terminal>> list(const std::string& chat) {
 }
 
 void forget(const std::shared_ptr<Terminal>& terminal) {
-    std::lock_guard<std::mutex> lock(registry_mutex);
-    registry.erase(std::remove(registry.begin(), registry.end(), terminal), registry.end());
+    {
+        std::lock_guard<std::mutex> lock(registry_mutex);
+        registry.erase(std::remove(registry.begin(), registry.end(), terminal), registry.end());
+    }
+    changed(terminal->chat());
+}
+
+void set_change_listener(std::function<void(const std::string& chat)> listener) {
+    std::lock_guard<std::mutex> lock(listener_mutex);
+    change_listener = std::move(listener);
+}
+
+json list_json(const std::string& chat) {
+    json out = json::array();
+    for (const auto& terminal : list(chat)) {
+        json item = {{"name", terminal->name()},
+                     {"command", terminal->command()},
+                     {"interactive", terminal->interactive()},
+                     {"started_at_ms", terminal->started_at_ms()},
+                     {"running", terminal->running()}};
+        if (!terminal->description().empty())
+            item["description"] = terminal->description();
+        if (const auto code = terminal->exit_code())
+            item["exit_code"] = *code;
+        out.push_back(std::move(item));
+    }
+    return out;
 }
 
 bool has_running(const std::string& chat) {
@@ -955,6 +1005,7 @@ void close_chat(const std::string& chat) {
 }
 
 void close_all() {
+    set_change_listener(nullptr); // shutting down: nobody to tell
     std::vector<std::shared_ptr<Terminal>> closing;
     {
         std::lock_guard<std::mutex> lock(registry_mutex);

@@ -36,6 +36,7 @@ struct TerminalSpec {
     std::string chat;
     std::string name; // preferred; made unique within the chat
     std::string command;
+    std::string description; // the bash call's plain-words description, if any
     std::string working_directory;
     std::string workspace_root;
     SecurityMode security_mode = SecurityMode::Default;
@@ -69,6 +70,13 @@ public:
     }
     bool interactive() const {
         return interactive_;
+    }
+    const std::string& description() const {
+        return description_;
+    }
+    // Wall-clock start, in milliseconds since the epoch.
+    long long started_at_ms() const {
+        return started_at_ms_;
     }
     bool running() const;
     std::optional<int> exit_code() const;
@@ -127,6 +135,8 @@ private:
 
     const long serial_;
     const std::string command_;
+    const std::string description_;
+    const long long started_at_ms_;
     const bool interactive_;
     const bool notify_;
     std::atomic<bool> reported_{false};
@@ -192,6 +202,13 @@ constexpr std::size_t kMaximumRunning = 6;
 
 // Finished terminals reach their chat as session notices
 // (runtime/execution/session_notices.hpp).
+
+// Called with the chat's name whenever one of its listed terminals appears,
+// exits or leaves the list (the web shows running terminals live).
+void set_change_listener(std::function<void(const std::string& chat)> listener);
+// The chat's listed terminals for clients: name, command, description,
+// started_at_ms, running, exit_code.
+json list_json(const std::string& chat);
 
 void rename_chat(const std::string& from, const std::string& to);
 void close_chat(const std::string& chat);
