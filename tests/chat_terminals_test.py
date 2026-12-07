@@ -109,7 +109,10 @@ with tempfile.TemporaryDirectory(prefix='nubols-terminals-') as directory:
         assert stopped['running'] is False and 'exit_code' in stopped, stopped
         time.sleep(1)
         assert len(asked) == turns, ('a stop by the user starts no notice turn', asked[turns:])
-        print('PASS: terminals listed and streamed on start and exit; the user can stop one')
+        log = (state / 'logs' / 'server.log').read_text()
+        assert '"http.received"' in log and '"tool.started"' in log and '"terminal.finished"' in log, log[-2000:]
+        assert 'terminals-test' not in log, 'the API token never reaches the server log'
+        print('PASS: terminals listed and streamed on start and exit; the user can stop one; the server keeps a log')
     finally:
         process.terminate()
         process.wait(10)

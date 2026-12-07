@@ -31,6 +31,9 @@ enum class ToolPermissionDecision {
 
 ToolPermissionDecision tool_permission_for_call(const Session& session, const std::string& tool_name);
 
+// Tool calls executing right now: name, session, run_id, seconds (for the server log).
+json running_tool_calls();
+
 ToolExecutionResult execute_tool_call(const PendingToolCall& call, json& messages, const RunCallbacks& cbs,
                                       const std::string& session_name, const std::string& run_id, std::atomic<bool>* stop_flag,
                                       RunContextScope& run_context);
