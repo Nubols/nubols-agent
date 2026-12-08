@@ -195,6 +195,26 @@ std::string minutes_text(double seconds) {
     return std::to_string(minutes) + (minutes == 1 ? " minute" : " minutes");
 }
 
+std::string elapsed_text(long long seconds) {
+    if (seconds < 60)
+        return std::to_string(seconds) + "s";
+    return std::to_string(seconds / 60) + "m " + std::to_string(seconds % 60) + "s";
+}
+
+long long usage_number(const json& usage, const char* key) {
+    const auto found = usage.find(key);
+    return found != usage.end() && found->is_number_integer() ? found->get<long long>() : 0;
+}
+
+// Cached input tokens, from Anthropic's or OpenAI's usage shape.
+long long cached_input_tokens(const json& usage) {
+    long long cached = usage_number(usage, "cache_read_input_tokens");
+    for (const char* details : {"prompt_tokens_details", "input_tokens_details"})
+        if (usage.contains(details) && usage[details].is_object())
+            cached += usage_number(usage[details], "cached_tokens");
+    return cached;
+}
+
 std::string joined_list(const std::vector<std::string>& parts) {
     std::string text;
     for (size_t index = 0; index < parts.size(); ++index) {
@@ -310,6 +330,9 @@ TurnResult run_turn(TurnRequest turn) {
     RunDeadline deadline(max_seconds, stop_flag);
     const auto run_started = std::chrono::steady_clock::now();
     bool limit_warned = false;
+    // For the status line stored after each step.
+    long long run_input_tokens = 0, run_cached_tokens = 0, run_output_tokens = 0, context_tokens = -1;
+    bool run_cost_known = false;
     int requests = 0;
     long long tokens = 0;
     std::map<std::string, std::pair<std::string, int>> repeated;
@@ -732,11 +755,20 @@ TurnResult run_turn(TurnRequest turn) {
             tokens += static_cast<long long>(estimate_request_tokens(request_messages, live_system, live_tools)) +
                       static_cast<long long>((assistant_bytes + 3) / 4);
         }
-        if ((max_run_cost > 0 || max_daily_cost > 0) && latest_usage.is_object() && !latest_usage.empty()) {
+        if (latest_usage.is_object() && !latest_usage.empty()) {
             const auto price =
                 nebula::runtime::request_usage_details(usage_identity, latest_usage).value("price_estimate", json::object());
-            if (price.value("status", "") == "estimated_api_cost" && price.contains("amount") && price["amount"].is_number())
+            if (price.value("status", "") == "estimated_api_cost" && price.contains("amount") && price["amount"].is_number()) {
                 run_cost += price["amount"].get<double>();
+                run_cost_known = true;
+            }
+            const long long input = nebula::runtime::usage_input_tokens(latest_usage);
+            if (input >= 0) {
+                context_tokens = input;
+                run_input_tokens += input;
+            }
+            run_cached_tokens += cached_input_tokens(latest_usage);
+            run_output_tokens += std::max(usage_number(latest_usage, "output_tokens"), usage_number(latest_usage, "completion_tokens"));
         }
         if (!session_name.empty() && latest_usage.is_object() && !latest_usage.empty()) {
             size_t usage_message_count =
@@ -862,6 +894,55 @@ TurnResult run_turn(TurnRequest turn) {
             }
             if (tool_result.return_to_caller)
                 return {TurnStatus::Completed};
+        }
+        // Like FreeHand's meter: after each step that ran tools, store one line
+        // with the context size, the run's tokens, cost and time, and any limits,
+        // so the model can pace its work. It is stored (a silent event the
+        // transcript hides), so history stays append-only and the cache holds.
+        if (!session_name.empty() && !tool_calls.empty()) {
+            const json window = context_window_status(session_name);
+            const long long window_tokens = window.value("window", 0LL);
+            std::vector<std::string> parts = {"step " + std::to_string(requests)};
+            if (context_tokens >= 0) {
+                std::string context = "context " + grouped_number(context_tokens) + " tokens";
+                if (window_tokens > 0) {
+                    context += " (" + std::to_string(context_tokens * 100 / window_tokens) + "% of " +
+                               grouped_number(window_tokens);
+                    const long long threshold = window.value("auto_compact", 0LL);
+                    if (use_compaction && window.value("auto_compact_enabled", false) && threshold > 0)
+                        context += "; auto-compact in " + grouped_number(std::max(0LL, threshold - context_tokens));
+                    context += ")";
+                }
+                parts.push_back(context);
+            }
+            if (run_input_tokens > 0 || run_output_tokens > 0) {
+                std::string used = "this run " + grouped_number(run_input_tokens) + " in";
+                if (run_cached_tokens > 0)
+                    used += " (" + grouped_number(run_cached_tokens) + " cached)";
+                used += ", " + grouped_number(run_output_tokens) + " out";
+                if (max_tokens > 0)
+                    used += " of a " + grouped_number(max_tokens) + "-token limit";
+                parts.push_back(used);
+            }
+            if (run_cost_known)
+                parts.push_back(usd(run_cost) + (max_run_cost > 0 ? " of " + usd(max_run_cost) : std::string()) +
+                                " estimated cost");
+            const auto elapsed_seconds =
+                std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - run_started).count();
+            parts.push_back(elapsed_text(elapsed_seconds) +
+                            (max_seconds > 0 ? " of " + minutes_text(max_seconds) : std::string()) + " elapsed");
+            if (max_requests > 0)
+                parts.push_back(std::to_string(requests) + " of " + grouped_number(max_requests) + " model requests");
+            std::string line;
+            for (const auto& part : parts)
+                line += (line.empty() ? "" : " | ") + part;
+            messages.push_back({{"role", "event"},
+                                {"event", "status"},
+                                {"silent", true},
+                                {"passive", true},
+                                {"content", nebula::harness::status_line(line)},
+                                {"created_at_ms", message_timestamp_ms()}});
+            checkpoint();
         }
         // All results sent back in one request on the next loop iteration.
     }

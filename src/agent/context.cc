@@ -97,6 +97,11 @@ static ContextLimits context_limits(const std::string& chat_name) {
 int input_context_limit(const std::string& chat_name) {
     return context_limits(chat_name).input;
 }
+json context_window_status(const std::string& chat_name) {
+    const ContextLimits limits = context_limits(chat_name);
+    return {{"window", limits.display}, {"auto_compact", limits.auto_compact}, {"auto_compact_enabled", limits.auto_summarize}};
+}
+
 int context_output_limit(const std::string& chat_name) {
     return context_limits(chat_name).output;
 }
