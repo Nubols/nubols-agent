@@ -41,6 +41,12 @@ json collapse_messages_for_api(const json& raw, bool hide_thinking) {
         size_t j = start;
         while (j < raw.size()) {
             const std::string role = raw[j].value("role", "");
+            // A step's status line sits between its results and the next
+            // step's calls; it must not split one run of tool steps in two.
+            if (role == "event" && raw[j].value("silent", false)) {
+                ++j;
+                continue;
+            }
             if (role != "tool_use")
                 break;
 
