@@ -131,7 +131,7 @@ task_supervisor_test: $(TASK_SUPERVISOR_TEST_OBJ) $(OBJ_DIR)/runtime/execution/t
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/task_supervisor_test $^ -lpthread
 	./$(OBJ_DIR)/task_supervisor_test
 
-http_security_test: $(HTTP_SECURITY_TEST_OBJ) $(OBJ_DIR)/http/security.o $(OBJ_DIR)/config/config.o $(OBJ_DIR)/config/env.o $(OBJ_DIR)/session/session.o $(OBJ_DIR)/runtime/usage/usage_ledger.o $(OBJ_DIR)/runtime/usage/usage_pricing.o $(OBJ_DIR)/runtime/paths.o $(OBJ_DIR)/runtime/execution/run_context.o $(OBJ_DIR)/util/json_io.o $(OBJ_DIR)/auth/opencode_auth.o $(OBJ_DIR)/auth/api_key_store.o $(PLATFORM_OBJS)
+http_security_test: $(HTTP_SECURITY_TEST_OBJ) $(OBJ_DIR)/http/security.o $(OBJ_DIR)/util/debug_log.o $(OBJ_DIR)/cli/options.o $(OBJ_DIR)/config/config.o $(OBJ_DIR)/config/env.o $(OBJ_DIR)/session/session.o $(OBJ_DIR)/runtime/usage/usage_ledger.o $(OBJ_DIR)/runtime/usage/usage_pricing.o $(OBJ_DIR)/runtime/paths.o $(OBJ_DIR)/runtime/execution/run_context.o $(OBJ_DIR)/util/json_io.o $(OBJ_DIR)/auth/opencode_auth.o $(OBJ_DIR)/auth/api_key_store.o $(PLATFORM_OBJS)
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/http_security_test $^ $(LIBS)
 	./$(OBJ_DIR)/http_security_test
 
