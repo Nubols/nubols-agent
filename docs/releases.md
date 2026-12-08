@@ -21,7 +21,7 @@ Each release holds:
 ```
 install.sh
 install.ps1                      Windows: runs install.sh inside WSL, adds a nubols command
-latest.txt                       the version, for example 0.2.4
+latest.txt                       the version, for example 0.2.5
 SHA256SUMS                       one line per archive
 nubols-linux-x86_64.tar.gz       built on Ubuntu 22.04, runs on 22.04 and newer
 nubols-darwin-arm64.tar.gz       macOS 13+, OpenSSL linked in (experimental)
