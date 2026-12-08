@@ -138,6 +138,32 @@ void anthropic_stream_contract() {
         {{"model", "claude-opus-5-5"}, {"reasoning_effort", "xhigh"}, {"temperature", .7}, {"thinking", false}});
     require(!opus.contains("temperature") && !opus.contains("thinking") && opus["output_config"]["effort"] == "xhigh",
             "Opus 5.5 uses adaptive thinking and rejects obsolete request knobs");
+    const auto request_for = [](const std::string& model, const std::string& effort, json extra = json::object()) {
+        json settings = {{"model", model}, {"reasoning_effort", effort}};
+        settings.update(extra);
+        return build_anthropic_messages_request({{"messages", json::array({{{"role", "user"}, {"content", "test"}}})}},
+                                                settings);
+    };
+    for (const char* model : {"claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-opus-5", "claude-opus-4-8"})
+        require(request_for(model, "low")["output_config"]["effort"] == "low",
+                std::string("the picked effort reaches ") + model);
+    require(request_for("claude-opus-4-6", "xhigh")["output_config"]["effort"] == "high" &&
+                request_for("claude-opus-4-5", "max")["output_config"]["effort"] == "high" &&
+                request_for("claude-sonnet-5-5", "none")["output_config"]["effort"] == "low",
+            "an effort a model does not take becomes the nearest one it does");
+    require(!request_for("claude-haiku-4-5", "high").contains("output_config") &&
+                !request_for("claude-sonnet-4-5", "high").contains("output_config"),
+            "models that reject effort do not receive it");
+    const auto opus_48 = request_for("claude-opus-4-8", "high", {{"temperature", .5}});
+    require(opus_48["thinking"]["type"] == "adaptive" && !opus_48.contains("temperature"),
+            "Opus 4.8 gets adaptive thinking and no temperature");
+    require(!request_for("claude-opus-4-7", "high", {{"thinking", false}}).contains("thinking"),
+            "an agent that turns thinking off keeps it off on models where off is the default");
+    require(!request_for("claude-sonnet-5-5", "high").contains("thinking") &&
+                !request_for("claude-fable-5-2", "high", {{"temperature", .5}}).contains("temperature"),
+            "later models keep their default thinking and get no temperature");
+    require(request_for("claude-haiku-4-5", "high", {{"temperature", .5}})["temperature"] == .5,
+            "older models without thinking keep their temperature");
     const auto emit = [](AnthropicStreamParser& wire, const json& event) {
         return wire.feed("data: " + event.dump() + "\n\n");
     };
