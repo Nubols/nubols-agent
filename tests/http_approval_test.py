@@ -18,7 +18,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         messages = body['messages']
-        start = max(i for i, message in enumerate(messages) if message['role'] == 'user')
+        start = max(i for i, message in enumerate(messages) if message['role'] == 'user' and '[status] ' not in message['content'])
         prompt = messages[start]['content']
         count = sum(message['role'] == 'tool' for message in messages[start:])
         name, args = None, None

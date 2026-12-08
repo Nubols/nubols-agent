@@ -147,9 +147,15 @@ int main() {
                     static_cast<size_t>(input_context_limit("long-turn")),
                 "each normal request fits after compaction");
         ++normal_requests;
-        if (normal_requests > 1)
-            require(load_chat("long-turn").back().value("role", "") == "tool_result",
+        if (normal_requests > 1) {
+            // The step's status line (a silent event) follows its tool results.
+            const json saved = load_chat("long-turn");
+            auto last = saved.rbegin();
+            while (last != saved.rend() && last->value("event", "") == "status")
+                ++last;
+            require(last != saved.rend() && last->value("role", "") == "tool_result",
                     "completed effects reach disk before the next request");
+        }
         if (normal_requests <= 20)
             return std::make_unique<Source>(
                 Event::tool_event("context_probe", {{"iteration", normal_requests}}, "step-" + std::to_string(normal_requests)));

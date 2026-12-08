@@ -37,7 +37,8 @@ class Provider(http.server.BaseHTTPRequestHandler):
         requests.append(request)
         history = request['messages']
         user = next((m['content'] for m in reversed(history) if m.get('role') == 'user'), '')
-        result = history[-1].get('role') == 'tool_result'
+        # The step's status line (a silent event) follows its tool results.
+        result = [m for m in history if m.get('event') != 'status'][-1].get('role') == 'tool_result'
         if user == 'RETRY_RUN' and sum(r['messages'][-1].get('content') == 'RETRY_RUN' for r in requests) == 1:
             self.send_error(503, 'temporary failure'); return
         if user == 'FAIL_RUN':
@@ -471,7 +472,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         send('1'); until(crash_ready.is_set, pump)
         assert (root / 'crash.txt').read_text() == 'checkpoint survives'
         saved = [json.loads(f.read_text()) for f in (state / 'chats').glob('*.json')]
-        assert any(h[-1].get('role') == 'tool_result' for h in saved), 'completed edit is saved before the blocked provider request'
+        assert any([m for m in h if m.get('event') != 'status'][-1].get('role') == 'tool_result' for h in saved), 'completed edit is saved before the blocked provider request'
         send('RECOVERED_FOLLOWUP\r')
         until(lambda: any('RECOVERED_FOLLOWUP' in json.loads(f.read_text()) for f in (state / 'pending').glob('*.json')), pump)
         (state / 'chats' / 'another.json').write_text(json.dumps([{'role': 'user', 'content': 'UniqueTopicXY'}, {'role': 'assistant', 'content': 'Other resume summary'}]))

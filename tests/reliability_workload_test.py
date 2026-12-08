@@ -24,7 +24,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
         global active, peak
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         messages = body["messages"]
-        last = max(i for i,m in enumerate(messages) if m["role"] == "user")
+        last = max(i for i,m in enumerate(messages) if m["role"] == "user" and "[status] " not in m["content"])
         prompt = messages[last]["content"]
         tools = [m for m in messages[last+1:] if m["role"] == "tool"]
         name = args = None

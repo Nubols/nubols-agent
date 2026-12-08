@@ -21,7 +21,9 @@ class Provider(http.server.BaseHTTPRequestHandler):
         if 'You generate descriptive conversation titles.' in request.get('system', ''):
             self.send({'type': 'text', 'content': 'Steer Test'})
         else:
-            last = request['messages'][-1]
+            # The step's status line (a silent event) follows its tool results.
+            history = [m for m in request['messages'] if m.get('event') != 'status']
+            last = history[-1]
             asked.append(last)
             content = str(last.get('content', ''))
             try:
@@ -29,7 +31,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
                     self.send({'type': 'tool', 'name': 'bash', 'args': {'cmd': 'touch started; sleep 4; echo LONG_DONE'}})
                 elif last.get('role') == 'user' and content == 'watch it':
                     self.send({'type': 'tool', 'name': 'bash', 'args': {'cmd': 'sleep 3; echo LAST_LINE; sleep 0.15', 'background': True}})
-                elif last.get('role') == 'tool_result' and last.get('name') == 'bash' and 'LAST_LINE' in json.dumps(request['messages'][-2:]):
+                elif last.get('role') == 'tool_result' and last.get('name') == 'bash' and 'LAST_LINE' in json.dumps(history[-2:]):
                     self.send({'type': 'tool', 'name': 'terminal', 'args': {'action': 'read', 'name': last['result']['terminal'],
                                                                            'timeout': 10, 'until': 'LAST_LINE'}})
                 elif last.get('role') == 'user' and content == 'talk long':
