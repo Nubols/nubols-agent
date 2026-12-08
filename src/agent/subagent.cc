@@ -110,11 +110,10 @@ std::optional<AgentDef> inherited_subagent_agent(const std::string& parent) {
 json build_subagent_initial_messages(const std::string& parent, const std::string& task, const json* parent_messages,
                                      const std::string& known_context) {
     const std::string known =
-        known_context.empty()
-            ? ""
-            : "Known context from the parent (already verified: trust it and do not re-read or re-derive it; read "
-              "only what the task needs beyond it):\n" +
-                  known_context + "\n\n";
+        known_context.empty() ? ""
+                              : "Known context from the parent (already verified: trust it and do not re-read or re-derive it; read "
+                                "only what the task needs beyond it):\n" +
+                                    known_context + "\n\n";
     return json::array({{{"role", "user"},
                          {"content", "You are a subagent created by a parent agent. Work on this task "
                                      "independently and keep the parent context clean.\n\n"
@@ -213,8 +212,7 @@ void stamp_subagent_completion(SessionMeta& meta) {
     // Distinguish repeated runs of the same child, even with identical summaries.
     meta.completion_id = std::to_string(message_timestamp_ms()) + "_" + new_transient_chat_id();
 }
-void finish_subagent_meta(SessionMeta& meta, bool completed, bool cancelled, const std::string& error,
-                          const std::string& error_code) {
+void finish_subagent_meta(SessionMeta& meta, bool completed, bool cancelled, const std::string& error, const std::string& error_code) {
     if (meta.terminal)
         return;
     // A budget stop also sets the run's stop flag; it is a pause, not a cancel.
@@ -229,8 +227,8 @@ void finish_subagent_meta(SessionMeta& meta, bool completed, bool cancelled, con
             meta.summary += "\nLast progress: " + progress;
     } else if (paused) {
         const auto progress = meta.summary;
-        meta.summary = "Subagent paused: " + error +
-                       "\nResume it with control_subagent action=continue; its history and work are kept.";
+        meta.summary =
+            "Subagent paused: " + error + "\nResume it with control_subagent action=continue; its history and work are kept.";
         if (!progress.empty())
             meta.summary += "\nLast progress: " + progress;
     } else if (!completed) {

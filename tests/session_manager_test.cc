@@ -548,8 +548,11 @@ int main() {
     require(take_session_notices("delegation-renamed").size() == 1, "completion snapshot resolves the current parent");
     {
         std::vector<std::string> announced;
-        set_session_notice_settled_listener([&](const std::string& key) { announced.push_back(key); });
-        post_session_notice("listener-chat", {{"role", "event"}, {"event", "terminal"}, {"source", "terminal:77"}, {"content", "done"}});
+        set_session_notice_settled_listener([&](const std::string& key) {
+            announced.push_back(key);
+        });
+        post_session_notice("listener-chat",
+                            {{"role", "event"}, {"event", "terminal"}, {"source", "terminal:77"}, {"content", "done"}});
         require(take_session_notices("listener-chat").size() == 1, "the running turn takes the notice");
         settle_session_notice("terminal:77");
         require(announced == std::vector<std::string>{"terminal:77"},
@@ -600,12 +603,11 @@ int main() {
             "a harness note reaches the model as a system reminder beside the user's words");
     require(steered[0].value("content", "") == "also add tests", "the stored message keeps only what the user wrote");
     const json change_record = {{"id", "chg_1"}, {"path", "a.txt"}, {"patch", "diff --git a/a.txt b/a.txt"}, {"after_blob", "abc"}};
-    json edits = json::array({{{"role", "tool_result"},
-                               {"name", "edit_file"},
-                               {"result", {{"ok", true}, {"path", "a.txt"}, {"action", "updated"}, {"replacements", 1}, {"change", change_record}}}},
-                              {{"role", "tool_result"},
-                               {"name", "workspace_changes"},
-                               {"result", {{"ok", true}, {"change", change_record}}}}});
+    json edits = json::array(
+        {{{"role", "tool_result"},
+          {"name", "edit_file"},
+          {"result", {{"ok", true}, {"path", "a.txt"}, {"action", "updated"}, {"replacements", 1}, {"change", change_record}}}},
+         {{"role", "tool_result"}, {"name", "workspace_changes"}, {"result", {{"ok", true}, {"change", change_record}}}}});
     json projected_edits = project_messages_for_model(edits);
     const json& compact_edit = projected_edits[0]["result"];
     require(!compact_edit.contains("change") && compact_edit.value("change_id", "") == "chg_1" &&

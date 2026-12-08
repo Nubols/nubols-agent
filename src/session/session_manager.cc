@@ -107,7 +107,7 @@ std::string Session::effective_url() const {
 }
 
 std::string Session::effective_model() const {
-    std::string resolved = !model.empty()                         ? model
+    std::string resolved = !model.empty()                                ? model
                            : (agent && agent->model && !default_profile) ? *agent->model
                                                                          : inherited_default_model(*this);
     const auto provider = effective_provider();

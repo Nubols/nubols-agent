@@ -1,6 +1,5 @@
 #include "agent/runner.hpp"
 #include "agent/context.hpp"
-#include "runtime/harness_messages.hpp"
 #include "agent/provider_factory.hpp"
 #include "agent/tool_executor.hpp"
 #include "config/config.hpp"
@@ -10,18 +9,19 @@
 #include "runtime/execution/run_registry.hpp"
 #include "runtime/execution/session_notices.hpp"
 #include "runtime/execution/steering.hpp"
+#include "runtime/harness_messages.hpp"
 #include "runtime/usage/usage.hpp"
 #include "session/session.hpp"
 #include "session/session_manager.hpp"
 #include "tools/registry.hpp"
 #include "util/debug_log.hpp"
 
-#include <cstdlib>
 #include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
@@ -292,13 +292,13 @@ TurnResult run_turn(TurnRequest turn) {
     // Turns have no request cap unless NUBOLS_RUN_MAX_REQUESTS sets one; the
     // time, repetition and cost bounds still apply. Batch jobs keep their own cap.
     const char* request_cap = std::getenv("NUBOLS_RUN_MAX_REQUESTS");
-    const int max_requests = turn.max_requests >= 0          ? turn.max_requests
+    const int max_requests = turn.max_requests >= 0        ? turn.max_requests
                              : request_cap && *request_cap ? std::max(0, std::atoi(request_cap))
                                                            : 0;
     // Likewise no time limit unless NUBOLS_RUN_MAX_SECONDS or run_max_seconds
     // sets one; batch jobs pass their own deadline.
     const char* time_cap = std::getenv("NUBOLS_RUN_MAX_SECONDS");
-    const int max_seconds = turn.max_seconds >= 0        ? turn.max_seconds
+    const int max_seconds = turn.max_seconds >= 0   ? turn.max_seconds
                             : time_cap && *time_cap ? std::max(0, std::atoi(time_cap))
                                                     : config.value("run_max_seconds", 0);
     const auto budget_session = SessionManager::instance().get(session_name);
@@ -529,8 +529,7 @@ TurnResult run_turn(TurnRequest turn) {
             if (!near.empty()) {
                 limit_warned = true;
                 request_messages.push_back(
-                    {{"role", "user"},
-                     {"content", nebula::harness::with_harness_note(nebula::harness::run_limit_note(near), "")}});
+                    {{"role", "user"}, {"content", nebula::harness::with_harness_note(nebula::harness::run_limit_note(near), "")}});
             }
         }
         json request = {{"messages", request_messages}, {"tools", live_tools}};
@@ -768,7 +767,8 @@ TurnResult run_turn(TurnRequest turn) {
                 run_input_tokens += input;
             }
             run_cached_tokens += cached_input_tokens(latest_usage);
-            run_output_tokens += std::max(usage_number(latest_usage, "output_tokens"), usage_number(latest_usage, "completion_tokens"));
+            run_output_tokens +=
+                std::max(usage_number(latest_usage, "output_tokens"), usage_number(latest_usage, "completion_tokens"));
         }
         if (!session_name.empty() && latest_usage.is_object() && !latest_usage.empty()) {
             size_t usage_message_count =
@@ -906,8 +906,7 @@ TurnResult run_turn(TurnRequest turn) {
             if (context_tokens >= 0) {
                 std::string context = "context " + grouped_number(context_tokens) + " tokens";
                 if (window_tokens > 0) {
-                    context += " (" + std::to_string(context_tokens * 100 / window_tokens) + "% of " +
-                               grouped_number(window_tokens);
+                    context += " (" + std::to_string(context_tokens * 100 / window_tokens) + "% of " + grouped_number(window_tokens);
                     const long long threshold = window.value("auto_compact", 0LL);
                     if (use_compaction && window.value("auto_compact_enabled", false) && threshold > 0)
                         context += "; auto-compact in " + grouped_number(std::max(0LL, threshold - context_tokens));
@@ -925,12 +924,11 @@ TurnResult run_turn(TurnRequest turn) {
                 parts.push_back(used);
             }
             if (run_cost_known)
-                parts.push_back(usd(run_cost) + (max_run_cost > 0 ? " of " + usd(max_run_cost) : std::string()) +
-                                " estimated cost");
+                parts.push_back(usd(run_cost) + (max_run_cost > 0 ? " of " + usd(max_run_cost) : std::string()) + " estimated cost");
             const auto elapsed_seconds =
                 std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - run_started).count();
-            parts.push_back(elapsed_text(elapsed_seconds) +
-                            (max_seconds > 0 ? " of " + minutes_text(max_seconds) : std::string()) + " elapsed");
+            parts.push_back(elapsed_text(elapsed_seconds) + (max_seconds > 0 ? " of " + minutes_text(max_seconds) : std::string()) +
+                            " elapsed");
             if (max_requests > 0)
                 parts.push_back(std::to_string(requests) + " of " + grouped_number(max_requests) + " model requests");
             std::string line;

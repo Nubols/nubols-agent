@@ -165,8 +165,8 @@ void bootstrap_app(const CliOptions& cli, AppState& app) {
     // The server always keeps a log (rotated at 10 MB): a hang or a lost
     // message on a remote workspace can't be diagnosed after a restart otherwise.
     if (cli.debug || cli.server_mode) {
-        const auto log_path = cli.debug ? nebula::runtime::nebula_root() / "nubols-debug.log"
-                                        : nebula::runtime::nebula_root() / "logs" / "server.log";
+        const auto log_path =
+            cli.debug ? nebula::runtime::nebula_root() / "nubols-debug.log" : nebula::runtime::nebula_root() / "logs" / "server.log";
         std::error_code ignored;
         std::filesystem::create_directories(log_path.parent_path(), ignored);
         nebula::debug::initialize(log_path);

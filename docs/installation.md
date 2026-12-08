@@ -22,7 +22,7 @@ curl -fsSL https://nubols.com/install.sh | bash
 This downloads a ready-built Nubols for your system; nothing is compiled. The script installs it for your user only, never with `sudo`: the program goes in `~/.local/lib/nubols` and the `nubols` command in `~/.local/bin`. It checks each download against its published SHA-256 checksum and keeps the previous version so you can go back.
 
 ```sh
-curl -fsSL https://nubols.com/install.sh | bash -s -- --version 0.2.4   # a specific version
+curl -fsSL https://nubols.com/install.sh | bash -s -- --version 0.2.5   # a specific version
 curl -fsSL https://nubols.com/install.sh | bash -s -- --uninstall       # remove Nubols
 ```
 
@@ -34,10 +34,10 @@ Add `--from-source` to clone Nubols and compile it on your machine instead, for 
 
 ```sh
 curl -fsSL https://nubols.com/install.sh | bash -s -- --from-source                 # the main branch
-curl -fsSL https://nubols.com/install.sh | bash -s -- --from-source --ref v0.2.4    # a release tag
+curl -fsSL https://nubols.com/install.sh | bash -s -- --from-source --ref v0.2.5    # a release tag
 ```
 
-It needs the [build tools](#build-from-source) below and takes a few minutes. The result is installed the same way, as version `0.2.4-src.<commit>`, and [`nubols update`](#update-and-uninstall) rebuilds it when the branch moves. `--repo URL` builds from another Git repository, such as your fork.
+It needs the [build tools](#build-from-source) below and takes a few minutes. The result is installed the same way, as version `0.2.5-src.<commit>`, and [`nubols update`](#update-and-uninstall) rebuilds it when the branch moves. `--repo URL` builds from another Git repository, such as your fork.
 
 ## Build from source
 

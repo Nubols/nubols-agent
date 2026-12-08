@@ -280,7 +280,7 @@ json inspect_configuration(const std::string& chat) {
     const auto definitions = session.effective_tools_json();
     for (const auto& tool : definitions)
         tools.push_back(tool["name"]);
-    const auto provider_source = !session.provider.empty()                                        ? session_source(session)
+    const auto provider_source = !session.provider.empty() ? session_source(session)
                                  : session.model.empty() && session.agent && session.agent->model && !session.default_profile
                                      ? agent_source(session)
                                      : file_source("provider");

@@ -141,12 +141,10 @@ void anthropic_stream_contract() {
     const auto request_for = [](const std::string& model, const std::string& effort, json extra = json::object()) {
         json settings = {{"model", model}, {"reasoning_effort", effort}};
         settings.update(extra);
-        return build_anthropic_messages_request({{"messages", json::array({{{"role", "user"}, {"content", "test"}}})}},
-                                                settings);
+        return build_anthropic_messages_request({{"messages", json::array({{{"role", "user"}, {"content", "test"}}})}}, settings);
     };
     for (const char* model : {"claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-opus-5", "claude-opus-4-8"})
-        require(request_for(model, "low")["output_config"]["effort"] == "low",
-                std::string("the picked effort reaches ") + model);
+        require(request_for(model, "low")["output_config"]["effort"] == "low", std::string("the picked effort reaches ") + model);
     require(request_for("claude-opus-4-6", "xhigh")["output_config"]["effort"] == "high" &&
                 request_for("claude-opus-4-5", "max")["output_config"]["effort"] == "high" &&
                 request_for("claude-sonnet-5-5", "none")["output_config"]["effort"] == "low",

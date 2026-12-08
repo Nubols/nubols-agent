@@ -1506,8 +1506,8 @@ void register_builtin_commands() {
                  row.suffix = provider_name(choice.provider);
                  choice.efforts = reasoning_efforts_for(choice.model);
                  const auto selected_session = SessionManager::instance().get(chat);
-                 choice.effort =
-                     selected_session ? selected_session->effective_reasoning_effort() : nebula::runtime::configuration_defaults().value("reasoning_effort", "medium");
+                 choice.effort = selected_session ? selected_session->effective_reasoning_effort()
+                                                  : nebula::runtime::configuration_defaults().value("reasoning_effort", "medium");
                  if (!choice.efforts.empty()) {
                      if (std::find(choice.efforts.begin(), choice.efforts.end(), choice.effort) == choice.efforts.end())
                          choice.effort = choice.efforts.front();

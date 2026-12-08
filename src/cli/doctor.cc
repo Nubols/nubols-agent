@@ -147,8 +147,8 @@ std::vector<DoctorCheck> run_doctor_checks() {
     const std::string provider_source = config_value_source("provider");
     const auto default_profile = load_default_agent_file();
     const std::string model_source = !env("NUBOLS_MODEL").empty() ? "NUBOLS_MODEL"
-                                     : default_profile          ? default_profile->source_file
-                                                                : "";
+                                     : default_profile            ? default_profile->source_file
+                                                                  : "";
     if (active_model.empty())
         add("Model", "Default model", "warn",
             "none chosen; set model: on the Default agent (" + nebula_dir() + "/agents/default.md) or pick one with /models");

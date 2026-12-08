@@ -474,8 +474,7 @@ int main() {
                                   create_context);
     const auto picked_runtime = SessionManager::instance().get(picked.value("chat", ""));
     require(picked_runtime && picked_runtime->effective_provider() == "claude-agent" &&
-                picked_runtime->effective_model() == "claude-haiku-4-5" &&
-                picked_runtime->effective_reasoning_effort() == "high",
+                picked_runtime->effective_model() == "claude-haiku-4-5" && picked_runtime->effective_reasoning_effort() == "high",
             "the parent can pick a subagent's model and effort");
     require(load_chat(picked.value("chat", ""))[0].value("content", "").find("Known context from the parent") != std::string::npos,
             "the parent's known context reaches the child prompt");

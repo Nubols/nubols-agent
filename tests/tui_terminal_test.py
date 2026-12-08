@@ -16,7 +16,8 @@ class Provider(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.end_headers()
-        history = request['messages']
+        # The step's status line (a silent event) follows its tool results.
+        history = [m for m in request['messages'] if m.get('event') != 'status']
         last = history[-1]
         user = next((m.get('content', '') for m in reversed(history) if m.get('role') == 'user'), '')
         if last.get('role') in ('user', 'event') and 'titles' not in request.get('system', ''):
