@@ -37,11 +37,21 @@ inline std::string triggered_event_header() {
     return "An external event triggered this message.";
 }
 
-// Sent once when a run has used 80% of a budget ("time", "token", "cost", "request").
-inline std::string run_limit_note(const std::string& budget) {
-    return "This run has used most of its " + budget +
-           " budget and will pause soon. Finish the current step, commit or save your work, and report what is "
-           "done and what remains.";
+// Stored with the user message that starts a run with limits, so the model can
+// plan the run around them from its first step. `limits` lists them, such as
+// "30 minutes and 500,000 tokens".
+inline std::string run_limits_note(const std::string& limits) {
+    return "This run has limits: " + limits +
+           ". When one is reached the run pauses: its work so far is kept, and the user can continue it. Plan the "
+           "work to fit; there is no need to wrap up early while the limits are far off.";
+}
+
+// Sent once, not stored, when a run has used 80% of a limit. `usage` says how
+// much, such as "24 of its 30 minutes".
+inline std::string run_limit_note(const std::string& usage) {
+    return "This run has used " + usage +
+           " and will pause at the limit. Its work is kept and the user can continue it. Finish or save the "
+           "current step so the pause loses nothing, then say what is done and what remains.";
 }
 
 // The model-visible text of a user message that carries a harness note.

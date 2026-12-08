@@ -37,12 +37,14 @@ words live in `include/runtime/harness_messages.hpp`.
 | "Write the final report from this subagent to its parent chat…" | `subagent_service.cc` | one-off request, not stored | A subagent finishes and its report is generated. |
 | Background-run note on a `bash` result ("Do not wait for it…") | `bash.cc` | `note` field of a tool result | A command outlives its timeout, starts with `background: true`, or is moved aside by a steered message ("The user sent a message while this ran…"). |
 | "[Old output cleared to save context…]" | `context.cc` `pruned_command_result` | replaces a tool result at projection | Old long command outputs once the context grows. |
+| "This run has limits: …" | `harness::run_limits_note` | `harness` on the user message that starts the run | A run starts with any limit set (`run_max_seconds`, the token budget, `run_max_cost_usd`, `daily_max_cost_usd`, a request cap). Stored, so it stays in the cached history; once per message, also after a restart. |
+| "This run has used … and will pause at the limit…" | `harness::run_limit_note` | one-off `user` message, not stored | A run has used 80% of one of its limits. Sent once per run. |
 
 ### Not conversation text
 
 - **Title generation:** `chat_title.cc` sends its own one-off request.
 - **Run limits:** "Run paused: …" messages are run errors shown to the user;
-  the model never receives them.
+  the model never receives them. It is told the limits themselves (rows above).
 - **Compaction prompt:** the summarizer instructions in `context.cc` are a
   separate request.
 
