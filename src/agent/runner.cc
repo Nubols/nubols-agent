@@ -803,6 +803,13 @@ TurnResult run_turn(TurnRequest turn) {
                 previous.first = value;
                 if (previous.second >= max_repeated)
                     return fail("no_progress", "Run paused: repeated tool call returned the same result: " + call.name);
+                // Say so one call before the pause, so the model can change course
+                // instead of being stopped without warning.
+                if (previous.second >= 2 && previous.second == max_repeated - 1 && messages.back()["result"].is_object())
+                    messages.back()["result"]["harness_note"] =
+                        "This call returned the same result " + std::to_string(previous.second) +
+                        " times in a row. One more identical result pauses the run as making no progress: try a "
+                        "different call, or wait for the work in another way.";
             }
             if (tool_result.return_to_caller)
                 return {TurnStatus::Completed};

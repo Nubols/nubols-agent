@@ -168,6 +168,24 @@ int main() {
     }
 
     {
+        // The call before the repeat pause carries a note in its result.
+        json history = json::array({{{"role", "user"}, {"content", "loop"}}});
+        TurnRequest repeat(history);
+        repeat.max_requests = 0;
+        repeat.max_total_tokens = 0;
+        repeat.max_repeated_results = 3;
+        std::vector<bool> noted;
+        repeat.source_factory = [&](const std::string&, const std::string&, const json& request, std::atomic<bool>*) {
+            noted.push_back(request["messages"].dump().find("One more identical result pauses the run") != std::string::npos);
+            return std::make_unique<VectorSource>(
+                std::vector<Event>{Event::tool_event("loop_probe", {{"value", 1}}, "same-" + std::to_string(noted.size()))});
+        };
+        const auto outcome = run_turn(std::move(repeat));
+        require(outcome.error_code == "no_progress", "identical results still pause the run");
+        require(noted == std::vector<bool>({false, false, true}), "the request before the pause carries the repeat note");
+    }
+
+    {
         // A run near its budget gets one model-only note to save work and report.
         json history = json::array({{{"role", "user"}, {"content", "loop"}}});
         std::vector<int> warned;
