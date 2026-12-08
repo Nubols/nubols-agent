@@ -29,6 +29,7 @@
 #include <mutex>
 #include <sstream>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -182,6 +183,28 @@ bool wait_for_retry(std::chrono::milliseconds delay, std::atomic<bool>* stop_fla
     return !(stop_flag && stop_flag->load());
 }
 
+std::string grouped_number(long long value) {
+    std::string digits = std::to_string(value);
+    for (int at = static_cast<int>(digits.size()) - 3; at > 0; at -= 3)
+        digits.insert(static_cast<size_t>(at), ",");
+    return digits;
+}
+
+std::string minutes_text(double seconds) {
+    const long long minutes = static_cast<long long>((seconds + 59) / 60);
+    return std::to_string(minutes) + (minutes == 1 ? " minute" : " minutes");
+}
+
+std::string joined_list(const std::vector<std::string>& parts) {
+    std::string text;
+    for (size_t index = 0; index < parts.size(); ++index) {
+        if (index > 0)
+            text += index + 1 == parts.size() ? " and " : ", ";
+        text += parts[index];
+    }
+    return text;
+}
+
 } // namespace
 
 TurnResult run_turn(TurnRequest turn) {
@@ -304,6 +327,32 @@ TurnResult run_turn(TurnRequest turn) {
         checkpoint();
         return TurnResult{TurnStatus::Failed, code, detail};
     };
+    // Tell the model the run's limits with the message that starts it, so it
+    // plans around them; the note is stored with that message, so it stays in
+    // the cached history instead of changing every request.
+    {
+        std::vector<std::string> limits;
+        if (max_seconds > 0)
+            limits.push_back(minutes_text(max_seconds));
+        if (max_tokens > 0)
+            limits.push_back(grouped_number(max_tokens) + " tokens");
+        if (max_run_cost > 0)
+            limits.push_back(usd(max_run_cost) + " of estimated API cost");
+        if (max_daily_cost > 0)
+            limits.push_back(usd(std::max(0.0, max_daily_cost - spent_before_run)) + " left of today's spend limit");
+        if (max_requests > 0)
+            limits.push_back(grouped_number(max_requests) + " model requests");
+        if (!limits.empty() && !messages.empty() && messages.back().value("role", "") == "user" &&
+            messages.back().value("content", json()).is_string()) {
+            auto& opening = messages.back();
+            const auto note = nebula::harness::run_limits_note(joined_list(limits));
+            const auto existing = opening.value("harness", json());
+            const std::string previous = existing.is_string() ? existing.get<std::string>() : "";
+            // A run resumed after a restart starts from the same message: note it once.
+            if (previous.find("This run has limits:") == std::string::npos)
+                opening["harness"] = previous.empty() ? note : previous + "\n\n" + note;
+        }
+    }
     auto time_limit = [&] {
         const int minutes = (max_seconds + 59) / 60;
         return fail("time_budget", "Run paused: it reached its time limit of " + std::to_string(minutes) +
@@ -441,19 +490,19 @@ TurnResult run_turn(TurnRequest turn) {
                 request_messages.push_back(std::move(message));
         }
         request_messages = durable_chat_messages(request_messages);
-        // Once a run budget is 80% used, tell the model once, so it saves its
-        // work and reports instead of stopping mid-edit. The note is not stored.
+        // Once a run limit is 80% used, tell the model once, with the numbers, so
+        // it saves its work and reports instead of stopping mid-edit. Not stored.
         if (!limit_warned) {
             const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - run_started).count();
             std::string near;
             if (max_seconds > 0 && elapsed >= 0.8 * max_seconds)
-                near = "time";
+                near = std::to_string(static_cast<long long>(elapsed / 60)) + " of its " + minutes_text(max_seconds);
             else if (max_tokens > 0 && tokens >= max_tokens * 8 / 10)
-                near = "token";
+                near = "about " + grouped_number(tokens) + " of its " + grouped_number(max_tokens) + " tokens";
             else if (max_run_cost > 0 && run_cost >= 0.8 * max_run_cost)
-                near = "cost";
+                near = usd(run_cost) + " of its " + usd(max_run_cost) + " cost limit";
             else if (max_requests > 0 && requests >= max_requests * 8 / 10)
-                near = "request";
+                near = std::to_string(requests) + " of its " + grouped_number(max_requests) + " model requests";
             if (!near.empty()) {
                 limit_warned = true;
                 request_messages.push_back(

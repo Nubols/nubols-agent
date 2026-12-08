@@ -179,9 +179,13 @@ int main() {
             last_checkpoint = state;
         };
         int calls = 0;
+        bool limits_shown = false;
         near.source_factory = [&](const std::string&, const std::string&, const json& request, std::atomic<bool>*) {
             ++calls;
-            if (request["messages"].dump().find("will pause soon") != std::string::npos)
+            if (calls == 1)
+                limits_shown = request["messages"].front().dump().find("This run has limits: 5 model requests") !=
+                               std::string::npos;
+            if (request["messages"].dump().find("will pause at the limit") != std::string::npos)
                 warned.push_back(calls);
             return std::make_unique<VectorSource>(
                 std::vector<Event>{Event::tool_event("loop_probe", {{"value", calls}}, "near-" + std::to_string(calls))});
@@ -189,7 +193,11 @@ int main() {
         const auto outcome = run_turn(std::move(near));
         require(outcome.error_code == "request_budget" && calls == 5, "the near-limit run still stops at its budget");
         require(warned == std::vector<int>{5}, "the limit note is sent once, at 80% of the budget");
-        require(last_checkpoint.dump().find("will pause soon") == std::string::npos, "the limit note is never stored");
+        require(last_checkpoint.dump().find("will pause at the limit") == std::string::npos, "the limit note is never stored");
+        require(limits_shown, "the first request shows the run's limits with the user's message");
+        require(last_checkpoint.front().value("harness", "").find("This run has limits:") != std::string::npos &&
+                    last_checkpoint.front().value("content", "") == "loop",
+                "the limits are stored as a harness note, leaving the user's text as written");
     }
 
     {
