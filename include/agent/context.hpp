@@ -36,3 +36,6 @@ size_t estimate_request_tokens(const json& messages, const std::string& system, 
 int input_context_limit(const std::string& chat_name);
 
 int context_output_limit(const std::string& chat_name);
+// The model's context window, the auto-compaction threshold and whether it is
+// on: {"window", "auto_compact", "auto_compact_enabled"}.
+json context_window_status(const std::string& chat_name);

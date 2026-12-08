@@ -235,6 +235,41 @@ int main() {
         discard_transient_session_state(chat);
     }
 
+    {
+        // After a step that ran tools, the model gets a stored status line.
+        const auto chat = new_transient_chat_id();
+        SessionManager::instance().get_or_create(chat);
+        json history = json::array({{{"role", "user"}, {"content", "status test"}}});
+        json saved;
+        TurnRequest request(history);
+        request.session_name = chat;
+        request.checkpoint = [&](const json& state) { saved = state; };
+        std::string second_request;
+        int calls = 0;
+        request.source_factory = [&](const auto&, const auto&, const json& body, auto*) {
+            ++calls;
+            if (calls == 2)
+                second_request = body["messages"].dump();
+            return std::make_unique<VectorSource>(
+                calls == 1 ? std::vector<Event>{Event::tool_event("loop_probe", {{"value", 5}}, "status-probe"),
+                                                Event::usage_event({{"input_tokens", 1200}, {"cache_read_input_tokens", 800},
+                                                                    {"output_tokens", 40}})}
+                           : std::vector<Event>{Event::text_event("Done"), Event::done_event()});
+        };
+        const auto outcome = run_turn(std::move(request));
+        require(outcome.completed() && calls == 2, "the status run completes");
+        require(second_request.find("[status] step 1 | context 2,000 tokens") != std::string::npos &&
+                    second_request.find("this run 2,000 in (800 cached), 40 out") != std::string::npos &&
+                    second_request.find("elapsed") != std::string::npos,
+                "the request after a tool step carries the status line");
+        bool stored = false;
+        for (const auto& message : saved)
+            stored = stored || (message.value("event", "") == "status" && message.value("silent", false));
+        require(stored, "the status line is stored as a silent event");
+        SessionManager::instance().remove(chat);
+        discard_transient_session_state(chat);
+    }
+
     json timed_history = json::array();
     TurnRequest timed(timed_history);
     timed.max_seconds = 1;

@@ -39,6 +39,7 @@ words live in `include/runtime/harness_messages.hpp`.
 | "[Old output cleared to save context…]" | `context.cc` `pruned_command_result` | replaces a tool result at projection | Old long command outputs once the context grows. |
 | "This run has limits: …" | `harness::run_limits_note` | `harness` on the user message that starts the run | A run starts with any limit set (`run_max_seconds`, the token budget, `run_max_cost_usd`, `daily_max_cost_usd`, a request cap). Stored, so it stays in the cached history; once per message, also after a restart. |
 | "This run has used … and will pause at the limit…" | `harness::run_limit_note` | one-off `user` message, not stored | A run has used 80% of one of its limits. Sent once per run. |
+| "[status] step 12 \| context 84,312 tokens (8% of 1,000,000; auto-compact in 715,688) \| this run … in (… cached), … out \| $… estimated cost \| 6m 12s elapsed" | `harness::status_line`, built in `runner.cc` | silent `event` (`event: status`), projected as a system reminder | After every step that ran tools, in every run with a session. Stored, so history stays append-only and the prompt cache holds (about 50 tokens per step). Hidden from the Web UI and the TUI. Limits appear when set. Modeled on Microsoft FreeHand's meter. |
 
 ### Not conversation text
 

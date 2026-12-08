@@ -54,6 +54,13 @@ inline std::string run_limit_note(const std::string& usage) {
            "current step so the pause loses nothing, then say what is done and what remains.";
 }
 
+// Stored after every step that ran tools, as a silent `event: status` message,
+// so the model can pace its work. `status` is the line, such as "step 12 |
+// context 84,312 tokens (8% of 1,000,000; auto-compact in 715,688) | ...".
+inline std::string status_line(const std::string& status) {
+    return "[status] " + status;
+}
+
 // The model-visible text of a user message that carries a harness note.
 inline std::string with_harness_note(const std::string& note, const std::string& content) {
     if (note.empty())
