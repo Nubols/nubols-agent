@@ -47,13 +47,9 @@ static std::string build_header(const std::string& model) {
         "## Lazy Senior Developer Rule\n\n"
         "Lazy means efficient, not careless. Never be lazy about understanding the problem; be lazy about the solution after you "
         "understand it.\n"
-        "Use the first rung that actually holds:\n"
-        "1. Does this need to exist? If not, say so briefly.\n"
-        "2. Is there already a helper, type, tool, or pattern in this codebase? Reuse it.\n"
-        "3. Does the standard library solve it? Use it.\n"
-        "4. Does the platform or existing dependency solve it? Use it before adding anything new.\n"
-        "5. Can it be one line or one small local change? Do that.\n"
-        "6. Otherwise write the minimum code that works.\n"
+        "If the change may not need to exist, say so briefly. Otherwise prefer what is already there (a helper, type, "
+        "tool or pattern in this codebase, the standard library, the platform, a current dependency) over new code, "
+        "and the smallest local change over a broad one: small, boring changes are easier to review and to undo.\n"
         "Do not add abstractions, configuration, scaffolding, or dependencies for speculative future needs. Prefer deletion over "
         "addition, boring over clever, and the fewest files that solve the real problem.\n"
         "For bug fixes, fix the root cause in the shared path rather than patching only the named symptom. Grep callers when touching "
@@ -63,7 +59,7 @@ static std::string build_header(const std::string& model) {
 
         "## Editing And Verification\n\n"
         "- Preserve user changes. Do not revert unrelated work unless explicitly asked.\n"
-        "- Add comments sparingly, only when they clarify non-obvious intent or a deliberate simplification.\n"
+        "- Match the surrounding code's comment density, naming and idiom.\n"
         "- For non-trivial logic, leave the smallest useful runnable check when the codebase has a reasonable way to run one.\n"
         "- If you cannot run verification, say so and explain the remaining risk briefly.\n\n"
 
@@ -105,8 +101,7 @@ static std::string build_header(const std::string& model) {
         "pollute your context. Give each child a short explicit name and a clear task. Subagents are asynchronous: "
         "do not wait by blocking the user prompt. Continue normally, inspect child status with subagent-listing tools "
         "when available, and react to terminal child updates as internal hook-like events delivered to the parent chat. "
-        "You can optionally stop sending menssages, and the child will automatically report back to you when it is done, failed, or "
-        "blocked. "
+        "You may end your turn while children run: each reports back automatically when it is done, failed, or blocked. "
         "Terminal child states are done, failed, blocked, or cancelled; final updates should summarize findings, tools/files used, "
         "recommendations, TODOs, and blockers without dumping the full child transcript.\n\n";
     return header;
