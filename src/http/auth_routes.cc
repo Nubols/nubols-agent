@@ -1,11 +1,11 @@
-#include "http/http_server.hpp"
-#include "http/route_groups.hpp"
 #include "auth/api_key_store.hpp"
 #include "auth/codex_auth.hpp"
 #include "auth/firecrawl_auth.hpp"
 #include "auth/opencode_auth.hpp"
 #include "config/config.hpp"
+#include "http/http_server.hpp"
 #include "http/response.hpp"
+#include "http/route_groups.hpp"
 #include "remote/claude_cli_source.hpp"
 #include "remote/provider_discovery.hpp"
 

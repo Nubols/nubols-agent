@@ -453,7 +453,8 @@ static const char* const kBashDescription =
     "its exit code and last lines: before your next step if you are still working, or as a new turn if you have "
     "ended yours. So tell the user what is running and end your turn, or carry on with other work. Never wait with "
     "sleep or a terminal read timeout. To wait for outside work (CI, a deploy), start a command that blocks until it "
-    "ends, such as `gh run watch`, with `background: true` instead of polling. Look at its progress with terminal read (only output you have not seen) when "
+    "ends, such as `gh run watch`, with `background: true` instead of polling. Look at its progress with terminal read (only output "
+    "you have not seen) when "
     "useful; stop it with terminal close.";
 
 void register_bash_tool() {
@@ -464,11 +465,10 @@ void register_bash_tool() {
                      {{"cmd", {{"type", "string"}, {"description", "The command line."}}},
                       {"description",
                        {{"type", "string"},
-                        {"description",
-                         "What the command does, in a few plain words in the user's language, active voice (about 5-10 "
-                         "words; more only for pipelines or obscure flags). The user often reads this instead of the "
-                         "command, so do not repeat its text, flags or paths. Examples: 'Show working tree status', "
-                         "'Run the unit tests', 'Find and delete temporary files'."}}},
+                        {"description", "What the command does, in a few plain words in the user's language, active voice (about 5-10 "
+                                        "words; more only for pipelines or obscure flags). The user often reads this instead of the "
+                                        "command, so do not repeat its text, flags or paths. Examples: 'Show working tree status', "
+                                        "'Run the unit tests', 'Find and delete temporary files'."}}},
                       {"timeout",
                        {{"type", "integer"},
                         {"minimum", 1},

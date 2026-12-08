@@ -172,7 +172,8 @@ std::string config_get_url() {
 }
 
 const std::vector<const char*>& agent_setting_keys() {
-    static const std::vector<const char*> keys = {"model", "reasoning_effort", "security_mode", "thinking", "temperature", "max_tokens"};
+    static const std::vector<const char*> keys = {"model",    "reasoning_effort", "security_mode",
+                                                  "thinking", "temperature",      "max_tokens"};
     return keys;
 }
 

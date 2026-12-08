@@ -66,8 +66,8 @@ std::string claude_effort(const std::string& model, const std::string& chosen) {
 // adaptive thinking on; on later models it is on by default (and on some
 // cannot be turned off), so the request leaves it out.
 bool claude_needs_adaptive_thinking(const std::string& model) {
-    return starts_with(model, "claude-opus-4-6") || starts_with(model, "claude-opus-4-7") ||
-           starts_with(model, "claude-opus-4-8") || starts_with(model, "claude-sonnet-4-6");
+    return starts_with(model, "claude-opus-4-6") || starts_with(model, "claude-opus-4-7") || starts_with(model, "claude-opus-4-8") ||
+           starts_with(model, "claude-sonnet-4-6");
 }
 
 void append_content(json& messages, const std::string& role, json block) {

@@ -4,9 +4,9 @@
 #include "hooks/hooks_runner.hpp"
 #include "http/agent_request.hpp"
 #include "http/configuration_routes.hpp"
-#include "http/route_groups.hpp"
 #include "http/message_view.hpp"
 #include "http/response.hpp"
+#include "http/route_groups.hpp"
 #include "http/session_json.hpp"
 #include "http/sse_encoder.hpp"
 #include "remote/claude_cli_source.hpp"
@@ -35,9 +35,9 @@
 
 // ── CORS ──────────────────────────────────────────────────────────────────────
 
-using nebula::http::set_cors;
 using nebula::http::cancel_http_turn;
 using nebula::http::cancel_registered_runs;
+using nebula::http::set_cors;
 
 // ── setup_http_api ────────────────────────────────────────────────────────────
 

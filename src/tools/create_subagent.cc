@@ -38,8 +38,9 @@ static json run(const json& args, const ToolContext& context) {
     if (const std::string model = args.value("model", ""); !model.empty()) {
         const auto route = find_runtime_model(model);
         if (!route)
-            return {{"error", "unknown model: " + model + ". Use a provider-prefixed model id from the model list, "
-                              "such as the parent's own provider (e.g. claude-agent/<model>), or omit model."}};
+            return {{"error", "unknown model: " + model +
+                                  ". Use a provider-prefixed model id from the model list, "
+                                  "such as the parent's own provider (e.g. claude-agent/<model>), or omit model."}};
         runtime_override["provider"] = route->provider;
         runtime_override["url"] = route->url;
         runtime_override["model"] = route->slug;

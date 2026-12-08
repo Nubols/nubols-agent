@@ -201,8 +201,7 @@ int main() {
         near.source_factory = [&](const std::string&, const std::string&, const json& request, std::atomic<bool>*) {
             ++calls;
             if (calls == 1)
-                limits_shown = request["messages"].front().dump().find("This run has limits: 5 model requests") !=
-                               std::string::npos;
+                limits_shown = request["messages"].front().dump().find("This run has limits: 5 model requests") != std::string::npos;
             if (request["messages"].dump().find("will pause at the limit") != std::string::npos)
                 warned.push_back(calls);
             return std::make_unique<VectorSource>(
@@ -261,7 +260,9 @@ int main() {
         json saved;
         TurnRequest request(history);
         request.session_name = chat;
-        request.checkpoint = [&](const json& state) { saved = state; };
+        request.checkpoint = [&](const json& state) {
+            saved = state;
+        };
         std::string second_request;
         int calls = 0;
         request.source_factory = [&](const auto&, const auto&, const json& body, auto*) {
@@ -270,8 +271,8 @@ int main() {
                 second_request = body["messages"].dump();
             return std::make_unique<VectorSource>(
                 calls == 1 ? std::vector<Event>{Event::tool_event("loop_probe", {{"value", 5}}, "status-probe"),
-                                                Event::usage_event({{"input_tokens", 1200}, {"cache_read_input_tokens", 800},
-                                                                    {"output_tokens", 40}})}
+                                                Event::usage_event(
+                                                    {{"input_tokens", 1200}, {"cache_read_input_tokens", 800}, {"output_tokens", 40}})}
                            : std::vector<Event>{Event::text_event("Done"), Event::done_event()});
         };
         const auto outcome = run_turn(std::move(request));

@@ -296,7 +296,8 @@ Terminal::Terminal(long serial, const TerminalSpec& spec, bool interactive)
     : serial_(serial)
     , command_(spec.command)
     , description_(spec.description)
-    , started_at_ms_(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count())
+    , started_at_ms_(
+          std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count())
     , interactive_(interactive)
     , notify_(spec.notify)
     , chat_(spec.chat)
@@ -377,7 +378,8 @@ void Terminal::finished(int exit_code) {
     }
     changed_.notify_all();
     if (listed) {
-        nebula::debug::write("terminal.finished", {{"chat", chat}, {"terminal", terminal_name}, {"exit_code", exit_code}, {"notice", announce}});
+        nebula::debug::write("terminal.finished",
+                             {{"chat", chat}, {"terminal", terminal_name}, {"exit_code", exit_code}, {"notice", announce}});
         changed(chat);
     }
     if (!announce)
@@ -881,7 +883,9 @@ std::shared_ptr<Terminal> open(const TerminalSpec& spec, std::string* error) {
         return nullptr;
     {
         std::lock_guard<std::mutex> lock(registry_mutex);
-        const std::string preferred = !spec.name.empty() ? spec.name : spec.command.empty() ? "shell" : name_from_command(spec.command);
+        const std::string preferred = !spec.name.empty()     ? spec.name
+                                      : spec.command.empty() ? "shell"
+                                                             : name_from_command(spec.command);
         TerminalAccess::set_visible(*terminal, unique_name(spec.chat, preferred));
         // A new terminal's first read shows its start, such as a REPL banner.
         TerminalAccess::read_from_start(*terminal);
