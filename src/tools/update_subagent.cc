@@ -48,9 +48,9 @@ void register_update_subagent_tool() {
         {"update_subagent",
          "Report progress or deliver the subagent's completed work to its parent. "
          "Non-terminal states are progress updates. A terminal state (done, failed, "
-         "blocked, cancelled) IMMEDIATELY ENDS EXECUTION: report must contain the "
-         "actual findings, conclusions, requested details and references. Nothing "
-         "written after this call will execute or reach the parent.",
+         "blocked, cancelled) ends the subagent's run at once, so its report must "
+         "contain the actual findings, conclusions, requested details and references: "
+         "nothing written after this call runs or reaches the parent.",
          {{"type", "object"},
           {"properties",
            {{"state",
