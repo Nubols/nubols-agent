@@ -76,6 +76,19 @@ int main() {
                 collapse_messages_for_api(reasoning, true)[0]["role"] == "assistant",
             "hidden thinking is left out of the chat history");
 
+    const json status = {{"role", "event"}, {"event", "status"}, {"silent", true}, {"content", "[status] step 1"}};
+    const json steps = json::array({{{"role", "user"}, {"content", "go"}},
+                                    {{"role", "tool_use"}, {"id", "a"}, {"name", "bash"}, {"args", {{"cmd", "ls"}}}},
+                                    {{"role", "tool_result"}, {"id", "a"}, {"result", {{"output", "x"}}}},
+                                    status,
+                                    {{"role", "tool_use"}, {"id", "b"}, {"name", "bash"}, {"args", {{"cmd", "pwd"}}}},
+                                    {{"role", "tool_result"}, {"id", "b"}, {"result", {{"output", "/"}}}},
+                                    status,
+                                    {{"role", "assistant"}, {"content", "Done"}}});
+    const json grouped = collapse_messages_for_api(steps);
+    require(grouped.size() == 3 && grouped[1]["tool_calls"].size() == 2 && grouped[2].value("content", "") == "Done",
+            "status lines between tool steps keep the steps in one assistant message");
+
     std::cout << "PASS: timestamped API message projection\n";
     return 0;
 }
