@@ -268,10 +268,14 @@ std::string short_tool_name(const std::string& name) {
 }
 
 // The JSON a Nubols tool result becomes for Claude.
-json mcp_result(const json& result) {
+// `note`: the harness's status line for the step, a second text block of
+// its last result (see the continuation in stream()).
+json mcp_result(const json& result, const std::string& note = "") {
     const std::string text = result.is_string() ? result.get<std::string>() : result.dump();
-    return {{"content", json::array({{{"type", "text"}, {"text", text}}})},
-            {"isError", result.is_object() && result.contains("error")}};
+    json content = json::array({{{"type", "text"}, {"text", text}}});
+    if (!note.empty())
+        content.push_back({{"type", "text"}, {"text", note}});
+    return {{"content", std::move(content)}, {"isError", result.is_object() && result.contains("error")}};
 }
 
 // Identifies a message regardless of when it was stored.
@@ -526,7 +530,7 @@ struct ClaudeSession {
         json rpc_id;
     };
     std::map<std::string, Held> held;    // tool_use id -> call Claude is waiting on
-    std::map<std::string, json> answers; // results that came before their call
+    std::map<std::string, json> answers; // MCP replies for results that came before their call
     std::set<std::string> announced;     // tool_use ids handed to Nubols
     bool in_turn = false;
     int next_request = 1;
@@ -545,13 +549,13 @@ struct ClaudeSession {
     bool reply_mcp(const std::string& request_id, const json& rpc_id, const json& result) {
         return reply(request_id, {{"mcp_response", {{"jsonrpc", "2.0"}, {"id", rpc_id}, {"result", result}}}});
     }
-    void answer(const std::string& id, const json& result) {
+    void answer(const std::string& id, const json& result, const std::string& note = "") {
         const auto waiting = held.find(id);
         if (waiting == held.end()) {
-            answers[id] = result;
+            answers[id] = mcp_result(result, note);
             return;
         }
-        reply_mcp(waiting->second.request_id, waiting->second.rpc_id, mcp_result(result));
+        reply_mcp(waiting->second.request_id, waiting->second.rpc_id, mcp_result(result, note));
         held.erase(waiting);
     }
     void answer_all(const std::string& reason) {
@@ -770,7 +774,7 @@ class ClaudeCliSource final : public EventSource {
             return false;
         }
         if (const auto ready = session.answers.find(id); ready != session.answers.end()) {
-            session.reply_mcp(request_id, rpc_id, mcp_result(ready->second));
+            session.reply_mcp(request_id, rpc_id, ready->second);
             session.answers.erase(ready);
             return false;
         }
@@ -859,6 +863,14 @@ class ClaudeCliSource final : public EventSource {
                     auto start = event["message"].value("usage", json::object());
                     if (start.is_object())
                         start.erase("output_tokens");
+                    // A step can take several requests (one writing the cache, the
+                    // next reading it back). Each request's input is the whole
+                    // context, so the step's input is its last request's, not the
+                    // sum; summing doubled the context figure.
+                    if (start.is_object())
+                        for (const auto& [key, value] : start.items())
+                            if (value.is_number_integer())
+                                usage.erase(key);
                     add_usage(usage, start);
                 } else if (kind == "message_delta")
                     add_usage(usage, json{{"output_tokens", event.value("usage", json::object()).value("output_tokens", 0LL)}});
@@ -960,24 +972,32 @@ class ClaudeCliSource final : public EventSource {
             // new messages from the user or Nubols (notices).
             std::vector<std::pair<std::string, json>> results;
             json input = json::array();
+            // The step's status line rides on its last result. Sent as input
+            // mid-turn, Claude Code would present it as a message from the user.
+            std::string status;
             for (size_t i = session->seen.size(); i < messages.size(); ++i) {
                 const auto& message = messages[i];
                 const auto role = message.value("role", "");
                 if (role == "tool_result")
                     results.emplace_back(message.value("id", ""), message.value("result", json::object()));
+                else if (role == "event" && message.value("event", "") == "status")
+                    status = message_text(message);
                 else if (role == "user" || role == "event") {
                     append_user_content(input, message);
                 }
             }
             if (session->in_turn && !results.empty()) {
-                for (const auto& [id, result] : results)
-                    session->answer(id, result);
+                for (size_t r = 0; r < results.size(); ++r)
+                    session->answer(results[r].first, results[r].second, r + 1 == results.size() ? status : "");
                 if (!input.empty()) {
                     session->answer_all("Not run: the user sent a new message instead.");
                     session->send_user(input, true);
                 }
                 continued = true;
             } else if (!session->in_turn && !input.empty()) {
+                // A new turn: the status line leads the user's message.
+                if (!status.empty())
+                    input.insert(input.begin(), json{{"type", "text"}, {"text", status}});
                 session->answers.clear();
                 continued = session->send_user(input, false);
             }
