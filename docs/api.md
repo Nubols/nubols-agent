@@ -253,6 +253,20 @@ Nubols removes them when projecting stored messages into model context, so the
 LLM never receives them. Older messages written before these fields existed may
 omit either timestamp.
 
+**Pages.** `?limit=N` (1–1000) returns only the latest `N` messages. A page that
+would start mid-turn widens back to that turn's user message. Add
+`&before=<history index>` for the page before it. A paged response also has
+`has_more` (older messages exist) and `first_index` (the history index of the
+page's first message, the next page's `before`):
+
+```text
+GET /chat/main?limit=80                    → newest 80, has_more, first_index
+GET /chat/main?limit=80&before=412         → the 80 before history index 412
+```
+
+Without `limit` the whole history is returned, as before. An invalid `limit` or
+`before`, or `before` without `limit`, returns 400.
+
 ### `DELETE /chat/:name`
 
 Cancel any active turn, wait for it to finish, then delete the chat file and

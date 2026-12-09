@@ -127,3 +127,21 @@ json collapse_messages_for_api(const json& raw, bool hide_thinking) {
         message.erase("responses_state");
     return out;
 }
+
+json page_of_api_messages(const json& view, size_t limit, long long before) {
+    size_t end = view.size();
+    if (before >= 0)
+        while (end > 0 && view[end - 1].value("history_start_index", 0LL) >= before)
+            --end;
+    size_t start = end > limit ? end - limit : 0;
+    // A turn's replies are shown under its user message: start the page there.
+    // A steered message joins the running turn instead of starting one.
+    while (start > 0 && start < end && !(view[start].value("role", "") == "user" && !view[start].value("steered", false)))
+        --start;
+    json messages = json::array();
+    for (size_t i = start; i < end; ++i)
+        messages.push_back(view[i]);
+    json page = {{"messages", std::move(messages)}, {"has_more", start > 0}};
+    page["first_index"] = start < end ? view[start].value("history_start_index", 0LL) : (before >= 0 ? before : 0LL);
+    return page;
+}

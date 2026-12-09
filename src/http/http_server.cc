@@ -702,12 +702,44 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     svr.Get(R"(/chat/([^/]+))", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
         std::string name = req.matches[1];
+        // ?limit=N[&before=<history index>] returns one page, newest first
+        // loaded; without limit, the whole history (older clients).
+        size_t limit = 0;
+        long long before = -1;
+        try {
+            if (req.has_param("limit")) {
+                const std::string text = req.get_param_value("limit");
+                if (text.empty() || text.find_first_not_of("0123456789") != std::string::npos)
+                    throw std::invalid_argument("limit");
+                limit = std::stoul(text);
+                if (limit < 1 || limit > 1000)
+                    throw std::out_of_range("limit");
+            }
+            if (req.has_param("before")) {
+                const std::string text = req.get_param_value("before");
+                if (!limit || text.empty() || text.find_first_not_of("0123456789") != std::string::npos)
+                    throw std::invalid_argument("before");
+                before = std::stoll(text);
+            }
+        } catch (const std::exception&) {
+            res.status = 400;
+            res.set_content(json{{"error", "limit must be 1 to 1000; before needs limit and a history index"}}.dump(),
+                            "application/json");
+            return;
+        }
         const auto snapshot = load_chat_snapshot(name);
         json messages = collapse_messages_for_api(snapshot.messages, load_config().value("hide_thinking", false));
+        json body = {{"chat", name}, {"history_revision", snapshot.revision}};
+        if (limit) {
+            json page = page_of_api_messages(messages, limit, before);
+            messages = std::move(page["messages"]);
+            body["has_more"] = page["has_more"];
+            body["first_index"] = page["first_index"];
+        }
         for (auto& message : messages)
             message["history_revision"] = snapshot.revision;
-        res.set_content(json{{"chat", name}, {"messages", messages}, {"history_revision", snapshot.revision}}.dump(),
-                        "application/json");
+        body["messages"] = std::move(messages);
+        res.set_content(body.dump(), "application/json");
     });
 
     svr.Post(R"(/chat/([^/]+)/fork)", [](const httplib::Request& req, httplib::Response& res) {
