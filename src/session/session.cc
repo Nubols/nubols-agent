@@ -1037,6 +1037,17 @@ json passive_session_cwd_event(const std::string& previous_cwd, const std::strin
                             "re-read files before relying on earlier contents."}};
 }
 
+void append_session_cwd_event(json& messages, const std::string& previous_cwd, const std::string& current_cwd) {
+    std::string from = previous_cwd;
+    if (!messages.empty() && messages.back().is_object() && messages.back().value("role", "") == "event" &&
+        messages.back().value("trigger", "") == "cwd_changed") {
+        from = messages.back().value("previous_cwd", previous_cwd);
+        messages.erase(messages.size() - 1);
+    }
+    if (from != current_cwd)
+        messages.push_back(passive_session_cwd_event(from, current_cwd));
+}
+
 void save_session_security_mode(const std::string& chat_name, SecurityMode mode) {
     update_session_doc(chat_name, [&](json& s) {
         if (mode == SecurityMode::Default)

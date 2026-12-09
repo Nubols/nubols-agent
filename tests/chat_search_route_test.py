@@ -59,6 +59,15 @@ with tempfile.TemporaryDirectory(prefix='nubols-search-http-') as directory:
             assert status == 200 and statistics['scope'] == 'local' and statistics['rangeDays'] == 7
             assert len(statistics['timeline']) == 7 and statistics['totals']['modelTurns'] == 0
             assert request('/usage', method='DELETE')[0] == 200
+            # Sidebar order: empty by default, saved as given, validated, private.
+            assert request('/sidebar/order') == (200, {'chats': [], 'projects': []})
+            order = {'chats': ['redis', 'other'], 'projects': ['__workspace__', '/w/app']}
+            put = lambda body, auth=True: request('/sidebar/order', auth, json.dumps(body).encode(), 'PUT')
+            assert put(order, False)[0] == 401 and request('/sidebar/order', False)[0] == 401
+            assert put(order) == (200, order) and request('/sidebar/order') == (200, order)
+            assert put({'chats': ['ok', 3], 'projects': []})[0] == 400
+            assert put({'chats': []})[0] == 400
+            assert request('/sidebar/order') == (200, order)
             assert (chats / 'redis.json').exists() and (state / 'config.json').exists()
             (root / 'notes.txt').write_text('hello workspace')
             (root / 'binary.dat').write_bytes(b'\x00\xff')
