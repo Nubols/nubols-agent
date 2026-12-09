@@ -8,3 +8,11 @@ using json = nlohmann::json;
 // tool_result records into assistant tool_calls.
 // `hide_thinking` (/config "Hide thinking") leaves the model's thinking out.
 json collapse_messages_for_api(const json& raw, bool hide_thinking = false);
+
+// One page of an API view (see collapse_messages_for_api): the last `limit`
+// messages that start before history index `before` (all of them when
+// `before` is negative). The page widens back to its turn's user message so
+// it never starts mid-turn. Returns {messages, has_more, first_index}, where
+// first_index is the history index of the page's first message (the next
+// page's `before`).
+json page_of_api_messages(const json& view, size_t limit, long long before = -1);

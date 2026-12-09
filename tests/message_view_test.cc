@@ -89,6 +89,31 @@ int main() {
     require(grouped.size() == 3 && grouped[1]["tool_calls"].size() == 2 && grouped[2].value("content", "") == "Done",
             "status lines between tool steps keep the steps in one assistant message");
 
+    // Paging: 3 turns of user + assistant, history indexes 0..5.
+    json turns = json::array();
+    for (int turn = 0; turn < 3; ++turn) {
+        turns.push_back({{"role", "user"}, {"content", "q" + std::to_string(turn)}, {"history_start_index", turn * 2}});
+        turns.push_back({{"role", "assistant"}, {"content", "a" + std::to_string(turn)}, {"history_start_index", turn * 2 + 1}});
+    }
+    const json last = page_of_api_messages(turns, 2);
+    require(last["messages"].size() == 2 && last["messages"][0]["content"] == "q2" && last.value("has_more", false) &&
+                last.value("first_index", -1) == 4,
+            "the latest page is the newest messages");
+    const json widened = page_of_api_messages(turns, 1);
+    require(widened["messages"].size() == 2 && widened["messages"][0]["content"] == "q2",
+            "a page widens back to its turn's user message");
+    const json older = page_of_api_messages(turns, 2, last.value("first_index", 0LL));
+    require(older["messages"].size() == 2 && older["messages"][0]["content"] == "q1" && older.value("first_index", -1) == 2 &&
+                older.value("has_more", false),
+            "before returns the page before it");
+    const json first = page_of_api_messages(turns, 10, 2);
+    require(first["messages"].size() == 2 && !first.value("has_more", true) && first.value("first_index", -1) == 0,
+            "the first page has no more");
+    json steered = turns;
+    steered[4]["steered"] = true;
+    require(page_of_api_messages(steered, 1)["messages"][0]["content"] == "q1",
+            "a steered message does not start a page");
+
     std::cout << "PASS: timestamped API message projection\n";
     return 0;
 }

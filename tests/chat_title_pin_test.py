@@ -77,7 +77,27 @@ with tempfile.TemporaryDirectory(prefix='nubols-title-') as directory:
         assert listed('second')['pinned_at_ms'] == 0
         assert status('/chat/second/pin', {'pinned': 'yes'}) == 400
         assert status('/chat/missing/pin', {'pinned': True}) == 404
-        print('PASS: chat titles set by the user keep the chat key; pin and unpin are listed')
+
+        # Paged history: the latest turn first, older pages through `before`.
+        with request('/chat/second', {'message': 'again'}) as response:
+            response.read()
+        def get(path):
+            try:
+                with request(path) as response:
+                    return response.status, json.load(response)
+            except urllib.error.HTTPError as error:
+                return error.code, None
+        code, full = get('/chat/second')
+        assert code == 200 and 'has_more' not in full and len(full['messages']) >= 4, full
+        code, page = get('/chat/second?limit=1')
+        assert code == 200 and page['has_more'] and page['messages'][0]['role'] == 'user', page
+        assert page['messages'][0]['content'] == 'again' and page['messages'] == full['messages'][-len(page['messages']):], page
+        code, older = get(f"/chat/second?limit=50&before={page['first_index']}")
+        assert code == 200 and not older['has_more'] and older['first_index'] == 0, older
+        assert older['messages'] + page['messages'] == full['messages'], (older, page)
+        for bad in ('limit=0', 'limit=x', 'limit=1001', 'before=1', 'limit=5&before=-1'):
+            assert get(f'/chat/second?{bad}')[0] == 400, bad
+        print('PASS: chat titles set by the user keep the chat key; pin and unpin are listed; history pages')
     finally:
         process.terminate()
         process.wait(10)
