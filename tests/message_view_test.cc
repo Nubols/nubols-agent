@@ -111,8 +111,7 @@ int main() {
             "the first page has no more");
     json steered = turns;
     steered[4]["steered"] = true;
-    require(page_of_api_messages(steered, 1)["messages"][0]["content"] == "q1",
-            "a steered message does not start a page");
+    require(page_of_api_messages(steered, 1)["messages"][0]["content"] == "q1", "a steered message does not start a page");
 
     std::cout << "PASS: timestamped API message projection\n";
     return 0;

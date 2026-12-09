@@ -136,8 +136,7 @@ json page_of_api_messages(const json& view, size_t limit, long long before) {
     size_t start = end > limit ? end - limit : 0;
     // A turn's replies are shown under its user message: start the page there.
     // A steered message joins the running turn instead of starting one.
-    while (start > 0 && start < end &&
-           !(view[start].value("role", "") == "user" && !view[start].value("steered", false)))
+    while (start > 0 && start < end && !(view[start].value("role", "") == "user" && !view[start].value("steered", false)))
         --start;
     json messages = json::array();
     for (size_t i = start; i < end; ++i)
