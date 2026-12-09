@@ -447,7 +447,7 @@ CommandOutcome dispatch_session_command(const std::string& chat, const std::stri
                 return result;
             }
             if (!messages.empty() && change.previous != change.resolved) {
-                messages.push_back(passive_session_cwd_event(change.previous, change.resolved));
+                append_session_cwd_event(messages, change.previous, change.resolved);
                 result.history_changed = true;
             }
             field("Directory", {change.resolved});

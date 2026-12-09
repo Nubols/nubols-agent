@@ -445,6 +445,18 @@ int main() {
     require(cwd_event.value("role", "") == "event" && cwd_event.value("passive", false) &&
                 cwd_event.value("trigger", "") == "cwd_changed" && cwd_event.value("cwd", "") == resolved_cwd,
             "session CWD notification is a passive persisted event");
+    json moves = json::array({{{"role", "user"}, {"content", "hi"}}});
+    append_session_cwd_event(moves, "/w", "/w/a");
+    append_session_cwd_event(moves, "/w/a", "/w/b");
+    require(moves.size() == 2 && moves.back().value("previous_cwd", "") == "/w" && moves.back().value("cwd", "") == "/w/b",
+            "consecutive directory changes share one notice from the first directory to the latest");
+    append_session_cwd_event(moves, "/w/b", "/w");
+    require(moves.size() == 1, "a directory change back to where it started leaves no notice");
+    moves.push_back({{"role", "assistant"}, {"content", "ok"}});
+    append_session_cwd_event(moves, "/w", "/w/a");
+    append_session_cwd_event(moves, "/w/a", "/w/c");
+    require(moves.size() == 3 && moves.back().value("previous_cwd", "") == "/w",
+            "a notice after a reply merges only with later changes");
     sessions.set_cwd("alpha", resolved_cwd);
     require(sessions.get("alpha")->cwd == resolved_cwd, "live session CWD can be updated without recreating the session");
 

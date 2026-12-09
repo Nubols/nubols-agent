@@ -233,6 +233,10 @@ long long load_session_cwd_updated_at_ms(const std::string& chat_name);
 // History-only notification for a user-requested CWD change. Appending it to
 // a chat does not enqueue or invoke an agent turn.
 json passive_session_cwd_event(const std::string& previous_cwd, const std::string& current_cwd);
+// Tells the model the directory changed. Changes with nothing else in between
+// share one notice, from the first directory to the latest; a notice that ends
+// where it started is removed.
+void append_session_cwd_event(json& messages, const std::string& previous_cwd, const std::string& current_cwd);
 
 void save_session_security_mode(const std::string& chat_name, SecurityMode mode);
 SecurityMode load_session_security_mode(const std::string& chat_name);

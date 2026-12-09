@@ -28,6 +28,7 @@
 #include "session/session_manager.hpp"
 #include "tools/changes.hpp"
 #include "tools/terminals.hpp"
+#include "util/json_io.hpp"
 #include "util/allocator.hpp"
 
 #include <charconv>
@@ -440,7 +441,7 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         if (change.previous != change.resolved) {
             update_chat(chat_name, [&](json& messages) {
                 if (!messages.empty())
-                    messages.push_back(passive_session_cwd_event(change.previous, change.resolved));
+                    append_session_cwd_event(messages, change.previous, change.resolved);
             });
         }
         json state = session_state_json(chat_name);
@@ -691,6 +692,46 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     svr.Get("/chats", [](const httplib::Request&, httplib::Response& res) {
         set_cors(res);
         res.set_content(chat_registry_json().dump(), "application/json");
+    });
+
+    // The user's sidebar order: session names and project keys, first to last.
+    // Names it doesn't list keep the client's default place. Stored per
+    // runtime, so every device shows the same order.
+    svr.Get("/sidebar/order", [](const httplib::Request&, httplib::Response& res) {
+        set_cors(res);
+        json stored = nebula::json_io::load_object(nebula_dir() + "/sidebar-order.json");
+        json out = {{"chats", json::array()}, {"projects", json::array()}};
+        for (const char* key : {"chats", "projects"})
+            if (stored.contains(key) && stored[key].is_array())
+                out[key] = stored[key];
+        res.set_content(out.dump(), "application/json");
+    });
+
+    // PUT /sidebar/order  Body: {"chats": [name...], "projects": [key...]}
+    svr.Put("/sidebar/order", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        const json body = json::parse(req.body, nullptr, false);
+        const auto valid = [&](const char* key) {
+            if (!body.is_object() || !body.contains(key) || !body[key].is_array() || body[key].size() > 10000)
+                return false;
+            for (const auto& item : body[key])
+                if (!item.is_string() || item.get_ref<const std::string&>().empty() ||
+                    item.get_ref<const std::string&>().size() > 4096)
+                    return false;
+            return true;
+        };
+        if (!valid("chats") || !valid("projects")) {
+            res.status = 400;
+            res.set_content("expected string arrays 'chats' and 'projects'", "text/plain");
+            return;
+        }
+        const json order = {{"chats", body["chats"]}, {"projects", body["projects"]}};
+        if (!nebula::json_io::atomic_write_json(nebula_dir() + "/sidebar-order.json", order)) {
+            res.status = 500;
+            res.set_content("cannot save sidebar order", "text/plain");
+            return;
+        }
+        res.set_content(order.dump(), "application/json");
     });
 
     svr.Get("/commands", [](const httplib::Request&, httplib::Response& res) {

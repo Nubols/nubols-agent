@@ -398,6 +398,20 @@ first.
 {"pinned": true}
 ```
 
+### `GET /sidebar/order` and `PUT /sidebar/order`
+
+The user's sidebar order, shared by every client of this runtime: session names
+and project keys, first to last. `GET` returns `{"chats": [], "projects": []}`
+until one is saved. `PUT` replaces both lists and returns what it saved; `400`
+unless both are arrays of non-empty strings.
+
+```json
+{"chats": ["release-checklist", "fix-login"], "projects": ["__workspace__", "/workspace/app"]}
+```
+
+Clients place names the lists don't include where they would be by default
+(new sessions on top), and ignore names that no longer exist.
+
 ---
 
 ## Messaging
