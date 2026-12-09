@@ -193,10 +193,16 @@ while True:
         assert "<tool_result" not in text, text
         tool_calls += 1
         call_id = f"toolu_fixture_{tool_calls}"
+        # The step makes two requests (one writes the cache, one reads it):
+        # its context is one request's input, not both.
+        stream("message_start", message={"usage": {**cached, "output_tokens": 1}})
         reply("Reading it.", cached, {"id": call_id, "name": "mcp__nubols__read_file", "input": {"path": "probe.txt"}})
         answer = mcp("tools/call", {"name": "read_file", "arguments": {"path": "probe.txt"},
                                     "_meta": {"claudecode/toolUseId": call_id}}, rpc_id=10 + tool_calls)["result"]
         assert "PROBE_CONTENT" in answer["content"][0]["text"] and not answer["isError"], answer
+        # The step's status line rides on its result, never as a user message.
+        assert len(answer["content"]) == 2 and "[status]" in answer["content"][1]["text"], answer
+        assert "context 151 tokens" in answer["content"][1]["text"], answer["content"][1]["text"]
         reply("tool-ok", cached)
         result("Reading it.tool-ok", cached, modelUsage={"claude-sonnet-5-5": {"contextWindow": 1000000}})
         continue
