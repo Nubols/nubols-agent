@@ -16,7 +16,7 @@ Trabaja desde la terminal, usa la aplicación de escritorio o crea sobre la API 
 
 [English](../../README.md) · **Español** · [Português (Brasil)](README.pt-BR.md) · [简体中文](README.zh-CN.md)
 
-[Primeros pasos](#primeros-pasos) · [Escritorio](https://github.com/Nubols/nubols-desktop) · [Documentación](../README.md) · [Rendimiento](#pequeño-por-diseño-medido-en-la-práctica) · [Nube](https://nubols.com)
+[Primeros pasos](#primeros-pasos) · [Escritorio](https://github.com/Nubols/nubols-desktop) · [Documentación](../README.md) · [Rendimiento](#pequeño-por-diseño-medido-en-la-práctica) · [Nube](https://nubols.com/cloud)
 
 </div>
 
@@ -76,7 +76,7 @@ puerto de escucha HTTP. Consulta la [guía de API y autenticación](../api.md) a
 
 - **Terminal y modo por lotes:** trabaja en local, por SSH o desde scripts con resultados estructurados.
 - **[Escritorio](https://github.com/Nubols/nubols-desktop):** chat, archivos, terminales, revisión de cambios y consumo en una aplicación Tauri.
-- **[Nube](https://nubols.com):** espacios de trabajo Linux persistentes y gestionados que usan el mismo motor y la interfaz compartida. Es opcional y no hace falta para el uso local; los datos locales y los alojados permanecen separados.
+- **[Nube](https://nubols.com/cloud):** espacios de trabajo Linux persistentes y gestionados que usan el mismo motor y la interfaz compartida. Es opcional y no hace falta para el uso local; los datos locales y los alojados permanecen separados.
 
 ## Primeros pasos
 

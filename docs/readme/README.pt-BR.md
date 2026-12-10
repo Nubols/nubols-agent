@@ -14,7 +14,7 @@ Trabalhe no terminal, use o aplicativo desktop ou desenvolva sobre a API HTTP. S
 
 [English](../../README.md) · [Español](README.es.md) · **Português (Brasil)** · [简体中文](README.zh-CN.md)
 
-[Primeiros passos](#primeiros-passos) · [Desktop](https://github.com/Nubols/nubols-desktop) · [Documentação](../README.md) · [Desempenho](#enxuto-por-projeto-medido-na-prática) · [Cloud](https://nubols.com)
+[Primeiros passos](#primeiros-passos) · [Desktop](https://github.com/Nubols/nubols-desktop) · [Documentação](../README.md) · [Desempenho](#enxuto-por-projeto-medido-na-prática) · [Cloud](https://nubols.com/cloud)
 
 </div>
 
@@ -78,7 +78,7 @@ antes de implantar o servidor para acesso remoto.
 
 - **Terminal e modo batch:** trabalhe localmente, via SSH ou em scripts com resultados estruturados.
 - **[Desktop](https://github.com/Nubols/nubols-desktop):** chat, arquivos, terminais, revisão de alterações e uso em um aplicativo Tauri.
-- **[Cloud](https://nubols.com):** espaços de trabalho Linux persistentes e gerenciados, com o mesmo runtime e a interface compartilhada. Opcional, não necessário para uso local; os dados locais e os hospedados permanecem separados.
+- **[Cloud](https://nubols.com/cloud):** espaços de trabalho Linux persistentes e gerenciados, com o mesmo runtime e a interface compartilhada. Opcional, não necessário para uso local; os dados locais e os hospedados permanecem separados.
 
 ## Primeiros passos
 

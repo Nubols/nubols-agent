@@ -14,7 +14,7 @@ Work in your terminal, use the desktop app, or build on the HTTP API. No mandato
 
 **English** · [Español](docs/readme/README.es.md) · [Português (Brasil)](docs/readme/README.pt-BR.md) · [简体中文](docs/readme/README.zh-CN.md)
 
-[Get started](#get-started) · [Desktop](https://github.com/Nubols/nubols-desktop) · [Documentation](docs/README.md) · [Performance](#small-by-design-measured-in-practice) · [Cloud](https://nubols.com)
+[Get started](#get-started) · [Desktop](https://github.com/Nubols/nubols-desktop) · [Documentation](docs/README.md) · [Performance](#small-by-design-measured-in-practice) · [Cloud](https://nubols.com/cloud)
 
 </div>
 
@@ -74,7 +74,7 @@ listener. See the [API and authentication guide](docs/api.md) before remote depl
 
 - **Terminal & batch:** work locally, over SSH, or from scripts with structured results.
 - **[Desktop](https://github.com/Nubols/nubols-desktop):** chat, files, terminals, change review and usage in a Tauri application.
-- **[Cloud](https://nubols.com):** managed persistent Linux workspaces using the same runtime and shared interface. Optional, not required for local use; local and hosted data remain separate.
+- **[Cloud](https://nubols.com/cloud):** managed persistent Linux workspaces using the same runtime and shared interface. Optional, not required for local use; local and hosted data remain separate.
 
 ## Get started
 

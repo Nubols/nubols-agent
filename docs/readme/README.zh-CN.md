@@ -14,7 +14,7 @@
 
 [English](../../README.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · **简体中文**
 
-[快速开始](#get-started) · [桌面版](https://github.com/Nubols/nubols-desktop) · [文档](../README.md) · [性能](#small-by-design-measured-in-practice) · [云端](https://nubols.com)
+[快速开始](#get-started) · [桌面版](https://github.com/Nubols/nubols-desktop) · [文档](../README.md) · [性能](#small-by-design-measured-in-practice) · [云端](https://nubols.com/cloud)
 
 </div>
 
@@ -74,7 +74,7 @@ nubols --serve                              # 需身份验证的 HTTP / SSE API
 
 - **终端与批处理：** 在本地、通过 SSH 或通过脚本工作，并获取结构化结果。
 - **[桌面版](https://github.com/Nubols/nubols-desktop)：** 在 Tauri 应用中使用聊天、文件、终端、变更审阅和用量查看功能。
-- **[云端](https://nubols.com)：** 使用相同运行时和共享界面的托管持久化 Linux 工作区。云端是可选服务，本地使用无需依赖它；本地数据与托管数据保持分离。
+- **[云端](https://nubols.com/cloud)：** 使用相同运行时和共享界面的托管持久化 Linux 工作区。云端是可选服务，本地使用无需依赖它；本地数据与托管数据保持分离。
 
 <a id="get-started"></a>
 
