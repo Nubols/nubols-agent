@@ -59,6 +59,12 @@ public:
         ++requests_;
         return true;
     }
+    // A reserved step that turned out to make no model request of its own.
+    void release_request() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (requests_ > 0)
+            --requests_;
+    }
     std::string reason() const {
         std::lock_guard<std::mutex> lock(mutex_);
         return reason_;

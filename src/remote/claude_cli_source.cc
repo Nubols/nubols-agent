@@ -534,6 +534,7 @@ struct ClaudeSession {
     std::set<std::string> announced;     // tool_use ids handed to Nubols
     bool in_turn = false;
     int next_request = 1;
+    long long pending_output = 0; // output tokens of steps that made no request of their own
     std::chrono::steady_clock::time_point used = std::chrono::steady_clock::now();
 
     ~ClaudeSession() {
@@ -802,7 +803,20 @@ class ClaudeCliSource final : public EventSource {
         json usage = json::object();
         bool limit_rejected = false;
         auto last_output = std::chrono::steady_clock::now();
+        bool requested = false; // a model request started in this step
         auto finish_step = [&] {
+            // Claude Code makes a response's tool calls one at a time, each its
+            // own step. A step without a request of its own is marked, so the
+            // runner counts one request; its output tokens go to the next one.
+            if (!requested) {
+                session.pending_output += usage.value("output_tokens", 0LL);
+                push(Event::usage_event({{"_nebula_same_request", true}}));
+                return;
+            }
+            if (session.pending_output > 0) {
+                usage["output_tokens"] = usage.value("output_tokens", 0LL) + session.pending_output;
+                session.pending_output = 0;
+            }
             // Claude Code asks for a tool before its message's final output
             // count arrives; that count lands in the next step, so the total
             // stays exact and this step reports what it has.
@@ -859,6 +873,7 @@ class ClaudeCliSource final : public EventSource {
                 const auto event = line->value("event", json::object());
                 const std::string kind = event.value("type", "");
                 if (kind == "message_start" && event.contains("message") && event["message"].is_object()) {
+                    requested = true;
                     // Output tokens are counted once, from message_delta's final figure.
                     auto start = event["message"].value("usage", json::object());
                     if (start.is_object())

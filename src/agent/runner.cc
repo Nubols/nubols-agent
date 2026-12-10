@@ -746,7 +746,19 @@ TurnResult run_turn(TurnRequest turn) {
                                 {"completed_at_ms", message_timestamp_ms()},
                                 {"stopped", true}});
         }
-        if (latest_usage.is_object() && !latest_usage.empty()) {
+        // Claude Code hands over a response's tool calls one at a time, so one
+        // model request can span several steps; the provider marks the later
+        // ones. They add no request, usage record or status line.
+        const bool same_request = latest_usage.is_object() && latest_usage.value("_nebula_same_request", false);
+        if (same_request) {
+            --requests;
+            // Released where it was reserved: the runner for injected sources,
+            // make_provider_source otherwise.
+            if (turn.source_factory && turn.job_budget)
+                turn.job_budget->release_request();
+            else if (const auto* context = current_run_context(); context && context->job_budget)
+                context->job_budget->release_request();
+        } else if (latest_usage.is_object() && !latest_usage.empty()) {
             tokens += latest_usage.value("total_tokens",
                                          latest_usage.value("input_tokens", latest_usage.value("prompt_tokens", 0LL)) +
                                              latest_usage.value("output_tokens", latest_usage.value("completion_tokens", 0LL)));
@@ -754,7 +766,7 @@ TurnResult run_turn(TurnRequest turn) {
             tokens += static_cast<long long>(estimate_request_tokens(request_messages, live_system, live_tools)) +
                       static_cast<long long>((assistant_bytes + 3) / 4);
         }
-        if (latest_usage.is_object() && !latest_usage.empty()) {
+        if (!same_request && latest_usage.is_object() && !latest_usage.empty()) {
             const auto price =
                 nebula::runtime::request_usage_details(usage_identity, latest_usage).value("price_estimate", json::object());
             if (price.value("status", "") == "estimated_api_cost" && price.contains("amount") && price["amount"].is_number()) {
@@ -770,7 +782,7 @@ TurnResult run_turn(TurnRequest turn) {
             run_output_tokens +=
                 std::max(usage_number(latest_usage, "output_tokens"), usage_number(latest_usage, "completion_tokens"));
         }
-        if (!session_name.empty() && latest_usage.is_object() && !latest_usage.empty()) {
+        if (!same_request && !session_name.empty() && latest_usage.is_object() && !latest_usage.empty()) {
             size_t usage_message_count =
                 update_context_usage ? effective_messages_for_session(session_name, messages).size() : request_messages.size();
             record_llm_request(session_name, usage_purpose,
@@ -778,7 +790,7 @@ TurnResult run_turn(TurnRequest turn) {
                                : saw_error                    ? "error"
                                                               : "success",
                                latest_usage, update_context_usage, usage_message_count, provider_error, usage_identity);
-        } else if (!session_name.empty()) {
+        } else if (!same_request && !session_name.empty()) {
             std::string status = "missing_usage";
             if ((stop_flag && stop_flag->load()) || steer_cut)
                 status = "cancelled";
@@ -899,7 +911,7 @@ TurnResult run_turn(TurnRequest turn) {
         // with the context size, the run's tokens, cost and time, and any limits,
         // so the model can pace its work. It is stored (a silent event the
         // transcript hides), so history stays append-only and the cache holds.
-        if (!session_name.empty() && !tool_calls.empty()) {
+        if (!session_name.empty() && !tool_calls.empty() && !same_request) {
             const json window = context_window_status(session_name);
             const long long window_tokens = window.value("window", 0LL);
             std::vector<std::string> parts = {"step " + std::to_string(requests)};
