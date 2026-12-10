@@ -1,82 +1,164 @@
-# Nubols Agent
+<div align="center">
 
-Nubols is a local AI agent for your files and workflows. Bring your own model,
-work in the terminal, and let it explore a project, edit files and check results.
-It also supports batch tasks, subagents, skills, MCP servers and scheduled hooks.
+# Nubols
 
-For a windowed interface, see [Nubols Desktop](https://github.com/Nubols/nubols-desktop).
+### Serious agents. Small footprint.
+
+A compact C++ agent runtime with durable sessions, asynchronous delegation, tools and automation.<br>
+Work in your terminal, use the desktop app, or build on the HTTP API. No mandatory control plane.
+
+[![Release](https://img.shields.io/github/v/release/Nubols/nubols-agent?label=release&color=6366f1)](https://github.com/Nubols/nubols-agent/releases/latest)
+[![MIT license](https://img.shields.io/badge/license-MIT-6366f1)](LICENSE)
+[![C++17](https://img.shields.io/badge/C%2B%2B-17-6366f1)](docs/architecture/README.md)
+[![Resource evidence](https://img.shields.io/badge/performance-measured-6366f1)](docs/reliability.md)
+
+**English** · [Español](docs/readme/README.es.md) · [Português (Brasil)](docs/readme/README.pt-BR.md) · [简体中文](docs/readme/README.zh-CN.md)
+
+[Get started](#get-started) · [Desktop](https://github.com/Nubols/nubols-desktop) · [Documentation](docs/README.md) · [Performance](#small-by-design-measured-in-practice) · [Cloud](https://nubols.com)
+
+</div>
 
 <p align="center">
-  <img src="docs/assets/nubols-desktop.png" alt="Nubols Desktop: a new session with the model picker and the composer over the nebula background" width="860">
+  <a href="https://github.com/Nubols/nubols-desktop">
+    <img src="docs/assets/nubols-desktop.png" alt="Nubols Desktop: session sidebar, model picker and composer in the shared workspace interface" width="900">
+  </a>
 </p>
 
-| Repository | What it is |
+<p align="center"><strong>One runtime. Terminal, desktop and hosted interfaces.</strong></p>
+
+## Small by design. Measured in practice.
+
+Nubols owns the agent loop, tools, context and session storage in native C++17.
+It is not just a graphical wrapper around another coding CLI. The local runtime
+needs no Nubols account, Node.js, Python, Redis or database server. Supported
+provider bridges and optional tools have their own dependencies and access terms.
+
+| Recorded Linux workload | Runtime memory / coverage |
 | --- | --- |
-| [nubols-agent](https://github.com/Nubols/nubols-agent) | This repository: the `nubols` program, its terminal UI and the Runtime API |
-| [nubols-desktop](https://github.com/Nubols/nubols-desktop) | The desktop app for Windows and Linux, which runs this agent locally |
-| [nubols-frontend](https://github.com/Nubols/nubols-frontend) | The shared runtime UI used by Desktop and [nubols.com](https://nubols.com) |
+| Terminal tool-bearing soak | **18.7–20.9 MiB** warmed released RSS |
+| HTTP tool-bearing soak | **20.9–27.5 MiB** warmed released RSS |
+| Combined soak validation | **960 tool-bearing turns across 48 cycles** |
+
+These are the [recorded 2026-10-10 results](docs/reliability.md#local-result-2026-10-10),
+not a universal memory ceiling or a benchmark of every current release. RSS is
+for the runtime process, includes shared pages, and excludes helper processes,
+model servers and TLS. The tests validate real tools, history and usage against
+a deterministic local provider—not model decision quality.
+
+The [profiling suite](profiling/docs/benchmarking.md) also exercises concurrent
+sessions, hooks, long context, large responses, slow readers and session churn.
+It records actual provider overlap, binary identity and regression checks rather
+than treating requested concurrency as achieved concurrency.
+
+## Capable without the machinery
+
+| Capability | What ships |
+| --- | --- |
+| **Choose your model** | Supported cloud APIs, compatible endpoints, local Ollama models and documented ChatGPT / Claude Code sign-in paths. [Providers →](docs/models.md) |
+| **Delegate without blocking** | Asynchronous children with separate context, selectable models, progress reports, cancellation and resumable work. Children share the working directory by default—not isolated worktrees. [Subagents →](docs/subagents.md) |
+| **Use real tools** | Bounded file reads, exact edits, search, persistent interactive terminals and background completion notices. [Files →](docs/files.md) · [Terminals →](docs/terminals.md) |
+| **Extend when needed** | MCP, skills, scoped rules, agent profiles and scheduled, file, webhook or Telegram triggers. Event hooks need a running process. [Capabilities →](docs/skills-commands-rules.md) · [Automation →](docs/automation.md) |
+| **Stay in control** | Tool permissions, supported Linux write confinement, tracked-edit review/revert, and usage/budget controls. These are distinct boundaries, not blanket isolation. [Permissions →](docs/permissions.md) · [Configuration →](docs/config.md) |
+| **Keep your work** | Durable session history and streamed-reply checkpoints, with documented crash/restart behavior. Recovery does not roll back external side effects or automatically replay interrupted tools. [Recovery →](docs/recovery.md) |
+
+## One engine, several ways to work
+
+```sh
+nubols                                      # Interactive terminal
+nubols --batch "Inspect this project and run its tests."  # Scripts and jobs
+nubols --serve                              # Authenticated HTTP / SSE API
+```
+
+The server binds to loopback by default; ordinary terminal use opens no HTTP
+listener. See the [API and authentication guide](docs/api.md) before remote deployment.
+
+- **Terminal & batch:** work locally, over SSH, or from scripts with structured results.
+- **[Desktop](https://github.com/Nubols/nubols-desktop):** chat, files, terminals, change review and usage in a Tauri application.
+- **[Cloud](https://nubols.com):** managed persistent Linux workspaces using the same runtime and shared interface. Optional, not required for local use; local and hosted data remain separate.
 
 ## Get started
 
-Install on **Linux x86_64**, or inside **Ubuntu on WSL 2** on Windows:
+**Linux x86_64 · Windows through WSL 2 · macOS experimental**
+
+Install on Linux or inside Ubuntu on WSL 2:
 
 ```sh
 curl -fsSL https://nubols.com/install.sh | bash
 nubols
 ```
 
-On **Windows**, run this in PowerShell. It installs Nubols in your default WSL
-distribution and adds a `nubols` command to Windows that runs it there, in the
-current folder:
+Run `/auth` to connect a provider, then `/models` to choose a model. Try:
+
+> Inspect this project and explain how to run its tests. Do not edit files.
+
+Model services may charge separately. Local Ollama inference requires its own
+server and compute. Run `nubols doctor` to diagnose setup; `nubols update`
+updates installer-managed copies. Open a new terminal if `nubols` is not found.
+
+<details>
+<summary><strong>Windows installation</strong></summary>
+
+Run in PowerShell. This installs into your default WSL distribution and adds a
+Windows `nubols` command that runs there in the current folder:
 
 ```powershell
 irm https://nubols.com/install.ps1 | iex
 ```
 
-The installer adds `~/.local/bin` to supported shell startup files. Open a new
-terminal if `nubols` is not found. Run `nubols update` to install later releases.
-You can also download the archive and checksums from
-[GitHub Releases](https://github.com/Nubols/nubols-agent/releases/latest).
+The Agent is not a native Windows executable. See [installation](docs/installation.md)
+for prerequisites and other platforms.
 
-### Build from source
+</details>
 
-On Ubuntu/Debian, install the build dependencies:
+<details>
+<summary><strong>Build from source</strong></summary>
+
+On Ubuntu/Debian:
 
 ```sh
 sudo apt-get install -y build-essential make libcurl4-openssl-dev libssl-dev git ca-certificates
-```
-
-From this checkout:
-
-```sh
 make -j2 nubols
 ./nubols
 ```
 
-Inside Nubols, run `/auth` to connect a provider, then `/models` to choose a model.
-Ask it to inspect your project or give it a small task. Model services may charge
-separately. Run `./nubols doctor` if something does not work.
+The supported Linux release dynamically links distro libraries and needs CA
+certificates, Bash for shell tools and Git for tracked edits. It is not a fully
+static executable. See the [artifact compatibility contract](docs/linux-compatibility.md).
+macOS is experimental; native Windows is unsupported.
 
-To run `nubols` from any directory:
+</details>
 
-```sh
-install -Dm755 nubols ~/.local/bin/nubols
-export PATH="$HOME/.local/bin:$PATH"
-```
+### Containers — planned distribution
 
-Add that PATH setting to your shell profile if needed.
-[Installation](docs/installation.md) covers other platforms and updates. macOS
-is experimental and has not been release-tested; native Windows is unsupported.
+Public ready-to-run images are **planned, not published by this change**.
+The proposal starts with GitHub Container Registry, immutable versioned releases,
+non-root execution and persistent state. Browsers and provider CLIs stay optional.
+See the [container distribution plan](docs/development/container-distribution.md)
+for scope and release gates. No registry pull command is promised until an image
+is published and qualified. Managed hosting remains a separate offering.
 
-## Learn more
+## Engineering you can inspect
 
-- [Quick start](docs/quickstart.md) and [documentation](docs/README.md)
-- [Models and providers](docs/models.md)
-- [Permissions and security](SECURITY.md)
-- [Batch tasks](docs/batch.md) and [HTTP API](docs/api.md)
-- [Contributing](CONTRIBUTING.md) and [architecture](docs/architecture/README.md)
+- **[Fault and soak validation](docs/reliability.md):** provider/MCP disconnects, storage faults, cancellation, concurrent writes and interrupted-turn restart.
+- **[Performance tooling](profiling/README.md):** reproducible offline workloads, native resource measurements and regression comparisons.
+- **[Linux compatibility](docs/linux-compatibility.md):** exact-artifact userland/kernel, ABI, installer, upgrade and rollback qualification.
+- **[Architecture](docs/architecture/README.md) & [Runtime API](docs/api.md):** understand the boundaries before integrating.
+
+These are scoped engineering tests, not a promise that every failure mode,
+platform or live provider is covered. Releases need their own qualification.
+
+## Explore & contribute
+
+[Documentation](docs/README.md) · [Agent profiles](docs/agents.md) · [MCP](docs/mcp.md) · [Batch](docs/batch.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
+This repository owns the runtime, TUI and API.
+[Nubols UI](https://github.com/Nubols/nubols-frontend) owns the reusable interface;
+[Nubols Desktop](https://github.com/Nubols/nubols-desktop) owns native integration.
+README translations do not imply application-language support; see
+[translation maintenance](docs/readme/README.md).
 
 ## License
 
 [MIT](LICENSE). Included dependencies retain their own licenses; see
-[third-party notices](THIRD_PARTY_NOTICES.md).
+[third-party notices](THIRD_PARTY_NOTICES.md). Model services, optional tools and
+managed hosting have separate terms.
