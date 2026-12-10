@@ -203,6 +203,15 @@ while True:
         # The step's status line rides on its result, never as a user message.
         assert len(answer["content"]) == 2 and "[status]" in answer["content"][1]["text"], answer
         assert "context 151 tokens" in answer["content"][1]["text"], answer["content"][1]["text"]
+        # A second call from the same response: Claude Code emits its block as
+        # its own assistant line and asks for it after the first result. No new
+        # request, so no new step: no status line on this result.
+        second_id = call_id + "_b"
+        out({"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": second_id, "name": "mcp__nubols__list_files", "input": {"path": "."}}]}})
+        answer = mcp("tools/call", {"name": "list_files", "arguments": {"path": "."},
+                                    "_meta": {"claudecode/toolUseId": second_id}}, rpc_id=20 + tool_calls)["result"]
+        assert "probe.txt" in answer["content"][0]["text"] and len(answer["content"]) == 1, answer
         reply("tool-ok", cached)
         result("Reading it.tool-ok", cached, modelUsage={"claude-sonnet-5-5": {"contextWindow": 1000000}})
         continue

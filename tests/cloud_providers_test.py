@@ -149,6 +149,8 @@ def main():
             })
             assert tooled["status"] == "completed" and tooled["text"].strip().endswith("tool-ok"), tooled
             assert tooled["usage"]["input"] == 302 and tooled["usage"]["cached"] == 200, tooled["usage"]
+            # Two calls from one response are one request, not two.
+            assert tooled["usage"]["requests"] == 2, tooled["usage"]
 
             # Claude calls Nubols' tools natively: text before the call streams,
             # Nubols runs the call and answers it in the same Claude process.
