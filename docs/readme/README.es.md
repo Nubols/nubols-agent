@@ -16,7 +16,7 @@ Trabaja desde la terminal, usa la aplicación de escritorio o crea sobre la API 
 
 [English](../../README.md) · **Español** · [Português (Brasil)](README.pt-BR.md) · [简体中文](README.zh-CN.md)
 
-[Primeros pasos](#primeros-pasos) · [Escritorio](https://github.com/Nubols/nubols-desktop) · [Documentación](../README.md) · [Rendimiento](#pequeño-por-diseño-medido-en-la-práctica) · [Nube](https://nubols.com/cloud)
+[Sitio web](https://nubols.com) · [Primeros pasos](#primeros-pasos) · [Escritorio](https://github.com/Nubols/nubols-desktop) · [Documentación](https://nubols.com/docs) · [Rendimiento](#pequeño-por-diseño-medido-en-la-práctica) · [Nube](https://nubols.com/cloud)
 
 </div>
 
@@ -151,7 +151,7 @@ plataformas o proveedores en producción. Cada versión necesita su propia valid
 
 ## Explora y contribuye
 
-[Documentación](../README.md) · [Perfiles de agentes](../agents.md) · [MCP](../mcp.md) · [Modo por lotes](../batch.md) · [Contribuir](../../CONTRIBUTING.md) · [Seguridad](../../SECURITY.md)
+[Documentación](https://nubols.com/docs) · [Perfiles de agentes](../agents.md) · [MCP](../mcp.md) · [Modo por lotes](../batch.md) · [Contribuir](../../CONTRIBUTING.md) · [Seguridad](../../SECURITY.md)
 
 Este repositorio contiene el entorno de ejecución, la TUI y la API.
 [Nubols UI](https://github.com/Nubols/nubols-frontend) contiene la interfaz reutilizable;

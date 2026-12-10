@@ -14,7 +14,7 @@ Work in your terminal, use the desktop app, or build on the HTTP API. No mandato
 
 **English** · [Español](docs/readme/README.es.md) · [Português (Brasil)](docs/readme/README.pt-BR.md) · [简体中文](docs/readme/README.zh-CN.md)
 
-[Get started](#get-started) · [Desktop](https://github.com/Nubols/nubols-desktop) · [Documentation](docs/README.md) · [Performance](#small-by-design-measured-in-practice) · [Cloud](https://nubols.com/cloud)
+[Website](https://nubols.com) · [Get started](#get-started) · [Desktop](https://github.com/Nubols/nubols-desktop) · [Documentation](https://nubols.com/docs) · [Performance](#small-by-design-measured-in-practice) · [Cloud](https://nubols.com/cloud)
 
 </div>
 
@@ -149,7 +149,7 @@ platform or live provider is covered. Releases need their own qualification.
 
 ## Explore & contribute
 
-[Documentation](docs/README.md) · [Agent profiles](docs/agents.md) · [MCP](docs/mcp.md) · [Batch](docs/batch.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[Documentation](https://nubols.com/docs) · [Agent profiles](docs/agents.md) · [MCP](docs/mcp.md) · [Batch](docs/batch.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 This repository owns the runtime, TUI and API.
 [Nubols UI](https://github.com/Nubols/nubols-frontend) owns the reusable interface;

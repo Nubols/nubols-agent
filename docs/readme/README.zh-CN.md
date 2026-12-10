@@ -14,7 +14,7 @@
 
 [English](../../README.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · **简体中文**
 
-[快速开始](#get-started) · [桌面版](https://github.com/Nubols/nubols-desktop) · [文档](../README.md) · [性能](#small-by-design-measured-in-practice) · [云端](https://nubols.com/cloud)
+[官网](https://nubols.com) · [快速开始](#get-started) · [桌面版](https://github.com/Nubols/nubols-desktop) · [文档](https://nubols.com/docs) · [性能](#small-by-design-measured-in-practice) · [云端](https://nubols.com/cloud)
 
 </div>
 
@@ -149,7 +149,7 @@ macOS 支持仍处于实验阶段；不支持原生 Windows。
 
 ## 探索与贡献
 
-[文档](../README.md) · [智能体配置](../agents.md) · [MCP](../mcp.md) · [批处理](../batch.md) · [贡献指南](../../CONTRIBUTING.md) · [安全](../../SECURITY.md)
+[文档](https://nubols.com/docs) · [智能体配置](../agents.md) · [MCP](../mcp.md) · [批处理](../batch.md) · [贡献指南](../../CONTRIBUTING.md) · [安全](../../SECURITY.md)
 
 本仓库负责运行时、TUI 和 API。
 [Nubols UI](https://github.com/Nubols/nubols-frontend) 负责可复用界面；
