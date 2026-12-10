@@ -719,24 +719,41 @@ int main() {
           {"id", "read-2"},
           {"result", {{"ok", true}, {"path", "src/file.cc"}, {"line_start", 1}, {"line_end", 2}, {"content", "one\ntwo\n"}}}}});
     json projected_reads = project_messages_for_model(repeated_reads);
-    require(projected_reads[1]["result"].value("deduplicated", false),
+    require(projected_reads[3]["result"].value("deduplicated", false),
             "identical repeated ReadFile content is omitted from model context");
-    require(projected_reads[1]["result"].value("superseded_by", "") == "read-2", "deduplication points at the newer tool call");
-    require(projected_reads[3]["result"].value("content", "") == "one\ntwo\n", "latest repeated ReadFile result remains complete");
+    require(projected_reads[3]["result"].value("same_as", "") == "read-1", "the repeat points at the earlier tool call");
+    require(projected_reads[1]["result"].value("content", "") == "one\ntwo\n" &&
+                !projected_reads[1]["result"].contains("deduplicated"),
+            "the earlier, already-sent ReadFile result is never rewritten");
+    // A third identical read also points at the first, full one.
+    json thrice = repeated_reads;
+    thrice.push_back(
+        {{"role", "tool_use"}, {"name", "read_file"}, {"id", "read-3"}, {"args", {{"path", "src/file.cc"}, {"line_start", 1}}}});
+    thrice.push_back(
+        {{"role", "tool_result"},
+         {"name", "read_file"},
+         {"id", "read-3"},
+         {"result", {{"ok", true}, {"path", "src/file.cc"}, {"line_start", 1}, {"line_end", 2}, {"content", "one\ntwo\n"}}}});
+    json thrice_projection = project_messages_for_model(thrice);
+    require(thrice_projection[5]["result"].value("same_as", "") == "read-1", "every repeat points at the first full read");
+    // Appending a repeat leaves every earlier projected message unchanged.
+    json first_two = project_messages_for_model(json(repeated_reads.begin(), repeated_reads.begin() + 2));
+    require(json(thrice_projection.begin(), thrice_projection.begin() + 2) == first_two,
+            "a later repeat never changes the messages already sent");
     require(repeated_reads[1]["result"].value("content", "") == "one\ntwo\n", "model projection never mutates raw persisted history");
 
     json distinct_reads = repeated_reads;
     distinct_reads[3]["result"]["line_start"] = 3;
     distinct_reads[3]["result"]["line_end"] = 4;
     json distinct_projection = project_messages_for_model(distinct_reads);
-    require(!distinct_projection[1]["result"].value("deduplicated", false), "different ReadFile ranges are retained");
+    require(!distinct_projection[3]["result"].value("deduplicated", false), "different ReadFile ranges are retained");
 
     json changed_reads = repeated_reads;
     changed_reads[3]["result"]["content"] = "changed\ncontent\n";
     json changed_projection = project_messages_for_model(changed_reads);
-    require(!changed_projection[1]["result"].value("deduplicated", false) &&
+    require(!changed_projection[3]["result"].value("deduplicated", false) &&
                 changed_projection[1]["result"].value("content", "") == "one\ntwo\n",
-            "changed file contents retain the earlier read");
+            "changed file contents retain both reads");
 
     json passive_event = {{"role", "event"},
                           {"hook", "workspace"},

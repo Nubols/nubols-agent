@@ -28,8 +28,8 @@
 #include "session/session_manager.hpp"
 #include "tools/changes.hpp"
 #include "tools/terminals.hpp"
-#include "util/json_io.hpp"
 #include "util/allocator.hpp"
+#include "util/json_io.hpp"
 
 #include <charconv>
 #include <future>

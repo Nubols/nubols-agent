@@ -219,28 +219,34 @@ static std::vector<FileReadResult> file_read_results(const json& messages) {
     return results;
 }
 
+// An identical repeat of an earlier ReadFile result (same file, same lines,
+// same content) reaches the model as a short receipt pointing at the earlier
+// read. The earlier, already-sent message is never rewritten: providers keep
+// their cached prefix, and Claude Code's session keeps matching what it was
+// sent instead of restarting with the whole history.
 static json clean_repeated_file_read_results(json messages) {
     std::map<std::string, FileReadResult> latest;
-    std::map<size_t, FileReadResult> superseded;
+    std::map<size_t, FileReadResult> repeats;
     for (const auto& current : file_read_results(messages)) {
         const std::string key = current.path + "\n" + std::to_string(current.line_start) + ":" + std::to_string(current.line_end);
         auto previous = latest.find(key);
         if (previous != latest.end() && previous->second.content == current.content) {
-            superseded[previous->second.index] = current;
+            repeats[current.index] = previous->second; // the earlier full read stays the reference
+            continue;
         }
         latest[key] = current;
     }
 
-    for (const auto& [index, newer] : superseded) {
-        json receipt = {
-            {"ok", true},
-            {"path", newer.path},
-            {"line_start", newer.line_start},
-            {"line_end", newer.line_end},
-            {"content", "<identical repeated ReadFile content omitted; see " + (newer.id.empty() ? "the later read" : newer.id) + ">"},
-            {"deduplicated", true}};
-        if (!newer.id.empty())
-            receipt["superseded_by"] = newer.id;
+    for (const auto& [index, earlier] : repeats) {
+        json receipt = {{"ok", true},
+                        {"path", earlier.path},
+                        {"line_start", earlier.line_start},
+                        {"line_end", earlier.line_end},
+                        {"content", "<identical to the earlier ReadFile result " +
+                                        (earlier.id.empty() ? std::string("above") : earlier.id) + "; content omitted>"},
+                        {"deduplicated", true}};
+        if (!earlier.id.empty())
+            receipt["same_as"] = earlier.id;
         messages[index]["result"] = std::move(receipt);
     }
     return messages;
