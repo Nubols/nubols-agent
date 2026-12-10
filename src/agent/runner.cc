@@ -729,7 +729,10 @@ TurnResult run_turn(TurnRequest turn) {
         if (!saw_error && !cancelled && !responses_reasoning.empty())
             responses_state = {{"provider", provider}, {"model", request_model}, {"items", std::move(responses_reasoning)}};
         const auto assistant_bytes = assistant_text.size();
-        if (!assistant_text.empty() && (tool_calls.empty() || cancelled || steer_cut)) {
+        // A step's text is kept with its tool calls too ("Let me check the
+        // config." before reading it): history, the model's next requests and
+        // every reloaded view show what was said, not only what was run.
+        if (!assistant_text.empty()) {
             json assistant = {{"role", "assistant"},
                               {"content", std::move(assistant_text)},
                               {"created_at_ms", assistant_started_at_ms == 0 ? message_timestamp_ms() : assistant_started_at_ms},

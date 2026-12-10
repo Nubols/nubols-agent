@@ -199,6 +199,20 @@ void anthropic_stream_contract() {
                 replayed["messages"][1]["content"][0]["signature"] == "signed-provider-state" &&
                 replayed["messages"][2]["content"].size() == 2,
             "Tool continuations echo signed thinking intact and group parallel tool results");
+    // The step's text, saved just before its calls, is already in the replay:
+    // it is not sent again, and never ahead of the signed thinking.
+    auto with_text = continuation;
+    with_text.insert(with_text.begin() + 1, json{{"role", "assistant"}, {"content", "Let me read both."}});
+    const auto replayed_with_text = build_anthropic_messages_request(
+        {{"messages", with_text}, {"anthropic_replay", {{completed[0].tool_id, completed[0].protocol_data}}}},
+        {{"model", "claude-opus-5-5"}});
+    require(replayed_with_text["messages"] == replayed["messages"],
+            "A step's saved text before replayed calls is not sent twice or before the thinking");
+    // Without a replay, the text and the calls form one assistant message.
+    const auto plain = build_anthropic_messages_request({{"messages", with_text}}, {{"model", "claude-opus-5-5"}});
+    require(plain["messages"][1]["role"] == "assistant" && plain["messages"][1]["content"][0]["text"] == "Let me read both." &&
+                plain["messages"][1]["content"][1]["type"] == "tool_use",
+            "A step's text and its tool calls are one assistant message");
     AnthropicStreamParser refusal;
     const auto refusal_events = emit(refusal, {{"type", "message_delta"}, {"delta", {{"stop_reason", "refusal"}}}});
     require(refusal_events.size() == 1 && refusal_events[0].type == EventType::Error && !refusal_events[0].retryable,

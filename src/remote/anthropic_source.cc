@@ -299,6 +299,17 @@ json build_anthropic_messages_request(const json& agent_request, const json& set
             if (replayed_ids.count(id))
                 continue;
             if (replay.is_object() && replay.contains(id) && replay[id].is_array()) {
+                // The replay is the step's whole original content (its
+                // thinking first, its text, its calls). The step's text saved
+                // just before it is dropped: kept, it would come before the
+                // thinking, which the API refuses, and say the text twice.
+                if (!messages.empty() && messages.back().value("role", "") == "assistant" && messages.back()["content"].is_array()) {
+                    json& content = messages.back()["content"];
+                    while (!content.empty() && content.back().value("type", "") == "text")
+                        content.erase(content.size() - 1);
+                    if (content.empty())
+                        messages.erase(messages.size() - 1);
+                }
                 messages.push_back({{"role", "assistant"}, {"content", replay[id]}});
                 for (const auto& block : replay[id])
                     if (block.value("type", "") == "tool_use")
