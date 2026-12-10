@@ -128,14 +128,9 @@ macOS is experimental; native Windows is unsupported.
 
 </details>
 
-### Containers — planned distribution
+### Containers — pending
 
-Public ready-to-run images are **planned, not published by this change**.
-The proposal starts with GitHub Container Registry, immutable versioned releases,
-non-root execution and persistent state. Browsers and provider CLIs stay optional.
-See the [container distribution plan](docs/development/container-distribution.md)
-for scope and release gates. No registry pull command is promised until an image
-is published and qualified. Managed hosting remains a separate offering.
+Ready-to-run container images are planned. Not yet available.
 
 ## Engineering you can inspect
 

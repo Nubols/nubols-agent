@@ -134,15 +134,9 @@ O suporte ao macOS é experimental; Windows nativo não é compatível.
 
 </details>
 
-### Contêineres — distribuição planejada
+### Contêineres — pendente
 
-Imagens públicas prontas para uso estão **planejadas, não são publicadas por esta alteração**.
-A proposta começa com o GitHub Container Registry, versões imutáveis, execução sem
-root e estado persistente. Navegadores e CLIs de provedores continuam opcionais.
-Consulte o [plano de distribuição em contêineres](../development/container-distribution.md)
-para conhecer o escopo e os critérios de liberação. Nenhum comando para baixar
-uma imagem do registro é prometido antes de sua publicação e qualificação.
-A hospedagem gerenciada continua sendo uma oferta separada.
+Imagens de contêiner prontas para uso estão planejadas. Ainda não estão disponíveis.
 
 ## Engenharia que você pode examinar
 

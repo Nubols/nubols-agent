@@ -130,14 +130,9 @@ macOS es experimental; Windows nativo no está soportado.
 
 </details>
 
-### Contenedores: distribución prevista
+### Contenedores: pendiente
 
-Las imágenes públicas listas para ejecutar están **previstas; este cambio no las publica**.
-La propuesta parte de GitHub Container Registry, versiones inmutables,
-ejecución sin privilegios de root y estado persistente. Los navegadores y las CLI de proveedores siguen siendo opcionales.
-Consulta el [plan de distribución de contenedores](../development/container-distribution.md)
-para conocer el alcance y los criterios de publicación. No se promete ningún comando de descarga desde un registro hasta que se publique
-una imagen y se valide. El alojamiento gestionado sigue siendo una oferta independiente.
+Está previsto ofrecer imágenes de contenedor listas para ejecutar. Aún no están disponibles.
 
 ## Ingeniería que puedes examinar
 
