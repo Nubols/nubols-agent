@@ -97,7 +97,7 @@ try:
         (workspace / 'note.txt').write_text('before')
         config = {'provider': 'openai', 'model': 'fixture', 'api_key': 'test-only',
                   'url': f'http://127.0.0.1:{provider.server_port}/v1/chat/completions',
-                  'port': 'invalid-unused-http-config', 'auto_summarize': False,
+                  'port': 'invalid-unused-http-config', 'auto_summarize': False, 'subagents_enabled': True,
                   'unsafe_commands': ['printf banned > banned.txt']}
         write_config(state / 'config.json', json.dumps(config))
         (state / 'agents/ask.md').write_text('---\ntools:\n  bash: ask\n  edit_file: ask\n---\nFollow the request.\n')

@@ -212,7 +212,9 @@ directory. The request body is `{"agent_md":"---\n..."}`. `Default` saves
 `agents/default.md`, the Default agent whose `model`, `reasoning_effort` and
 `security_mode` every chat inherits. `GET`/`PATCH /configuration/defaults` read
 and write those three fields on that file, with unchanged request and response
-shapes.
+shapes. They also hold `subagents` (default `false`): with it on, chats without a
+configured agent are offered `create_subagent`, `list_subagents` and
+`control_subagent` together; a configured agent gets them only by listing them.
 
 ### `GET /chat/:name`
 

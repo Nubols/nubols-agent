@@ -83,7 +83,8 @@ try:
         (state / 'chats/parent.json').write_text('[]')
         (state / 'chats/parent.session').write_text(json.dumps({'cwd': directory, 'workspace_root': directory}))
         write_config(state / 'config.json', json.dumps({
-            'provider': 'mock', 'model': 'mock-model', 'url': f'http://127.0.0.1:{server.server_port}/agent'}))
+            'provider': 'mock', 'model': 'mock-model', 'subagents_enabled': True,
+            'url': f'http://127.0.0.1:{server.server_port}/agent'}))
         env = {k: v for k, v in os.environ.items() if not k.startswith('NUBOLS_')}
         env.update(HOME=directory, TERM='xterm-256color', NUBOLS_OPENCODE_GO_BASE_URL='http://127.0.0.1:1')
         master, slave = pty.openpty()

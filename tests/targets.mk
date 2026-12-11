@@ -540,6 +540,11 @@ test: chat_cancel_test
 chat_cancel_test: nubols
 	python3 tests/chat_cancel_test.py ./nubols
 
+.PHONY: subagents_setting_test
+test: subagents_setting_test
+subagents_setting_test: nubols
+	python3 tests/subagents_setting_test.py ./nubols
+
 .PHONY: release_coordinator_test
 test: release_coordinator_test
 release_coordinator_test:

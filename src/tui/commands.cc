@@ -1116,7 +1116,7 @@ void register_builtin_commands() {
                           const auto compact_value =
                               std::max(100000LL, settings.value("auto_compact_tokens", 250000LL) / 10000 * 10000);
                           const auto budget_value = std::clamp(settings.value("token_budget_tokens", 1000000LL), 50000LL, 5000000LL);
-                          std::vector<tui::SettingRow> original(7);
+                          std::vector<tui::SettingRow> original(8);
                           original[0].label = "Auto-compact";
                           original[0].enabled = settings.value("auto_compact", true);
                           original[0].numeric = true;
@@ -1142,6 +1142,8 @@ void register_builtin_commands() {
                           original[5].value = security == "full" ? 2 : security == "sandbox" ? 1 : 0;
                           original[6].label = "Hide thinking";
                           original[6].enabled = settings.value("hide_thinking", false);
+                          original[7].label = "Subagents";
+                          original[7].enabled = settings.value("subagents", false);
                           const auto selected =
                               tui::settings_select("Global config (↕) [Space toggle · ←/→ adjust · Esc to exit]:", original);
                           std::string command = "/config";
@@ -1159,6 +1161,8 @@ void register_builtin_commands() {
                               command += " security " + selected[5].choices.at(static_cast<size_t>(selected[5].value));
                           if (selected[6].enabled != original[6].enabled)
                               command += std::string(" hide-thinking ") + (selected[6].enabled ? "on" : "off");
+                          if (selected[7].enabled != original[7].enabled)
+                              command += std::string(" subagents ") + (selected[7].enabled ? "on" : "off");
                           if (selected[0].value != original[0].value)
                               command += " compact-tokens " + std::to_string(selected[0].value);
                           if (selected[2].value != original[2].value)
