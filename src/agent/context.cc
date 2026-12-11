@@ -287,10 +287,10 @@ static json project_messages_for_context(const json& messages) {
     json out = json::array();
     for (const auto& msg : messages) {
         // Preserve transcript indexes used by saved compaction spans while
-        // omitting UI commands and the transcript's compaction marker from
-        // provider requests and summaries.
+        // omitting UI commands, the transcript's compaction marker and saved
+        // run errors from provider requests and summaries.
         if (msg.value("role", "") == "command" || msg.value("command_input", false) ||
-            (msg.value("role", "") == "event" && msg.value("event", "") == "compaction"))
+            (msg.value("role", "") == "event" && (msg.value("event", "") == "compaction" || msg.value("event", "") == "run_error")))
             out.push_back({{"role", "internal"}, {"content", ""}});
         else
             out.push_back(project_message_for_context(msg));

@@ -683,6 +683,8 @@ void render_recent_messages(const json& messages, std::size_t count, bool full_u
             render_thinking_message(msg.value("content", ""));
         } else if (role == "event" && (msg.value("event", "") == "terminal" || msg.value("event", "") == "subagent")) {
             render_notice_message(msg);
+        } else if (role == "event" && msg.value("event", "") == "run_error") {
+            std::cout << c(kRed) << "[error] " << msg.value("content", "") << c(kReset) << "\n";
         } else if (role == "event") {
             if (!msg.value("silent", false) &&
                 !(msg.value("hook", "") == "workspace" && msg.value("passive", false) && !msg.value("change_id", "").empty()))

@@ -163,8 +163,12 @@ int main() {
                                                           : "no_progress"),
                 "budget reason is structured");
         require(calls == (kind == "repeated" ? 2 : 1), "no extra model request after budget exhaustion");
-        require(checkpoints.front().size() == 1 && checkpoints.back().back().value("role", "") == "tool_result",
+        const json& saved = checkpoints.back();
+        require(checkpoints.front().size() == 1 && saved.size() >= 2 && saved[saved.size() - 2].value("role", "") == "tool_result",
                 "user input and tool results are checkpointed");
+        require(saved.back().value("role", "") == "event" && saved.back().value("event", "") == "run_error" &&
+                    saved.back().value("error_code", "") == outcome.error_code,
+                "the budget stop is saved as the run's error");
     }
 
     {
