@@ -246,6 +246,10 @@ json Session::effective_tools_json() const {
     //                  If mcp is absent, no MCP tools are included.
     //   load_skill:    auto-included when agent->skills is non-empty (no tools entry needed).
     json filtered = json::array();
+    // Subagents multiply token use, so the parent-side tools are off unless
+    // the subagents setting is on. A configured agent that lists them keeps them.
+    const bool unrestricted = !agent || (default_profile && agent->permissions.empty());
+    const bool subagents_enabled = load_config().value("subagents_enabled", false);
     for (auto& tool : all) {
         std::string name = tool.value("name", "");
         bool is_mcp = name.size() >= 5 && name.substr(0, 4) == "mcp:";
@@ -266,9 +270,10 @@ json Session::effective_tools_json() const {
         if (name == "create_subagent" || name == "list_subagents" || name == "control_subagent") {
             if (meta.kind == "subagent")
                 continue;
-            // Parent-side subagent tools follow the normal native-tool policy:
-            // unrestricted sessions receive them, configured agents must list
-            // them explicitly.
+            // All three come together with the subagents setting; configured
+            // agents must list them explicitly, as other native tools.
+            if (unrestricted && !subagents_enabled)
+                continue;
         }
 
         if (is_mcp) {
