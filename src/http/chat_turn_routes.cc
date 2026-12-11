@@ -15,15 +15,16 @@
 
 using nebula::http::set_cors;
 
-using nebula::http::cancel_http_turn;
+using nebula::http::cancel_chat_turn;
 using nebula::http::cancel_registered_runs;
 
-// HTTP turns are ordinary RunRegistry runs (source "http"); cancellation and
-// input go through the registry like every other run.
-bool nebula::http::cancel_http_turn(const std::string& chat) {
+// Every turn is a RunRegistry run: a send ("http"), a queued message, a hook
+// or a notice ("hook" and its sources). Stopping goes through the registry
+// for all of them, as Ctrl+C does for the run the TUI shows.
+bool nebula::http::cancel_chat_turn(const std::string& chat) {
     bool cancelled = false;
     for (const auto& run : RunRegistry::instance().snapshot())
-        if (run.chat_name == chat && run.source == "http")
+        if (run.chat_name == chat && run.cancellable)
             cancelled = RunRegistry::instance().cancel(run.run_id) || cancelled;
     return cancelled;
 }

@@ -275,11 +275,13 @@ chat was already removed.
 
 ### `POST /chat/:name/cancel`
 
-Request graceful cancellation of the active turn. The current provider
-response is allowed to finish so usage is recorded; no further tools or model
-requests are started. Partial assistant output is saved and the endpoint
-returns `202` with `{"ok":true,"status":"cancelling"}`. The request is
-`404` if no turn is active.
+Request graceful cancellation of the chat's active turn, whatever started it:
+the user's send, a queued message, a hook or a notice (as Ctrl+C does in the
+TUI). The current provider response is allowed to finish so usage is
+recorded; no further tools or model requests are started. Partial assistant
+output is saved and the endpoint returns `202` with
+`{"ok":true,"status":"cancelling"}`. The queue is kept: the next queued item
+runs after the stopped turn. The request is `404` if no turn is active.
 
 ### `GET /chat/:name/stream`
 

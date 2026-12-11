@@ -36,7 +36,7 @@
 
 // ── CORS ──────────────────────────────────────────────────────────────────────
 
-using nebula::http::cancel_http_turn;
+using nebula::http::cancel_chat_turn;
 using nebula::http::cancel_registered_runs;
 using nebula::http::set_cors;
 
@@ -184,11 +184,13 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     });
 
     // POST /chat/:name/cancel
-    // Gracefully stops the current turn after its provider response drains.
+    // Gracefully stops the chat's current turn after its provider response
+    // drains, whatever started it (a send, a queued message, a hook, a notice).
+    // The queue stays: the next queued item runs after it.
     svr.Post(R"(/chat/([^/]+)/cancel)", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
         std::string chat_name = req.matches[1];
-        if (!cancel_http_turn(chat_name)) {
+        if (!cancel_chat_turn(chat_name)) {
             res.status = 404;
             res.set_content(R"({"ok":false,"error":"no active turn"})", "application/json");
             return;

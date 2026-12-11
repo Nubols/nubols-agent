@@ -535,6 +535,11 @@ test: chat_queue_test
 chat_queue_test: nubols
 	python3 tests/chat_queue_test.py ./nubols
 
+.PHONY: chat_cancel_test
+test: chat_cancel_test
+chat_cancel_test: nubols
+	python3 tests/chat_cancel_test.py ./nubols
+
 .PHONY: release_coordinator_test
 test: release_coordinator_test
 release_coordinator_test:
