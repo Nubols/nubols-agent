@@ -19,6 +19,9 @@ class Provider(http.server.BaseHTTPRequestHandler):
         # The step's status line (a silent event) follows its tool results.
         history = [m for m in request['messages'] if m.get('event') != 'status']
         last = history[-1]
+        # The turn's messages since the user's last one: a notice turn's event
+        # stays in it however many messages a step saves (its text, its calls).
+        history_after_user = max((i for i, m in enumerate(history) if m.get('role') == 'user'), default=-1) + 1
         user = next((m.get('content', '') for m in reversed(history) if m.get('role') == 'user'), '')
         if last.get('role') in ('user', 'event') and 'titles' not in request.get('system', ''):
             asked.append(last.get('hook') or last.get('content', '')[:40])
@@ -31,7 +34,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
             # turn: it streams, and its tool call asks for approval.
             events = [{'type': 'text', 'content': 'Checking the log.\n'},
                       {'type': 'tool', 'name': 'list_files', 'args': {'path': '.'}}]
-        elif last.get('role') == 'tool_result' and any(m.get('role') == 'event' for m in history[-3:]):
+        elif last.get('role') == 'tool_result' and any(m.get('role') == 'event' for m in history[history_after_user:]):
             events = [{'type': 'text', 'content': ''.join(f'NOTICE_LINE_{i}\n\n' for i in range(1, 8))}]
         elif user == 'steer bash' and last.get('role') == 'user':
             events = [{'type': 'tool', 'name': 'bash', 'args': {'cmd': 'sleep 4; echo LATE_DONE'}}]
