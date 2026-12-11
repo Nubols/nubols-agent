@@ -565,3 +565,8 @@ legacy_home_test: nubols
 test: chat_terminals_test
 chat_terminals_test: nubols
 	python3 tests/chat_terminals_test.py ./nubols
+
+.PHONY: step_text_history_test
+test: step_text_history_test
+step_text_history_test: nubols
+	python3 tests/step_text_history_test.py ./nubols
