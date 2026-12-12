@@ -26,6 +26,8 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 constexpr std::size_t kRawReplayBytes = 256 * 1024;
+constexpr std::size_t kHeadBytes = 16 * 1024;
+constexpr auto kReaderGrace = std::chrono::seconds(5); // for a one-shot command's first reader
 constexpr std::size_t kTextBytes = 4 * 1024 * 1024;
 constexpr std::size_t kMaximumLogBytes = 64 * 1024 * 1024;
 constexpr std::size_t kKeptFinished = 8;                  // finished terminals listed per chat
@@ -209,6 +211,8 @@ void prune_finished(const std::string& chat) {
             _exit(126);
         }
     }
+    if (spec.one_shot)
+        execlp("env", "env", term, "bash", "-lc", spec.command.c_str(), static_cast<char*>(nullptr));
     // Nothing should stop to page output nobody is looking at. `env` sets
     // these without allocating in this forked child.
     if (spec.command.empty())
@@ -300,8 +304,11 @@ Terminal::Terminal(long serial, const TerminalSpec& spec, bool interactive)
           std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count())
     , interactive_(interactive)
     , notify_(spec.notify)
+    , one_shot_(spec.one_shot)
     , chat_(spec.chat)
     , log_(std::make_unique<Log>()) {
+    if (one_shot_)
+        log_->discard();
     whole_ = std::make_unique<CommandOutput>([this](const char* data, std::size_t size) {
         log_->write_all(data, size);
         text_.append(data, size);
@@ -349,10 +356,19 @@ std::string Terminal::log_path() const {
 
 void Terminal::on_bytes(const char* data, std::size_t size) {
     {
-        std::lock_guard<std::mutex> lock(mutex_);
+        std::unique_lock<std::mutex> lock(mutex_);
+        if (one_shot_) {
+            head_.append(data, std::min(size, kHeadBytes + 1 - std::min(head_.size(), kHeadBytes + 1)));
+            // The command waits for a slow reader, as it would for a slow screen.
+            while (raw_.size() > kRawReplayBytes && raw_taken_ < raw_base_ + raw_.size() - kRawReplayBytes && !stop_requested_.load() &&
+                   (raw_readers_ > 0 || (!raw_read_ && Clock::now() - started_ < kReaderGrace)))
+                changed_.wait_for(lock, std::chrono::milliseconds(50));
+        }
         raw_.append(data, size);
-        if (raw_.size() > kRawReplayBytes + kRawReplayBytes / 4)
+        if (raw_.size() > kRawReplayBytes + kRawReplayBytes / 4) {
+            raw_base_ += raw_.size() - kRawReplayBytes;
             raw_.erase(0, raw_.size() - kRawReplayBytes);
+        }
         whole_->feed(data, size);
         last_output_ = Clock::now();
     }
@@ -583,6 +599,32 @@ std::string Terminal::raw_snapshot() const {
     return raw_;
 }
 
+Terminal::RawRead Terminal::read_raw(std::size_t from, std::chrono::milliseconds timeout) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    raw_taken_ = std::max(raw_taken_, std::min(from, raw_base_ + raw_.size()));
+    changed_.notify_all();
+    changed_.wait_for(lock, timeout, [&] {
+        return !running_ || raw_base_ + raw_.size() > from;
+    });
+    const auto begin = std::clamp(from, raw_base_, raw_base_ + raw_.size());
+    return {raw_.substr(begin - raw_base_), begin, !running_};
+}
+void Terminal::attach_reader() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ++raw_readers_;
+    raw_read_ = true;
+}
+void Terminal::detach_reader() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    --raw_readers_;
+    changed_.notify_all();
+}
+std::string Terminal::head(bool* truncated) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    *truncated = head_.size() > kHeadBytes;
+    return head_.substr(0, kHeadBytes);
+}
+
 void Terminal::run_pty() {
     std::array<char, 4096> buffer{};
     int status = 0;
@@ -740,16 +782,24 @@ struct TerminalAccess {
             return false;
         }
         winsize size{};
-        size.ws_row = 40;
-        size.ws_col = 160; // wide, so the agent's view rarely wraps
+        size.ws_row = spec.rows;
+        size.ws_col = spec.columns;
         ioctl(slave, TIOCSWINSZ, &size);
+#ifdef IUTF8
+        // Backspace removes whole characters, as in the user's own terminal.
+        if (termios mode{}; spec.one_shot && tcgetattr(slave, &mode) == 0) {
+            mode.c_iflag |= IUTF8;
+            tcsetattr(slave, TCSANOW, &mode);
+        }
+#endif
         // A program leaves a shell behind when it ends, so the terminal can
         // still be used and taken over. Built before fork: the child does not
         // allocate.
         TerminalSpec child_spec = spec;
         // The subshell is a job of its own, so even a loop of shell builtins
         // shows as a program in the foreground.
-        if (!child_spec.command.empty())
+        const std::string term = "TERM=" + spec.term;
+        if (!child_spec.command.empty() && !spec.one_shot)
             child_spec.command = "(" + child_spec.command + "\n)\nexec bash -i";
         const pid_t child = fork();
         if (child < 0) {
@@ -775,7 +825,7 @@ struct TerminalAccess {
             nebula::platform::close_descriptors_except(STDERR_FILENO, STDERR_FILENO); // keep 0-2
             // Login and interactive: the user's profile and .bashrc set up
             // tools (modules, nvm, EDA environments) as in their own terminal.
-            exec_in_child(child_spec, "-lic", "TERM=xterm-256color");
+            exec_in_child(child_spec, "-lic", term.c_str());
         }
         close(slave);
         terminal.master_ = master;
@@ -878,7 +928,7 @@ std::string duration_text(std::chrono::steady_clock::duration duration) {
 std::shared_ptr<Terminal> open(const TerminalSpec& spec, std::string* error) {
     {
         std::lock_guard<std::mutex> lock(registry_mutex);
-        if (running_locked(spec.chat) >= kMaximumRunning) {
+        if (!spec.one_shot && running_locked(spec.chat) >= kMaximumRunning) {
             *error = "this chat already has " + std::to_string(kMaximumRunning) + " running terminals; close one first";
             return nullptr;
         }
@@ -886,6 +936,8 @@ std::shared_ptr<Terminal> open(const TerminalSpec& spec, std::string* error) {
     auto terminal = TerminalAccess::make(spec, true);
     if (!TerminalAccess::start_pty(*terminal, spec, error))
         return nullptr;
+    if (spec.one_shot)
+        return terminal;
     {
         std::lock_guard<std::mutex> lock(registry_mutex);
         const std::string preferred = !spec.name.empty()     ? spec.name

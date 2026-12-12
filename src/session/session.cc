@@ -27,6 +27,7 @@ namespace fs = std::filesystem;
 
 static std::map<std::string, json>& transient_usage_states();
 static std::mutex& transient_state_mutex();
+static json load_transient_messages(const std::string& chat_name);
 static std::map<std::string, std::string>& transient_opencode_ids() {
     static std::map<std::string, std::string> ids;
     return ids;
@@ -202,7 +203,7 @@ json durable_chat_messages(const json& messages) {
 
 json load_chat(const std::string& name) {
     if (is_transient_chat(name))
-        return json::array();
+        return load_transient_messages(name);
     json messages = nebula::json_io::load_array(chat_path(name));
     auto& items = messages.get_ref<json::array_t&>();
     items.erase(std::remove_if(items.begin(), items.end(),
@@ -310,7 +311,7 @@ void update_chat(const std::string& name, const std::function<void(json&)>& muta
 }
 ChatHistorySnapshot load_chat_snapshot(const std::string& name) {
     if (is_transient_chat(name))
-        return {json::array(), "transient"};
+        return {load_transient_messages(name), "transient"};
     nebula::persistence::FileLock transaction(history_lock_target(name));
     return {load_chat(name), history_revision(name)};
 }
@@ -1256,6 +1257,27 @@ static std::map<std::string, json>& transient_compaction_states() {
     return states;
 }
 
+static std::map<std::string, json>& transient_messages() {
+    static std::map<std::string, json> messages;
+    return messages;
+}
+
+static json load_transient_messages(const std::string& chat_name) {
+    std::lock_guard<std::mutex> lock(transient_state_mutex());
+    const auto found = transient_messages().find(chat_name);
+    return found == transient_messages().end() ? json::array() : found->second;
+}
+
+void append_transient_message(const std::string& chat_name, const json& message) {
+    if (!is_transient_chat(chat_name))
+        throw std::invalid_argument("Expected an unsaved chat");
+    std::lock_guard<std::mutex> lock(transient_state_mutex());
+    auto& messages = transient_messages()[chat_name];
+    if (messages.is_null())
+        messages = json::array();
+    messages.push_back(message);
+}
+
 static std::map<std::string, SessionMeta>& transient_meta_states() {
     static std::map<std::string, SessionMeta> states;
     return states;
@@ -1356,6 +1378,7 @@ void discard_transient_session_state(const std::string& chat_name) {
     transient_compaction_states().erase(chat_name);
     transient_meta_states().erase(chat_name);
     transient_opencode_ids().erase(chat_name);
+    transient_messages().erase(chat_name);
 }
 
 static void apply_usage(json& s, const json& usage, bool update_context, size_t message_count) {

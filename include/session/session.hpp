@@ -305,4 +305,7 @@ void transfer_session_meta(const std::string& from_chat, const std::string& to_c
 std::string derive_chat_name(const json& messages);
 
 // Clear ephemeral metadata for an unused transient session only.
+// What an unsaved chat holds before its first message (the user's `!commands`).
+// Publishing the chat carries it over; load_chat returns it until then.
+void append_transient_message(const std::string& chat_name, const json& message);
 void discard_transient_session_state(const std::string& chat_name);
