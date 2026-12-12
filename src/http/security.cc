@@ -20,6 +20,20 @@
 
 namespace fs = std::filesystem;
 
+std::string random_http_token() {
+    unsigned char bytes[32];
+    if (RAND_bytes(bytes, sizeof(bytes)) != 1)
+        return "";
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string token;
+    token.reserve(sizeof(bytes) * 2);
+    for (unsigned char byte : bytes) {
+        token.push_back(hex[byte >> 4]);
+        token.push_back(hex[byte & 0x0f]);
+    }
+    return token;
+}
+
 namespace {
 
 std::string trim(const std::string& value) {
@@ -38,20 +52,6 @@ std::string read_token_file(const fs::path& path) {
     if (!token.empty())
         chmod(path.c_str(), S_IRUSR | S_IWUSR);
     return trim(std::move(token));
-}
-
-std::string random_token() {
-    unsigned char bytes[32];
-    if (RAND_bytes(bytes, sizeof(bytes)) != 1)
-        return "";
-    static constexpr char hex[] = "0123456789abcdef";
-    std::string token;
-    token.reserve(sizeof(bytes) * 2);
-    for (unsigned char byte : bytes) {
-        token.push_back(hex[byte >> 4]);
-        token.push_back(hex[byte & 0x0f]);
-    }
-    return token;
 }
 
 bool write_all(int fd, const std::string& value) {
@@ -77,7 +77,7 @@ std::string load_or_create_token() {
     if (ec)
         return "";
 
-    const std::string generated = random_token();
+    const std::string generated = random_http_token();
     if (generated.empty())
         return "";
 

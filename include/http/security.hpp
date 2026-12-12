@@ -16,6 +16,9 @@ struct HttpSecurityConfig {
 // created once in the configured .nubols directory with owner-only permissions.
 HttpSecurityConfig load_http_security_config();
 
+// 32 random bytes in hex, or "" when the system has no randomness to give.
+std::string random_http_token();
+
 // Per-process bind port override for runtime hosts; does not alter persisted settings.
 int load_http_port();
 

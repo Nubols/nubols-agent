@@ -617,3 +617,9 @@ live_turn_events_test: nubols
 paste_and_sign_in_test: nubols
 	python3 tests/paste_and_sign_in_test.py ./nubols
 test: paste_and_sign_in_test
+
+.PHONY: runtime_client_test
+runtime_client_test: $(OBJ_DIR)/tests/runtime_client_test.o $(filter-out $(OBJ_DIR)/main.o,$(NUBOLS_OBJS)) $(SHARED_OBJS)
+	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/runtime_client_test $^ $(LIBS)
+	./$(OBJ_DIR)/runtime_client_test
+test: runtime_client_test
