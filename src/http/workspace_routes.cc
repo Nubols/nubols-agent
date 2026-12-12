@@ -1,6 +1,7 @@
 #include "http/http_server.hpp"
 #include "http/response.hpp"
 #include "http/route_groups.hpp"
+#include "runtime/input_images.hpp"
 #include "session/session_manager.hpp"
 
 #include <dirent.h>
@@ -179,6 +180,22 @@ void nebula::http::setup_workspace_routes(httplib::Server& svr) {
             return;
         }
         res.set_content(json{{"path", (folder / stored).string()}, {"size", written}}.dump(), "application/json");
+    });
+    // A pasted image stays in the private state folder, not in the project.
+    svr.Post("/files/pasted-image", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        const auto path = nebula::runtime::store_pasted_image(req.body);
+        if (path.empty()) {
+            res.status = req.body.size() > nebula::runtime::kMaximumInputImage ? 413 : 400;
+            res.set_content(R"({"error":"Expected a PNG image of at most 10 MiB"})", "application/json");
+            return;
+        }
+        res.status = 201;
+        res.set_content(json{{"path", path}, {"size", req.body.size()}}.dump(), "application/json");
+    });
+    svr.Delete("/files/pasted-image", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        res.status = nebula::runtime::remove_pasted_image(req.get_param_value("path")) ? 204 : 404;
     });
     svr.Delete("/files/attachment", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);

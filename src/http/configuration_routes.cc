@@ -178,7 +178,10 @@ void setup_configuration_routes(httplib::Server& svr) {
                 res.set_content(R"({"status":"cancelled"})", "application/json");
                 return;
             }
-            res.set_content(nebula::runtime::complete_mcp_authorization(body.at("state"), body.at("code")).dump(), "application/json");
+            const auto result = nebula::runtime::complete_mcp_authorization(body.at("state"), body.at("code"));
+            if (body.value("connect", false))
+                (void)ensure_mcp_server(result.at("server").get<std::string>());
+            res.set_content(result.dump(), "application/json");
         } catch (const std::exception& error) {
             res.status = 400;
             res.set_content(json{{"error", error.what()}}.dump(), "application/json");

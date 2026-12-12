@@ -8,6 +8,7 @@
 #include "http/route_groups.hpp"
 #include "remote/claude_cli_source.hpp"
 #include "remote/provider_discovery.hpp"
+#include "runtime/execution/shell_command.hpp"
 
 using nebula::http::set_cors;
 
@@ -73,10 +74,33 @@ void nebula::http::setup_auth_routes(httplib::Server& svr) {
         res.set_content(claude_cli_status().dump(), "application/json");
     });
 
+    // Claude Code owns its login, which needs a terminal.
+    svr.Post("/auth/claude", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        const auto body = json::parse(req.body.empty() ? "{}" : req.body, nullptr, false);
+        nebula::runtime::ShellRequest request;
+        if (!body.is_object() || !read_terminal_size(body, request.rows, request.columns) ||
+            (body.contains("term") && !body["term"].is_string())) {
+            res.status = 400;
+            res.set_content(R"({"error":"expected rows, columns and term"})", "application/json");
+            return;
+        }
+        request.term = body.value("term", "");
+        std::string error;
+        const auto login = nebula::runtime::start_claude_login(request, &error);
+        if (!login) {
+            res.status = 409;
+            res.set_content(json{{"error", error}}.dump(), "application/json");
+            return;
+        }
+        res.status = 201;
+        res.set_content(json{{"chat", login->chat}, {"terminal", login->id}}.dump(), "application/json");
+    });
+
     // The OpenCode Go key is persisted by the runtime beneath NUBOLS_DIR/oauth.
     svr.Get("/auth/opencode", [](const httplib::Request&, httplib::Response& res) {
         set_cors(res);
-        res.set_content(json{{"authenticated", opencode_has_credentials()}}.dump(), "application/json");
+        res.set_content(json{{"authenticated", opencode_has_credentials()}, {"source", saved_key_source("opencode-go")}}.dump(), "application/json");
     });
     svr.Post("/auth/opencode", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
@@ -110,7 +134,7 @@ void nebula::http::setup_auth_routes(httplib::Server& svr) {
     // The Firecrawl key for web tools is persisted like the OpenCode Go key.
     svr.Get("/auth/firecrawl", [](const httplib::Request&, httplib::Response& res) {
         set_cors(res);
-        res.set_content(json{{"authenticated", !firecrawl_api_key().empty()}, {"stored", !firecrawl_stored_api_key().empty()}}.dump(),
+        res.set_content(json{{"authenticated", !firecrawl_api_key().empty()}, {"stored", !firecrawl_stored_api_key().empty()}, {"source", saved_key_source("firecrawl")}}.dump(),
                         "application/json");
     });
     svr.Post("/auth/firecrawl", [](const httplib::Request& req, httplib::Response& res) {
@@ -139,7 +163,7 @@ void nebula::http::setup_auth_routes(httplib::Server& svr) {
     svr.Get("/auth/openrouter", [](const httplib::Request&, httplib::Response& res) {
         set_cors(res);
         res.set_content(
-            json{{"authenticated", !config_get_api_key("openrouter").empty()}, {"stored", !stored_api_key("openrouter").empty()}}
+            json{{"authenticated", !config_get_api_key("openrouter").empty()}, {"stored", !stored_api_key("openrouter").empty()}, {"source", saved_key_source("openrouter")}}
                 .dump(),
             "application/json");
     });

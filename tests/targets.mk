@@ -612,3 +612,8 @@ run_error_history_test: nubols
 test: live_turn_events_test
 live_turn_events_test: nubols
 	python3 tests/live_turn_events_test.py ./nubols
+
+.PHONY: paste_and_sign_in_test
+paste_and_sign_in_test: nubols
+	python3 tests/paste_and_sign_in_test.py ./nubols
+test: paste_and_sign_in_test
