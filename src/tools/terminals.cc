@@ -609,6 +609,10 @@ Terminal::RawRead Terminal::read_raw(std::size_t from, std::chrono::milliseconds
     const auto begin = std::clamp(from, raw_base_, raw_base_ + raw_.size());
     return {raw_.substr(begin - raw_base_), begin, !running_};
 }
+std::size_t Terminal::raw_end() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return raw_base_ + raw_.size();
+}
 void Terminal::attach_reader() {
     std::lock_guard<std::mutex> lock(mutex_);
     ++raw_readers_;

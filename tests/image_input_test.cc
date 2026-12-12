@@ -1,10 +1,13 @@
+#include "httplib.h"
 #include "linenoise.h"
 #include "remote/anthropic_source.hpp"
 #include "remote/openai_source.hpp"
 #include "remote/responses_source.hpp"
 #include "runtime/input_images.hpp"
+#include "runtime/pasted_images.hpp"
 #include "runtime/paths.hpp"
 #include "tui/input_images.hpp"
+#include "tui/runtime.hpp"
 #include <cassert>
 #include <cstdlib>
 #include <cstring>
@@ -12,6 +15,7 @@
 #include <fstream>
 #include <openssl/evp.h>
 #include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 
 static void discard_output(const char*, size_t) {}
@@ -37,6 +41,19 @@ int main() {
     unsetenv("WSL_DISTRO_NAME");
     linenoiseSetOutputCallback(discard_output);
     setenv("LINENOISE_ASSUME_TTY", "1", 1);
+    // The runtime keeps pasted images; this stands in for its route.
+    httplib::Server server;
+    server.Post("/files/pasted-image", [](const httplib::Request& request, httplib::Response& response) {
+        const auto path = nebula::runtime::store_pasted_image(request.body);
+        response.status = path.empty() ? 400 : 201;
+        response.set_content(json{{"path", path}}.dump(), "application/json");
+    });
+    const int port = server.bind_to_any_port("127.0.0.1");
+    std::thread listener([&] {
+        server.listen_after_bind();
+    });
+    server.wait_until_ready();
+    tui::connect_runtime({"", "127.0.0.1", port, ""});
     tui::setup_image_input();
     char buffer[512] = {};
     linenoiseState editor{};
@@ -110,6 +127,8 @@ int main() {
     assert(std::string(buffer) == "[Image 1]");
     linenoiseEditFeedChar(&editor, 127);
     tui::attach_draft_images("");
+    server.stop();
+    listener.join();
     std::filesystem::current_path("/tmp");
     std::filesystem::remove_all(root);
 }

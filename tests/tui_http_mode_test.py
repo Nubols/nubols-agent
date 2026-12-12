@@ -81,7 +81,9 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-http-mode-') as directory:
         raise AssertionError(output.decode(errors='replace'))
 
     def watching():
-        for path in Path(f'/proc/{process.pid}/fdinfo').glob('*'):
+        # The TUI's runtime, a child process, runs the hooks.
+        children = Path(f'/proc/{process.pid}/task/{process.pid}/children').read_text().split()
+        for path in (path for child in children for path in Path(f'/proc/{child}/fdinfo').glob('*')):
             try:
                 if 'inotify wd:' in path.read_text():
                     return True

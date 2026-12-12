@@ -1,6 +1,6 @@
 #include "tui/input_images.hpp"
 #include "linenoise.h"
-#include "runtime/pasted_images.hpp"
+#include "tui/runtime.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -120,10 +120,12 @@ char* paste_image(const char* draft, size_t available) {
         png = clipboard_command({"xclip", "-selection", "clipboard", "-t", "image/png", "-o"});
     if (total + png.size() > 25 * 1024 * 1024)
         return nullptr;
-    const auto path = nebula::runtime::store_pasted_image(png);
-    if (path.empty())
-        return nullptr;
-    images[next_image++] = path;
+    try {
+        images[next_image] = runtime().upload("/files/pasted-image", png, "image/png").at("path");
+    } catch (const nebula::client::RuntimeError&) {
+        return nullptr; // nothing usable on the clipboard
+    }
+    ++next_image;
     return strdup(token.c_str());
 }
 char* submit_images(const char* text) {

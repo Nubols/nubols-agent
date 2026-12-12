@@ -69,8 +69,8 @@ nubols --batch "Inspect this project and run its tests."  # Scripts and jobs
 nubols --serve                              # Authenticated HTTP / SSE API
 ```
 
-The server binds to loopback by default; ordinary terminal use opens no HTTP
-listener. See the [API and authentication guide](docs/api.md) before remote deployment.
+The server binds to loopback by default; ordinary terminal use opens no
+network port. See the [API and authentication guide](docs/api.md) before remote deployment.
 
 - **Terminal & batch:** work locally, over SSH, or from scripts with structured results.
 - **[Desktop](https://github.com/Nubols/nubols-desktop):** chat, files, terminals, change review and usage in a Tauri application.

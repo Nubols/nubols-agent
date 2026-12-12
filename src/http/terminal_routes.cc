@@ -54,13 +54,17 @@ void stream_terminal(const Target& target, std::size_t offset, const std::shared
         "text/event-stream",
         [reader, slot, offset, shell = target.shell, first = true](size_t, httplib::DataSink& sink) mutable -> bool {
             auto& terminal = *reader->terminal;
+            const auto size = first ? terminal.raw_end() : 0;
             const auto chunk = terminal.read_raw(offset, std::chrono::milliseconds(first ? 0 : 2000));
             std::string frame;
             if (first)
-                frame +=
-                    "data: " +
-                    json{{"type", "terminal_start"}, {"terminal", terminal.name()}, {"interactive", terminal.interactive()}}.dump() +
-                    "\n\n";
+                frame += "data: " +
+                         json{{"type", "terminal_start"},
+                              {"terminal", terminal.name()},
+                              {"interactive", terminal.interactive()},
+                              {"size", size}}
+                             .dump() +
+                         "\n\n";
             first = false;
             if (!chunk.data.empty())
                 frame +=
@@ -118,8 +122,12 @@ void setup_terminal_routes(httplib::Server& svr, const std::shared_ptr<StreamSlo
             res.set_content(R"({"ok":false,"error":"no terminal with that name"})", "application/json");
             return;
         }
+        // {"notify": true}: the agent hears of the exit, as if it had ended.
+        const auto body = json::parse(req.body.empty() ? "{}" : req.body, nullptr, false);
+        const bool notify = body.is_object() && body.contains("notify") && body["notify"] == true;
         if (terminal->running()) {
-            terminal->claim_report();
+            if (!notify)
+                terminal->claim_report();
             terminal->stop();
             terminal->wait({}, std::chrono::seconds(3), std::nullopt, nullptr);
         }

@@ -51,6 +51,11 @@ public:
     nlohmann::json put(const std::string& path, const nlohmann::json& body) const;
     nlohmann::json patch(const std::string& path, const nlohmann::json& body) const;
     nlohmann::json remove(const std::string& path, const Query& query = {}) const;
+    // Like the others, for a request that may wait for a chat's turn to end.
+    // When stopped() turns true it disconnects and throws RuntimeError with
+    // status 0; the runtime then gives up waiting too.
+    nlohmann::json request(const std::string& method, const std::string& path, const nlohmann::json& body,
+                           const std::function<bool()>& stopped) const;
     // A file's bytes instead of JSON.
     nlohmann::json upload(const std::string& path, const std::string& bytes, const std::string& content_type) const;
 

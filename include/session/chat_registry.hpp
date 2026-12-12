@@ -38,7 +38,9 @@ struct ChatSelection {
     bool recent_first = false;
 };
 std::vector<ChatEntry> select_chats(const ChatSelection& options);
-json chat_selection_json(const ChatSelection& options);
+// Without details a row has only what a chat list shows, which is much cheaper
+// for a list that refreshes itself.
+json chat_selection_json(const ChatSelection& options, bool details = true);
 std::vector<ChatEntry> chat_registry_snapshot();
 json chat_registry_json();
 

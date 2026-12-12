@@ -160,6 +160,9 @@ bool rename_chat(const std::string& from, const std::string& to);
 // an ongoing source turn. The TUI owns ChatLock while switching active context.
 // It publishes an independent namespace;
 // through_message is the inclusive durable history index of an assistant reply.
+// Forks through the latest reply, with the tool results that follow it. Throws
+// std::invalid_argument when there is none yet.
+std::string fork_latest_chat(const std::string& source);
 std::string fork_chat(const std::string& source, size_t through_message, const std::string& expected_revision = "");
 // Remove the latest user turn and its assistant work. Tool activity makes the
 // operation invalid. Caller owns ChatLock and saves the proposed prefix together

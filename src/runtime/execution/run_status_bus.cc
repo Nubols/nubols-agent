@@ -12,11 +12,18 @@ RunStatusBus& RunStatusBus::instance() {
 void RunStatusBus::publish(json event) {
     {
         std::lock_guard<std::mutex> lock(mtx_);
+        if (listener_)
+            listener_(event);
         events_.push_back({next_id_++, std::move(event)});
         while (events_.size() > kRetainedEvents)
             events_.pop_front();
     }
     cv_.notify_all();
+}
+
+void RunStatusBus::set_listener(std::function<void(const json&)> listener) {
+    std::lock_guard<std::mutex> lock(mtx_);
+    listener_ = std::move(listener);
 }
 
 std::uint64_t RunStatusBus::cursor() const {

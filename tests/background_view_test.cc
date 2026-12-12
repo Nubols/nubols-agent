@@ -4,6 +4,7 @@
 #include "session/session.hpp"
 #include "session/session_manager.hpp"
 #include "tui/background_view.hpp"
+#include "tui/chat.hpp"
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -22,62 +23,67 @@ int main() {
     setenv("HOME", home, 1);
     const auto cwd = std::filesystem::current_path();
     std::filesystem::current_path(home);
-    tui::install_background_view(true);
     std::ostringstream output;
     auto* previous = std::cout.rdbuf(output.rdbuf());
-    set_active_chat("selected");
-    auto retired = std::make_shared<std::atomic<bool>>(false);
+    tui::follow_open_chat("selected");
+    auto start = [](int id, const char* chat, const char* source, const char* hook, const char* content) {
+        tui::show_background_event(
+            {{"type", "background_start"}, {"id", id}, {"chat", chat}, {"source", source}, {"hook", hook}, {"content", content}});
+    };
+    auto tell = [](int id, const json& event) {
+        tui::show_background_event({{"type", "background_event"}, {"id", id}, {"event", event}});
+    };
+    auto end = [](int id) {
+        tui::show_background_event({{"type", "background_end"}, {"id", id}});
+    };
+    auto run_hook = [&](int id) {
+        start(id, "selected", "hook", "hook", "event");
+        tell(id, {{"type", "text"}, {"content", "response"}});
+        end(id);
+    };
     tui::push_hook_render_suppression();
-    auto first = observe_background_run({"selected", "hook", "first", "event one", retired, nullptr});
-    auto second = observe_background_run({"selected", "hook", "second", "event two", retired, nullptr});
-    first.on_event(SessionEvent({{"type", "text"}, {"content", "response one"}}));
-    second.on_event(SessionEvent({{"type", "text"}, {"content", "response two"}}));
-    first.on_complete();
-    second.on_complete();
+    start(1, "selected", "hook", "first", "event one");
+    start(2, "selected", "hook", "second", "event two");
+    tell(1, {{"type", "text"}, {"content", "response one"}});
+    tell(2, {{"type", "text"}, {"content", "response two"}});
+    end(1);
+    end(2);
     require(output.str().empty(), "suppression defers all hook output");
     tui::pop_hook_render_suppression();
     tui::flush_pending_hook_renders("selected");
-    require(output.str().find("response one") < output.str().find("response two"), "deferred completion order preserved");
+    const auto first = output.str().find("response one");
+    require(first != std::string::npos && first < output.str().find("response two"), "deferred completion order preserved");
     output.str("");
-    output.clear();
     tui::push_hook_render_suppression();
-    first.on_complete();
-    notify_background_session_removed("selected");
+    run_hook(3);
+    tui::show_background_event({{"type", "chat_removed"}, {"chat", "selected"}});
     tui::pop_hook_render_suppression();
     tui::flush_pending_hook_renders("selected");
-    require(output.str().empty(), "session removal discards deferred output through neutral observer");
-    tui::push_hook_render_suppression();
-    first.on_complete();
-    retired->store(true);
-    tui::pop_hook_render_suppression();
-    tui::flush_pending_hook_renders("selected");
-    require(output.str().empty(), "retired hook tickets never render");
-    auto channel = std::make_shared<EventChannel>();
-    set_active_chat("child");
-    auto child = observe_background_run({"child", "subagent", "", "", nullptr, channel});
-    auto callbacks = make_event_run_callbacks(channel, child.on_event);
-    callbacks.on_thinking("reasoning");
-    callbacks.on_text("first " + std::string(300000, 'x'));
-    callbacks.on_text(" final");
-    require(output.str().empty(), "subagent output stays in replay until completion");
-    channel->complete_turn();
-    require(channel->retained_bytes() > EventChannel::completed_byte_limit, "completion reader protects full large response");
-    child.on_complete();
+    require(output.str().empty(), "session removal discards deferred output");
+    end(99);
+    require(output.str().empty(), "the end of unknown work shows nothing");
+    tui::follow_open_chat("child");
+    start(4, "child", "subagent", "", "");
+    tell(4, {{"type", "thinking"}, {"content", "reasoning"}});
+    tell(4, {{"type", "text"}, {"content", "first " + std::string(300000, 'x')}});
+    tell(4, {{"type", "text"}, {"content", " final"}});
+    require(output.str().empty(), "subagent output waits for its completion");
+    end(4);
     require(output.str().find("first ") != std::string::npos && output.str().find(" final") != std::string::npos &&
                 output.str().find("reasoning") != std::string::npos,
-            "completion view consumes full text and reasoning");
-    require(channel->retained_bytes() <= EventChannel::completed_byte_limit,
-            "completion releases reader pin and restores replay bounds");
+            "completion view shows the full text and reasoning");
     output.str("");
-    output.clear();
-    auto hidden = observe_background_run({"hidden", "subagent", "", "", nullptr, channel});
-    auto hidden_callbacks = make_event_run_callbacks(channel, hidden.on_event);
-    hidden_callbacks.on_text(std::string(300000, 'x'));
-    channel->complete_turn();
-    hidden.on_complete();
-    require(output.str().empty() && channel->retained_bytes() <= EventChannel::completed_byte_limit,
-            "unselected child releases replay without creating a terminal response buffer");
-    tui::install_background_view(false);
+    start(5, "hidden", "subagent", "", "");
+    tell(5, {{"type", "text"}, {"content", "unseen"}});
+    end(5);
+    require(output.str().empty(), "a chat that is not open shows nothing");
+    tui::show_background_event({{"type", "chat_event"}, {"chat", "child"}, {"message", {{"content", "one"}}}});
+    tui::rename_foreground_events("child", "renamed");
+    tui::show_background_event({{"type", "chat_event"}, {"chat", "child"}, {"message", {{"content", "two"}}}});
+    require(tui::take_foreground_event("renamed")->at("content") == "one" &&
+                tui::take_foreground_event("renamed")->at("content") == "two" && !tui::foreground_event_waiting("renamed"),
+            "events sent before and after a rename reach the open chat in order");
+    auto channel = std::make_shared<EventChannel>();
     auto headless = observe_background_run({"child", "subagent", "", "", nullptr, channel});
     require(!headless.on_event && !headless.on_complete, "headless runs allocate no presentation observer");
     json observed;
@@ -110,6 +116,6 @@ int main() {
     std::cout.rdbuf(previous);
     std::filesystem::current_path(cwd);
     std::filesystem::remove_all(home);
-    std::cout << "PASS: deferred ordering, suppression, deletion/retirement, pinned subagent replay, headless observers and neutral "
+    std::cout << "PASS: deferred ordering, suppression, deletion, subagent output, renamed chats, headless observers and neutral "
                  "diagnostics\n";
 }

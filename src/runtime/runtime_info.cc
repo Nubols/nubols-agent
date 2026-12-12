@@ -42,6 +42,8 @@ json capabilities_json() {
                      {"capability_management", true},
                      {"chat_capability_selection", true},
                      {"chat_selection", true},
+                     {"chat_navigation", true},
+                     {"terminal_frontend", true},
                      {"chat_streaming", "sse"},
                      {"composer_queue", true},
                      {"filename_titles", true},

@@ -104,6 +104,7 @@ available in the running runtime.
     "session_cwd":true,
     "pasted_images":true,
     "sign_in_terminal":true,
+    "terminal_frontend":true,
     "terminal_streams":true,
     "transient_chats":true,
     "user_subagents":true,
@@ -197,6 +198,9 @@ the current transient chat is included. Each saved row includes
 - `scope=project` includes saved chats under the runtime's project and their
   children. Unsaved chats belong to the current project. The default is `all`.
 - `saved=true` excludes unsaved chats.
+- `details=false` (with `features.chat_navigation`) leaves out each row's model,
+  settings sources and directories. It is much cheaper, for a list that
+  refreshes itself.
 - `order=recent` puts recently modified conversations first, keeping children
   grouped with their parent. Otherwise the active conversation comes first.
 
@@ -361,7 +365,8 @@ model.
 
 Cancel any active turn, wait for it to finish, then delete the chat file and
 remove its session. The operation is idempotent and returns `204` even if the
-chat was already removed.
+chat was already removed. With `features.chat_navigation`, `?strict=true`
+returns `404` for an unknown chat instead.
 
 ### `POST /chat/:name/cancel`
 
@@ -539,7 +544,8 @@ Pause or resume hooks for a chat.
 ### Terminals and shell commands
 
 `GET /chat/:name/terminals` lists a chat's terminals and
-`POST /chat/:name/terminals/:terminal/stop` stops one. With
+`POST /chat/:name/terminals/:terminal/stop` stops one without telling the agent,
+unless the body has `"notify": true`. With
 `features.terminal_streams`, a client can also open and use them:
 
 - `POST /chat/:name/terminals` with optional `name`, `command`, `rows` and
@@ -551,7 +557,7 @@ Pause or resume hooks for a chat.
   201 with a `terminal` id for the routes below and a `run_id` that
   `POST /runs/:id/cancel` accepts. Returns 409 while the chat is busy.
 - `GET .../terminals/:terminal/stream` is an SSE stream of raw output. It starts
-  with `terminal_start`, then sends `terminal_output` events with base64 `data`
+  with `terminal_start`, whose `size` is the byte count printed so far, then sends `terminal_output` events with base64 `data`
   and the byte `offset` of their first byte, then `terminal_exit` with
   `exit_code` and `[DONE]`. To resume, pass `?offset=` one past the last byte
   received. The runtime keeps about the last 256 KiB; a later first offset means
@@ -573,7 +579,8 @@ TUI's `/subagent` does:
 
 `agent` is optional and defaults to the parent's profile. Returns 201 with the
 new `chat`, its `parent` and the `agent` in use. The child runs at once; follow
-it through `GET /chat/:name/events`. Subagents cannot start their own.
+it through `GET /chat/:name/events`. With `features.terminal_frontend`,
+`"start": false` only creates it. Subagents cannot start their own.
 
 ### `POST /chat/:name/report`
 
@@ -714,6 +721,83 @@ has no live run. Direct turn streams still end with `[DONE]`. The event bus
 remains open across turns. Background subagents retain their existing events.
 
 ---
+
+## Terminal frontend
+
+With `features.terminal_frontend`, these routes serve a frontend that shows one
+chat at a time and keeps its own screen. The Nubols TUI is one: it starts a
+runtime of its own and uses nothing else. Web clients normally need only the
+routes above.
+
+### `GET /frontend/events`
+
+One SSE stream for everything besides the open chat's own events. A newer
+connection replaces it. It starts with `{"type":"runs","runs":[...]}` and then
+sends:
+
+| `type` | Meaning |
+| --- | --- |
+| `run_status` | As in `GET /runs/events` |
+| `chat_event` | A hook or notice for the open `chat`; its `message` is the frontend's to run as a turn |
+| `background_start`, `background_event`, `background_end` | Work in the background, by `id` |
+| `chat_removed` | A chat was deleted |
+| `diagnostic` | A message for the user |
+
+While a frontend is connected, hooks for its open chat come here instead of
+running in the background.
+
+### The open chat
+
+- `PUT /frontend/focus` `{"chat":"name"}` names the open chat; `""` closes it.
+- `POST /frontend/chats/:name/open` opens a chat with its saved agent, or with
+  the optional `agent` and `security_mode`. Returns the chat's header and
+  `agent_found`.
+- `GET /frontend/chats/:name` returns that header: title, model, effort,
+  security mode, MCP servers, hooks and screen settings. `agent` is `saved`
+  (default), `session` (the one in use) or `none`.
+- `GET /frontend/chats/:name/history` returns every row, the
+  `history_revision` and the compaction `summary`. It also reads unsaved chats.
+- `GET /frontend/chats/:name/capabilities` lists the skills and MCP servers and
+  the chat's choice.
+
+### `POST /frontend/chats/:name/turns`
+
+Starts a turn and streams it, with `"message"`, with the `"event"` of a
+`chat_event`, or with neither to answer the history as it is. A saved chat
+needs the `history_revision` the user saw: 409 `history_conflict` when it
+changed. The first event is:
+
+```json
+{"type":"turn_started","chat":"Fix_the_build","run_id":"run_1","published":true,"title_pending":true}
+```
+
+`published` means an unsaved chat got this name. When `title_pending`, apply the
+generated title later with `POST /chat/:name/title/apply` and the run's id. The
+rest are the chat's live events, until `live_run_end`.
+
+`POST /frontend/chats/:name/steer` `{"message":"..."}` hands a message to the
+running turn. `DELETE` on the same path takes back those no turn took.
+
+### Commands and input
+
+- `POST /frontend/chats/:name/commands` `{"id":"...","message":"/cwd"}` runs a
+  command and returns its `output` and `data` without adding rows to the chat.
+  `run_agent` means `message` should start a turn. `"snapshot": true` reads the
+  saved chat without waiting for a running turn. `DELETE /frontend/commands/:id`
+  cancels it. `GET` on the first path lists the user's own commands.
+- `GET` and `PUT /frontend/chats/:name/pending` keep what waits for the chat in
+  `entries`: text, local commands and events. Nothing here starts a turn.
+- `GET` and `POST /frontend/recall` keep the prompts typed before.
+- `GET /frontend/banner` returns the user's own banner, if any.
+
+### Models
+
+- `GET /frontend/models?chat=name` asks every provider that is set up and
+  returns `models`, default first, and `warnings`.
+- `PUT /frontend/models/default` and `PUT /frontend/chats/:name/model` take
+  `provider`, `url`, `model` and an optional `effort`. An empty model returns a
+  chat to the default.
+- `POST /frontend/models/prefetch` warms that list in the background.
 
 ## Agent management
 
@@ -926,7 +1010,9 @@ folded into an assistant message are included in its end index.
 "history_revision": "<revision>" }` and returns HTTP 201 with `{ "chat":
 "<new session name>", "source": "<original>" }`. It copies session settings,
 recovery state and nested session files while trimming the conversation to the
-chosen reply. Concurrent changes return 409. The source project and chat remain
+chosen reply. With `features.chat_navigation`, `"through_message": "latest"`
+waits for the running turn and forks through the latest reply; it returns 400
+when there is none yet. Concurrent changes return 409. The source project and chat remain
 unchanged; the fork receives an independent provider-routing identity.
 
 To edit the latest user turn, send the normal streaming `POST /chat/:name` with

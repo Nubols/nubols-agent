@@ -79,6 +79,8 @@ CORE_SRCS = \
     $(SRC_DIR)/runtime/execution/hook_order.cc \
     $(SRC_DIR)/runtime/execution/subagent_service.cc \
     $(SRC_DIR)/runtime/execution/shell_command.cc \
+    $(SRC_DIR)/runtime/execution/interactive_turn.cc \
+    $(SRC_DIR)/runtime/configuration/model_picker.cc \
     $(SRC_DIR)/runtime/execution/process_state.cc \
     $(SRC_DIR)/runtime/execution/run_status_bus.cc \
     $(SRC_DIR)/runtime/runtime_info.cc \
@@ -118,8 +120,8 @@ AGENT_SRCS = \
     $(SRC_DIR)/remote/openai_source.cc
 
 TOOL_SRCS = \
+    $(SRC_DIR)/util/tool_display.cc \
     $(SRC_DIR)/tools/registry.cc \
-    $(SRC_DIR)/tools/presentation.cc \
     $(SRC_DIR)/tools/changes.cc \
     $(SRC_DIR)/tools/builtins.cc \
     $(SRC_DIR)/tools/bash.cc \
@@ -145,6 +147,9 @@ TOOL_SRCS = \
 TUI_RUNTIME_SRCS = \
     $(SRC_DIR)/tui/display_lock.cc \
     $(SRC_DIR)/tui/background_view.cc \
+    $(SRC_DIR)/tui/chat.cc \
+    $(SRC_DIR)/tui/runtime.cc \
+    $(SRC_DIR)/client/runtime_client.cc \
     $(SRC_DIR)/tui/terminal_capture.cc \
     $(SRC_DIR)/tui/selector.cc \
     $(SRC_DIR)/tui/markdown.cc \
@@ -154,6 +159,8 @@ TUI_RUNTIME_SRCS = \
 TUI_CLI_SRCS = \
     $(SRC_DIR)/tui/input_images.cc \
     $(SRC_DIR)/tui/shell.cc \
+    $(SRC_DIR)/tui/live_runs.cc \
+    $(SRC_DIR)/tui/remote_terminal.cc \
     $(SRC_DIR)/tui/terminal_attach.cc \
     $(SRC_DIR)/tui/app.cc \
     $(SRC_DIR)/tui/responsive_turn.cc \
@@ -184,6 +191,9 @@ NUBOLS_SRCS = \
     $(SRC_DIR)/cli/batch.cc \
     $(SRC_DIR)/cli/batch_output.cc \
     $(SRC_DIR)/cli/doctor.cc \
+    $(SRC_DIR)/cli/runtime_host.cc \
+    $(SRC_DIR)/cli/private_runtime.cc \
+    $(SRC_DIR)/client/callback_listener.cc \
     $(SRC_DIR)/cli/update.cc \
     $(SRC_DIR)/http/agent_request.cc \
     $(SRC_DIR)/http/command_view.cc \
@@ -193,10 +203,12 @@ NUBOLS_SRCS = \
     $(SRC_DIR)/http/configuration_routes.cc \
     $(SRC_DIR)/http/workspace_routes.cc \
     $(SRC_DIR)/http/terminal_routes.cc \
+    $(SRC_DIR)/http/frontend_events.cc \
+    $(SRC_DIR)/http/frontend_routes.cc \
+    $(SRC_DIR)/http/frontend_view.cc \
     $(SRC_DIR)/http/auth_routes.cc \
     $(SRC_DIR)/http/chat_turn_routes.cc \
     $(SRC_DIR)/http/private_listener.cc \
-    $(SRC_DIR)/client/runtime_client.cc \
     $(TUI_CLI_SRCS)
 
 # ── nebulad-only ─────────────────────────────────────────────────────────────

@@ -2,6 +2,7 @@
 #include "config/agent_md.hpp"
 #include "config/hooks.hpp"
 #include "runtime/execution/run_registry.hpp"
+#include "session/chat_title.hpp"
 #include "session/session.hpp"
 #include "session/session_explain.hpp"
 #include "session/session_manager.hpp"
@@ -210,11 +211,11 @@ static json value_source_json(const SessionValueExplanation& value) {
     return {{"value", value.value}, {"source", value.source}};
 }
 
-static json chat_entry_json(const ChatEntry& chat, const std::map<std::string, RunInfo>& active_runs) {
-    SessionExplanation explanation = explain_session(chat.name);
+static json chat_entry_json(const ChatEntry& chat, const std::map<std::string, RunInfo>& active_runs, bool details = true) {
     json entry = {{"chat", chat.name},
                   {"name", chat.name},
                   {"display_name", chat.display_name},
+                  {"title", display_chat_title(chat.display_name)},
                   {"saved", chat.saved},
                   {"transient", chat.transient},
                   {"active", chat.active},
@@ -229,18 +230,21 @@ static json chat_entry_json(const ChatEntry& chat, const std::map<std::string, R
                   {"terminal", chat.terminal},
                   {"depth", chat.depth},
                   {"last_child", chat.last_child},
-                  {"has_next_sibling", chat.has_next_sibling},
-                  {"provider", explanation.provider.value},
-                  {"model", explanation.model.value},
-                  {"reasoning_effort", explanation.reasoning_effort.value},
-                  {"workspace_root", explanation.workspace_root},
-                  {"cwd", explanation.cwd},
-                  {"cwd_updated_at_ms", explanation.cwd_updated_at_ms},
-                  {"tools_count", explanation.tools_count},
-                  {"sources",
-                   {{"provider", value_source_json(explanation.provider)},
-                    {"model", value_source_json(explanation.model)},
-                    {"reasoning_effort", value_source_json(explanation.reasoning_effort)}}}};
+                  {"has_next_sibling", chat.has_next_sibling}};
+    if (details) {
+        const SessionExplanation explanation = explain_session(chat.name);
+        entry.update({{"provider", explanation.provider.value},
+                      {"model", explanation.model.value},
+                      {"reasoning_effort", explanation.reasoning_effort.value},
+                      {"workspace_root", explanation.workspace_root},
+                      {"cwd", explanation.cwd},
+                      {"cwd_updated_at_ms", explanation.cwd_updated_at_ms},
+                      {"tools_count", explanation.tools_count},
+                      {"sources",
+                       {{"provider", value_source_json(explanation.provider)},
+                        {"model", value_source_json(explanation.model)},
+                        {"reasoning_effort", value_source_json(explanation.reasoning_effort)}}}});
+    }
     if (!chat.agent.empty())
         entry["agent"] = chat.agent;
     if (!chat.description.empty())
@@ -305,11 +309,11 @@ std::vector<ChatEntry> select_chats(const ChatSelection& options) {
     return nest_chat_entries(entries, !options.recent_first);
 }
 
-json chat_selection_json(const ChatSelection& options) {
+json chat_selection_json(const ChatSelection& options, bool details) {
     json entries = json::array();
     const auto runs = active_run_map();
     for (const auto& chat : select_chats(options)) {
-        auto row = chat_entry_json(chat, runs);
+        auto row = chat_entry_json(chat, runs, details);
         if (chat.saved) {
             row["directory_known"] = chat.directory_known;
             row["directory_available"] = chat.directory_available;

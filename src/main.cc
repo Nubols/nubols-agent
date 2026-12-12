@@ -2,16 +2,15 @@
 #include "cli/batch_output.hpp"
 #include "cli/doctor.hpp"
 #include "cli/options.hpp"
+#include "cli/private_runtime.hpp"
+#include "cli/runtime_host.hpp"
 #include "cli/update.hpp"
-#include "config/agent_md.hpp"
-#include "config/config.hpp"
 #include "runtime/execution/command_owner.hpp"
 #include "runtime/runtime_info.hpp"
-#include "session/session.hpp"
 #include "tui/app.hpp"
+#include "tui/runtime.hpp"
 #include "tui/terminal_capture.hpp"
 #include "util/allocator.hpp"
-#include "util/debug_log.hpp"
 
 #include <exception>
 #include <iostream>
@@ -55,47 +54,30 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    install_signal_handlers();
+    if (cli.batch_mode || cli.server_mode) {
+        if (cli.server_mode)
+            return run_server(cli);
+        stop_on_signals();
+        try {
+            return run_batch(cli);
+        } catch (const std::exception& error) {
+            std::cerr << "nubols: " << error.what() << "\n";
+            return 1;
+        }
+    }
 
     try {
-        if (cli.batch_mode)
-            return run_batch(cli);
-        std::unique_ptr<tui::TerminalCapture> capture;
-        if (!cli.server_mode)
-            capture = std::make_unique<tui::TerminalCapture>();
-        AppState app;
-        bootstrap_app(cli, app);
-        // No migration of pre-agent-profile settings: say clearly what is ignored.
-        if (const auto warning = config_leftover_agent_settings_message(); !warning.empty()) {
-            std::cerr << "nubols: warning: " << warning << "\n";
-            nebula::debug::write("config.ignored_agent_settings", {{"warning", warning}});
-        }
-        if (cli.server_mode && config_get_model().empty())
-            std::cerr << "nubols: warning: no model is set. Set model: on the Default agent (" << nebula_dir()
-                      << "/agents/default.md) or pick one in the model picker.\n";
-        RuntimeThreads threads = start_runtime(app);
-
-        try {
-            if (cli.server_mode) {
-                run_server();
-            } else {
-                run_tui(app);
-            }
-        } catch (...) {
-            // RuntimeThreads owns joinable std::threads. Shut them down before
-            // rethrowing so the original exception reaches the outer handler
-            // instead of std::thread::~thread calling std::terminate().
-            shutdown_runtime(app, threads);
-            throw;
-        }
-
-        shutdown_runtime(app, threads);
-        nebula::debug::write("runtime.shutdown", {{"status", "success"}});
-        nebula::debug::shutdown();
-        return 0;
+        // The TUI only shows and sends: its runtime is another process, which
+        // it reaches through the Runtime API like any other client.
+        PrivateRuntime runtime(cli);
+        const auto ready = runtime.wait_until_ready();
+        if (!ready)
+            return 1;
+        (void)!chdir(ready->workspace.c_str());
+        tui::TerminalCapture capture;
+        tui::connect_runtime(ready->endpoint);
+        return tui::run({cli.agent_name, cli.security_mode, cli.continue_chat, ready->warning});
     } catch (const std::exception& error) {
-        nebula::debug::write("runtime.fatal", {{"error", error.what()}});
-        nebula::debug::shutdown();
         std::cerr << "nubols: " << error.what() << "\n";
         return 1;
     }

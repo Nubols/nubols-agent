@@ -1,4 +1,5 @@
 #include "runtime/input_images.hpp"
+#include "util/attached_files.hpp"
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
@@ -9,11 +10,7 @@
 #include <stdexcept>
 
 namespace nebula::runtime {
-static const std::string marker = "\n\nAttached files:\n";
-std::string visible_input(const std::string& content) {
-    const auto start = content.rfind(marker);
-    return start == std::string::npos ? content : content.substr(0, start);
-}
+static const std::string marker = nebula::util::kAttachedFiles;
 std::vector<InputImage> input_images(const std::string& content) {
     const auto start = content.rfind(marker);
     if (start == std::string::npos)

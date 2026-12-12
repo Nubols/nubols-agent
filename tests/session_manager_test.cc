@@ -549,7 +549,10 @@ int main() {
     sessions.get_or_create("delegation-parent");
     sessions.get_or_create("delegation-child");
     notify_subagent_parent("delegation-child", child_meta);
-    tui::install_background_view(true);
+    set_foreground_event_sink([](const std::string& chat, const json& message) {
+        tui::show_background_event({{"type", "chat_event"}, {"chat", chat}, {"message", message}});
+        return true;
+    });
     set_active_chat("delegation-parent");
     require(offer_foreground_event("delegation-parent", {{"role", "event"}, {"content", "completion"}}),
             "completion can already be in the TUI queue");
@@ -587,7 +590,7 @@ int main() {
     delete_chat("delegation-renamed");
     sessions.remove("delegation-child");
     sessions.remove("delegation-renamed");
-    tui::install_background_view(false);
+    set_foreground_event_sink({});
     set_active_chat("");
 
     json with_thinking = json::array({{{"role", "user"}, {"content", "question"}},

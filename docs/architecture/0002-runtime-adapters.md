@@ -13,13 +13,13 @@ entry points compose adapters, services, and shutdown behavior.
 | Context limits, measurement and ledger facts | agent/context + snapshots | TUI context_view / HTTP serialization |
 | Command discovery and precedence | config/ext_commands | neutral runtime catalog |
 | Script execution and session commands | runtime/execution/command_executor + configuration/commands | caller renders and decides input injection |
-| Immutable replay, readers and retention | runtime/EventChannel, owned by SessionManager | HTTP sse_encoder / TUI observers |
-| Turn registration, request setup, locks, checkpoints and completion | runtime/RunService | TUI input loop and HTTP transport remain local |
+| Immutable replay, readers and retention | runtime/EventChannel, owned by SessionManager | HTTP sse_encoder |
+| Turn registration, request setup, locks, checkpoints and completion | runtime/RunService | HTTP transport; TUI turns in runtime/interactive_turn |
 | Hook source configuration | config/hooks | local sources / HTTP webhook adapter |
 | Routing and source delivery | hooks | runtime turns and neutral diagnostics |
 | Queued ordering, transient aliases and retirement | runtime/execution/hook_order | no rendering or source imports |
 | Background child execution and report generation | runtime/execution/subagent_service | returned report / neutral background observer |
-| Suppression, deferred transcripts and terminal output | tui/background_view + transcript | injected at host startup |
+| Suppression, deferred transcripts and terminal output | tui/background_view + transcript | `GET /frontend/events` |
 | Task, skill, MCP and authentication diagnostics | neutral diagnostic publisher | host installs renderer before discovery |
 
 ## Dependency checks
@@ -46,11 +46,21 @@ shrink. It must not become a permanent exception list: fix one, then delete its
 line; never add one. The Codex OAuth loopback callback
 listener is a transport exception, not a Runtime API adapter.
 
-The TUI is moving to the Runtime API. The checker records each existing direct
-import of core, server, sandbox and transport headers from `src/tui` and
-`include/tui`. Use the client for new runtime interactions and remove the
-matching dependency entries as each area moves. The checker rejects both new
-imports and stale entries.
+The TUI is a client of the Runtime API. `src/tui` and `include/tui` may not
+import core, server, sandbox or transport headers: use `client/runtime_client`.
+
+## Processes
+
+`nubols` starts two processes. The first owns the terminal. The second is its
+private runtime: it owns chats, tools and hooks, and answers on a Unix socket
+that only the user can open, with a token made for that run. It opens no port.
+
+Each one notices when the other ends. When the user leaves, the
+runtime stops its turns, saves them and exits. When the TUI dies, because it
+crashed or its terminal closed, the runtime ends at once with what it had saved, so it cannot change a
+chat another terminal has reopened. When the runtime dies, the TUI says so and
+exits. Neither repeats an interrupted turn. `--serve` and
+`--batch` use one process.
 
 Keep provider/callback injection seams and validate behavior with `make test`.
 Compare performance using identical workload settings, compiler flags and

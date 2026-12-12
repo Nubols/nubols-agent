@@ -1,8 +1,6 @@
 #include "tui/background_view.hpp"
 #include "linenoise.h"
-#include "runtime/execution/background_events.hpp"
-#include "session/session.hpp"
-#include "tools/terminals.hpp"
+#include "tui/chat.hpp"
 #include "tui/colors.hpp"
 #include "tui/display_lock.hpp"
 #include "tui/transcript.hpp"
@@ -10,6 +8,7 @@
 #include <atomic>
 #include <deque>
 #include <iostream>
+#include <map>
 #include <mutex>
 #include <unistd.h>
 #include <vector>
@@ -34,7 +33,6 @@ void pop_hook_render_suppression() {
 
 static constexpr const char PROMPT[] = "\033[38;5;244m> \033[0m";
 
-static bool queue_terminal_messages = false;
 static std::mutex message_mutex;
 static std::deque<std::string> pending_messages;
 
@@ -45,16 +43,10 @@ bool take_background_lines_printed() {
 }
 
 void bg_print(const std::string& msg) {
-    if (queue_terminal_messages) {
-        std::lock_guard<std::mutex> lock(message_mutex);
-        if (pending_messages.size() == 256)
-            pending_messages.pop_front();
-        pending_messages.push_back(msg);
-        return;
-    }
-    std::lock_guard<std::recursive_mutex> lock(tui::display_mutex());
-    std::cout << msg << "\n" << std::flush;
-    background_lines_printed = true;
+    std::lock_guard<std::mutex> lock(message_mutex);
+    if (pending_messages.size() == 256)
+        pending_messages.pop_front();
+    pending_messages.push_back(msg);
 }
 
 void flush_background_messages(linenoiseState* editor) {
@@ -85,7 +77,6 @@ struct PendingHookRender {
     std::string content;
     bool notice = false;
     std::shared_ptr<BufferedRunOutput> output;
-    std::shared_ptr<const std::atomic<bool>> order;
 };
 
 static std::mutex g_pending_hook_render_mtx;
@@ -93,7 +84,7 @@ static std::vector<PendingHookRender> g_pending_hook_renders;
 
 static void render_hook_output_locked(const std::string& target_chat, const std::string& hook_name, const std::string& content,
                                       bool notice, const BufferedRunOutput& out) {
-    if (active_chat() != target_chat)
+    if (open_chat() != target_chat)
         return;
 
     if (isatty(STDOUT_FILENO))
@@ -127,23 +118,19 @@ static void render_hook_output_locked(const std::string& target_chat, const std:
 }
 
 static void flush_hook_output(const std::string& target_chat, const std::string& hook_name, const std::string& content, bool notice,
-                              const std::shared_ptr<BufferedRunOutput>& out, const std::shared_ptr<const std::atomic<bool>>& order) {
-    if (order->load())
-        return;
-    if (g_render_suppression.load(std::memory_order_relaxed) > 0 || conversation_screen.load()) {
+                              const std::shared_ptr<BufferedRunOutput>& out) {
+    auto deferred = [&] {
+        if (g_render_suppression.load(std::memory_order_relaxed) == 0 && !conversation_screen.load())
+            return false;
         std::lock_guard<std::mutex> pending_lock(g_pending_hook_render_mtx);
-        if (!order->load())
-            g_pending_hook_renders.push_back({target_chat, hook_name, content, notice, out, order});
+        g_pending_hook_renders.push_back({target_chat, hook_name, content, notice, out});
+        return true;
+    };
+    if (deferred())
         return;
-    }
     std::lock_guard<std::recursive_mutex> display_guard(tui::display_mutex());
-    if (g_render_suppression.load(std::memory_order_relaxed) > 0 || conversation_screen.load()) {
-        std::lock_guard<std::mutex> pending_lock(g_pending_hook_render_mtx);
-        if (!order->load())
-            g_pending_hook_renders.push_back({target_chat, hook_name, content, notice, out, order});
-        return;
-    }
-    render_hook_output_locked(target_chat, hook_name, content, notice, *out);
+    if (!deferred())
+        render_hook_output_locked(target_chat, hook_name, content, notice, *out);
 }
 
 void flush_pending_hook_renders(const std::string& chat_name) {
@@ -166,16 +153,12 @@ void flush_pending_hook_renders(const std::string& chat_name) {
     std::lock_guard<std::recursive_mutex> display_guard(tui::display_mutex());
     if (g_render_suppression.load(std::memory_order_relaxed) > 0) {
         std::lock_guard<std::mutex> pending_lock(g_pending_hook_render_mtx);
-        for (auto& item : ready) {
-            if (!item.order->load())
-                g_pending_hook_renders.push_back(std::move(item));
-        }
+        for (auto& item : ready)
+            g_pending_hook_renders.push_back(std::move(item));
         return;
     }
-    for (const auto& item : ready) {
-        if (!item.order->load())
-            render_hook_output_locked(item.target_chat, item.hook_name, item.content, item.notice, *item.output);
-    }
+    for (const auto& item : ready)
+        render_hook_output_locked(item.target_chat, item.hook_name, item.content, item.notice, *item.output);
 }
 
 void discard_pending_hook_renders(const std::string& chat_name) {
@@ -189,23 +172,11 @@ void discard_pending_hook_renders(const std::string& chat_name) {
     }
 }
 
-static void flush_subagent_output(const std::string& child, const BackgroundRunInfo& info,
-                                  std::shared_ptr<EventChannel::Reader>& reader) {
+static void flush_subagent_output(const std::string& child, const BufferedRunOutput& out) {
     std::unique_lock<std::recursive_mutex> display_guard(tui::display_mutex(), std::try_to_lock);
-    if (!display_guard.owns_lock() || active_chat() != child || g_render_suppression.load(std::memory_order_relaxed) > 0) {
-        reader.reset();
+    if (!display_guard.owns_lock() || open_chat() != child || g_render_suppression.load(std::memory_order_relaxed) > 0)
         return;
-    }
 
-    BufferedRunOutput out;
-    while (reader) {
-        const auto event = info.channel->pop(*reader, std::chrono::milliseconds(0));
-        if (event.state != EventChannel::Read::State::Event)
-            break;
-        if (event.event->kind() != SessionEvent::Kind::Json)
-            buffer_run_event(out, *event.event);
-    }
-    reader.reset(); // release replay pins before formatting the completion view
     if (isatty(STDOUT_FILENO))
         std::cout << "\r\033[2K" << std::flush;
 
@@ -225,7 +196,7 @@ static void render_subagent_tool_pending(const std::string& child, const std::st
     std::unique_lock<std::recursive_mutex> display_guard(tui::display_mutex(), std::try_to_lock);
     if (!display_guard.owns_lock())
         return;
-    if (active_chat() != child || g_render_suppression.load(std::memory_order_relaxed) > 0)
+    if (open_chat() != child || g_render_suppression.load(std::memory_order_relaxed) > 0)
         return;
     if (isatty(STDOUT_FILENO))
         std::cout << "\r\033[2K" << std::flush;
@@ -238,22 +209,18 @@ static void render_subagent_tool_result(const std::string& child, const std::str
     std::unique_lock<std::recursive_mutex> display_guard(tui::display_mutex(), std::try_to_lock);
     if (!display_guard.owns_lock())
         return;
-    if (active_chat() != child || g_render_suppression.load(std::memory_order_relaxed) > 0)
+    if (open_chat() != child || g_render_suppression.load(std::memory_order_relaxed) > 0)
         return;
     tui::render_tool_call_result(name, args, result, true);
 }
 
-static void render_diagnostic(const json& event) {
+std::string diagnostic_line(const json& event) {
     const auto source = event.value("source", "hooks");
     const auto action = event.value("action", "");
-    if (source == "auth") {
-        bg_print(event.value("message", ""));
-        return;
-    }
-    if (source == "telegram") {
-        bg_print("[telegram] " + event.value("message", ""));
-        return;
-    }
+    if (source == "auth")
+        return event.value("message", "");
+    if (source == "telegram")
+        return "[telegram] " + event.value("message", "");
     const auto color = source == "hooks" ? kGray : source == "inotify" || source == "http" ? kSlate : kCyan;
     std::string line = std::string(c(color)) + "[" + source + "]" + c(kReset) + c(kGray);
     if (!action.empty()) {
@@ -262,16 +229,26 @@ static void render_diagnostic(const json& event) {
             line += std::string(c(kGray)) + "  hook:" + event.value("hook", "");
     } else
         line += " " + event.value("message", "");
-    bg_print(line + c(kReset));
+    return line + c(kReset);
 }
 static std::mutex foreground_mutex;
 static std::deque<std::pair<std::string, json>> foreground_events;
+// Chats renamed here: an event on its way still has the name before.
+static std::map<std::string, std::string> renamed_chats;
 
 void rename_foreground_events(const std::string& from, const std::string& to) {
     std::lock_guard<std::mutex> lock(foreground_mutex);
     for (auto& event : foreground_events)
         if (event.first == from)
             event.first = to;
+    renamed_chats[from] = to;
+}
+
+static void queue_foreground_event(std::string chat, const json& message) {
+    std::lock_guard<std::mutex> lock(foreground_mutex);
+    for (auto next = renamed_chats.find(chat); next != renamed_chats.end() && next->second != chat; next = renamed_chats.find(chat))
+        chat = next->second;
+    foreground_events.emplace_back(chat, message);
 }
 
 std::optional<json> take_foreground_event(const std::string& chat) {
@@ -294,63 +271,63 @@ bool foreground_event_waiting(const std::string& chat) {
 
 void idle_prompt(linenoiseState* editor) {
     flush_background_messages(editor);
-    if (foreground_event_waiting(active_chat()))
+    if (foreground_event_waiting(open_chat()))
         linenoiseInterrupt();
 }
 
-void install_background_view(bool terminal_runs) {
-    queue_terminal_messages = terminal_runs;
-    set_diagnostic_sink(render_diagnostic);
-    if (!terminal_runs) {
-        set_background_observer_factory({});
-        set_foreground_event_sink({});
-        terminals::set_takeover_hint("");
-        return;
+namespace {
+// Background work the runtime is reporting. Only its event thread uses this.
+struct BackgroundRun {
+    std::string chat, source, hook, content;
+    std::shared_ptr<BufferedRunOutput> output = std::make_shared<BufferedRunOutput>();
+};
+std::map<unsigned long long, BackgroundRun> background_runs;
+
+void show_background_run(BackgroundRun& run, const json& event) {
+    const auto type = event.value("type", "");
+    if (run.source != "subagent") {
+        buffer_run_event(*run.output, event);
+    } else if (type == "tool_call") {
+        render_subagent_tool_pending(run.chat, event.value("name", ""), event.value("args", json::object()));
+    } else if (type == "tool_result") {
+        render_subagent_tool_result(run.chat, event.value("name", ""), event.value("args", json::object()),
+                                    event.value("result", json::object()));
+    } else if (type == "text" || type == "thinking") {
+        buffer_run_event(*run.output, event);
     }
-    terminals::set_takeover_hint("When you tell the user about this terminal, mention they can watch or take it over "
-                                 "with /terminal {name} (Esc twice returns).");
-    // Events for the open chat become its turns; other chats run in the background.
-    set_foreground_event_sink([](const std::string& chat, const json& message) {
-        if (chat.empty() || chat != active_chat())
-            return false;
-        {
-            std::lock_guard<std::mutex> lock(foreground_mutex);
-            foreground_events.emplace_back(chat, message);
+}
+} // namespace
+
+void show_background_event(const json& event) {
+    const auto type = event.value("type", "");
+    if (type == "diagnostic") {
+        bg_print(diagnostic_line(event.at("diagnostic")));
+    } else if (type == "chat_event") {
+        // It becomes a turn of the open chat; other chats run theirs in the background.
+        queue_foreground_event(event.value("chat", ""), event.at("message"));
+    } else if (type == "chat_removed") {
+        discard_pending_hook_renders(event.value("chat", ""));
+    } else if (type == "background_start") {
+        BackgroundRun run;
+        run.chat = event.value("chat", "");
+        run.source = event.value("source", "");
+        run.hook = event.value("hook", "");
+        run.content = event.value("content", "");
+        background_runs.emplace(event.value("id", 0ULL), std::move(run));
+    } else if (type == "background_event" || type == "background_end") {
+        const auto found = background_runs.find(event.value("id", 0ULL));
+        if (found == background_runs.end())
+            return;
+        auto& run = found->second;
+        if (type == "background_event") {
+            show_background_run(run, event.at("event"));
+            return;
         }
-        return true;
-    });
-    set_background_observer_factory(
-        [](BackgroundRunInfo info) {
-            if (info.source == "subagent") {
-                auto reader = info.channel->subscribe(true);
-                BackgroundRunObserver observer;
-                observer.on_event = [child = info.chat](const SessionEvent& record) {
-                    if (record.kind() != SessionEvent::Kind::Json)
-                        return;
-                    const auto& event = record.data();
-                    const auto type = event.value("type", "");
-                    if (type == "tool_call")
-                        render_subagent_tool_pending(child, event.value("name", ""), event.at("args"));
-                    else if (type == "tool_result")
-                        render_subagent_tool_result(child, event.value("name", ""), event.at("args"), event.at("result"));
-                };
-                observer.on_complete = [info = std::move(info), reader = std::move(reader)]() mutable {
-                    flush_subagent_output(info.chat, info, reader);
-                };
-                return observer;
-            }
-            if (!info.retired)
-                info.retired = std::make_shared<std::atomic<bool>>(false);
-            auto output = std::make_shared<BufferedRunOutput>();
-            BackgroundRunObserver observer;
-            observer.on_event = [output](const SessionEvent& event) {
-                buffer_run_event(*output, event);
-            };
-            observer.on_complete = [info = std::move(info), output] {
-                flush_hook_output(info.chat, info.hook, info.content, info.source == "notice", output, info.retired);
-            };
-            return observer;
-        },
-        discard_pending_hook_renders);
+        if (run.source == "subagent")
+            flush_subagent_output(run.chat, *run.output);
+        else
+            flush_hook_output(run.chat, run.hook, run.content, run.source == "notice", run.output);
+        background_runs.erase(found);
+    }
 }
 } // namespace tui
