@@ -411,32 +411,16 @@ static std::optional<ChatEntry> pick_chat(ChatPickerOptions& options) {
     // can be one refresh older than `entries`; keep that list for lookups.
     std::vector<ChatEntry> entries, painted;
     auto load = [&] {
-        auto next = chat_registry_snapshot();
-        next.erase(std::remove_if(next.begin(), next.end(),
-                                  [&](const auto& entry) {
-                                      if (options.saved_only && !entry.saved)
-                                          return true;
-                                      // Unsaved sessions are live in this process, so in this project.
-                                      return !options.all && entry.saved &&
-                                             !session_belongs_to_project(
-                                                 session_location(entry.parent_chat.empty() ? entry.name : entry.parent_chat),
-                                                 project);
-                                  }),
-                   next.end());
-        if (options.recent_first) {
-            const auto recent = list_chats();
-            std::stable_sort(next.begin(), next.end(), [&](const auto& a, const auto& b) {
-                return std::find(recent.begin(), recent.end(), a.name) < std::find(recent.begin(), recent.end(), b.name);
-            });
-        }
+        auto next = select_chats({active_chat(), options.all ? std::string{} : project, options.saved_only, options.recent_first});
         painted = std::move(entries);
-        entries = nest_chat_entries(next, !options.recent_first);
+        entries = std::move(next);
         auto rows = chat_picker_rows(entries);
         for (size_t i = 0; i < entries.size(); ++i) {
             if (!entries[i].saved)
                 continue;
-            const auto location = session_location(entries[i].name);
-            rows[i].suffix += !location.known ? "  (directory unknown)" : !location.available ? "  (directory missing)" : "";
+            rows[i].suffix += !entries[i].directory_known       ? "  (directory unknown)"
+                              : !entries[i].directory_available ? "  (directory missing)"
+                                                                : "";
         }
         if (rows.empty()) {
             tui::LiveSelectRow empty;

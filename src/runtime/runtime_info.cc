@@ -40,6 +40,7 @@ json capabilities_json() {
                    {"features",
                     {{"agents", true},
                      {"capability_management", true},
+                     {"chat_selection", true},
                      {"chat_streaming", "sse"},
                      {"live_turn_events", true},
                      {"explicit_workspace_paths", true},

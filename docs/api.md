@@ -91,6 +91,7 @@ available in the running runtime.
   "version":"0.2.5",
   "api_version":"1",
   "features":{
+    "chat_selection":true,
     "chat_streaming":"sse",
     "live_turn_events":true,
     "structured_commands":true,
@@ -173,6 +174,29 @@ is already arranged for rendering as a session tree.
   "run": null
 }]}
 ```
+
+### `GET /chats?view=selection`
+
+With `features.chat_selection`, request a list for a particular client.
+The response contains a `chats` array and the selected `project` root (empty for all projects). The optional `current` chat key marks
+that client's active row without changing the runtime's active chat. Only
+the current transient chat is included. Each saved row includes
+`directory_known` and `directory_available`.
+
+- `scope=project` includes saved chats under the runtime's project and their
+  children. Unsaved chats belong to the current project. The default is `all`.
+- `saved=true` excludes unsaved chats.
+- `order=recent` puts recently modified conversations first, keeping children
+  grouped with their parent. Otherwise the active conversation comes first.
+
+### `POST /chat/:name/resume`
+
+Explicitly open a saved chat in its original directory. For a legacy chat
+without a reliable directory, adopt the runtime workspace and report
+`legacy: true`. The response contains `chat`, `cwd` and `legacy`. Listing a
+chat never adopts a directory. An unknown chat returns 404. A missing saved
+directory returns 409 with `error` set to `directory_missing` and the saved
+`cwd`. No turn starts.
 
 ### `GET /runs/events`
 
