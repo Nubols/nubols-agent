@@ -139,6 +139,7 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     nebula::http::setup_chat_turn_routes(svr, stream_slots);
 
     nebula::http::setup_terminal_routes(svr, stream_slots);
+    nebula::http::setup_frontend_routes(svr, stream_slots);
 
     // ── Health check ──────────────────────────────────────────────────────────
     svr.Get("/", [](const httplib::Request&, httplib::Response& res) {
@@ -319,7 +320,7 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         const std::string parent = req.matches[1];
         const auto body = json::parse(req.body, nullptr, false);
         if (!body.is_object() || !body.contains("task") || !body["task"].is_string() || body["task"].get<std::string>().empty() ||
-            (body.contains("agent") && !body["agent"].is_string()))
+            (body.contains("agent") && !body["agent"].is_string()) || (body.contains("start") && !body["start"].is_boolean()))
             return fail(400, "task must be a nonempty string");
         if (!chat_exists(parent))
             return fail(404, "chat not found");
@@ -327,7 +328,8 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
             const auto created = create_user_subagent(parent, body["task"], body.value("agent", ""));
             if (!created.error.empty())
                 return fail(400, created.error);
-            RunService::start_subagent(created.chat);
+            if (body.value("start", true))
+                RunService::start_subagent(created.chat);
             res.status = 201;
             res.set_content(json{{"chat", created.chat}, {"parent", parent}, {"agent", created.agent}}.dump(), "application/json");
         } catch (const std::exception& error) {

@@ -600,10 +600,9 @@ void hook_worker_run() {
                 }
                 if (g_stop || run_cancel->load())
                     outcome.status = TurnStatus::Cancelled;
-                if (serving) {
-                    end_live_turn(*bus, run.id(), outcome);
+                end_live_turn(*bus, run.id(), outcome);
+                if (serving)
                     bus->push({{"type", "hook_end"}, {"hook", hook_name}});
-                }
                 bus->complete_turn();
                 run.finish(outcome);
                 turn_gate.release();

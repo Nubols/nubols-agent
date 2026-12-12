@@ -623,3 +623,8 @@ runtime_client_test: $(OBJ_DIR)/tests/runtime_client_test.o $(filter-out $(OBJ_D
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/runtime_client_test $^ $(LIBS)
 	./$(OBJ_DIR)/runtime_client_test
 test: runtime_client_test
+
+.PHONY: frontend_routes_test
+frontend_routes_test: nubols
+	python3 tests/frontend_routes_test.py ./nubols
+test: frontend_routes_test
