@@ -545,6 +545,7 @@ tui_terminal_test: nubols
 test: chat_queue_test
 chat_queue_test: nubols
 	python3 tests/chat_queue_test.py ./nubols
+	python3 tests/pending_input_test.py ./nubols
 
 .PHONY: chat_cancel_test
 test: chat_cancel_test

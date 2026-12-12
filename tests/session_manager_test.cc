@@ -7,6 +7,7 @@
 #include "runtime/execution/run_registry.hpp"
 #include "runtime/execution/session_notices.hpp"
 #include "session/chat_title.hpp"
+#include "session/pending_input.hpp"
 #include "session/session.hpp"
 #include "session/session_explain.hpp"
 #include "session/session_manager.hpp"
@@ -520,9 +521,19 @@ int main() {
     json messages = json::array({{{"role", "user"}, {"content", "hello"}}});
     save_chat("stored", messages);
     require(chat_exists("stored"), "save_chat creates persisted chat state");
+    require(pending_input_snapshot("stored",
+                                   [](PendingInputSnapshot& snapshot) {
+                                       snapshot.entries.push_back("next");
+                                       return true;
+                                   })
+                .has_value(),
+            "store pending message");
     require(rename_chat("stored", "stored-renamed"), "rename_chat moves persisted chat state");
     require(!chat_exists("stored") && chat_exists("stored-renamed"), "persisted rename updates source and destination paths");
     require(load_chat("stored-renamed") == messages, "persisted rename preserves messages");
+    const auto pending_after_rename = pending_input_snapshot("stored-renamed");
+    require(pending_after_rename && pending_after_rename->entries == json::array({"next"}) && !chat_namespace_exists("stored"),
+            "pending message follows rename");
     require(delete_chat("stored-renamed"), "delete_chat removes persisted chat state");
     require(!chat_exists("stored-renamed"), "deleted chat no longer exists");
 

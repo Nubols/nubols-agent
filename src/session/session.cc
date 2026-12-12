@@ -3,6 +3,7 @@
 #include "runtime/execution/run_context.hpp"
 #include "runtime/paths.hpp"
 #include "runtime/usage/usage.hpp"
+#include "session/pending_input.hpp"
 #include "util/file_lock.hpp"
 #include "util/json_io.hpp"
 
@@ -217,8 +218,7 @@ std::string history_lock_target(const std::string& name) {
     const fs::path path(chat_path(name));
     return (path.parent_path() / ("." + path.filename().string())).string();
 }
-std::string history_revision(const std::string& name) {
-    const auto path = chat_path(name);
+std::string file_revision(const std::string& path) {
     if (!fs::exists(path))
         return "missing";
     std::ifstream input(path, std::ios::binary);
@@ -246,7 +246,38 @@ std::string history_revision(const std::string& name) {
     }
     return result;
 }
+std::string history_revision(const std::string& name) {
+    return file_revision(chat_path(name));
+}
+std::string pending_path(const std::string& name) {
+    return nebula_dir() + "/pending/" + name + ".json";
+}
 } // namespace
+
+std::optional<PendingInputSnapshot> pending_input_snapshot(const std::string& chat,
+                                                           const std::function<bool(PendingInputSnapshot&)>& mutate) {
+    if (chat.empty() || chat == "." || chat == ".." || chat.find_first_of("/\\") != std::string::npos ||
+        chat.find('\0') != std::string::npos || is_transient_chat(chat) || !chat_exists(chat))
+        return std::nullopt;
+    nebula::persistence::FileLock transaction(history_lock_target(chat));
+    if (!chat_exists(chat))
+        return std::nullopt;
+    const auto path = pending_path(chat);
+    PendingInputSnapshot state{json::array(), file_revision(path)};
+    if (state.revision != "missing") {
+        // A backup may contain already consumed messages. Never replay it.
+        std::ifstream input(path);
+        state.entries = json::parse(input, nullptr, false);
+        if (!state.entries.is_array())
+            throw std::runtime_error("Cannot read pending input");
+    }
+    if (mutate && mutate(state)) {
+        if (!nebula::json_io::atomic_write_json(path, state.entries))
+            throw std::runtime_error("Cannot save pending input");
+        state.revision = file_revision(path);
+    }
+    return state;
+}
 static void save_chat_unlocked(const std::string& name, const json& messages) {
     if (is_transient_chat(name))
         return;
@@ -459,12 +490,19 @@ private:
 std::vector<std::string> chat_storage_paths(const std::string& name) {
     return {chat_path(name), chat_path(name) + ".bak", session_path(name), session_path(name) + ".bak"};
 }
+// A fork copies settings and history only. Pending input belongs to the original.
+std::vector<std::string> owned_chat_paths(const std::string& name) {
+    auto paths = chat_storage_paths(name);
+    paths.push_back(pending_path(name));
+    paths.push_back(pending_path(name) + ".bak");
+    return paths;
+}
 } // namespace
 
 bool chat_namespace_exists(const std::string& name) {
     if (is_transient_chat(name))
         return false;
-    for (const auto& path : chat_storage_paths(name)) {
+    for (const auto& path : owned_chat_paths(name)) {
         std::error_code ec;
         const auto status = fs::symlink_status(path, ec);
         if (ec && ec != std::errc::no_such_file_or_directory)
@@ -555,6 +593,8 @@ bool delete_chat(const std::string& name) {
     std::filesystem::remove(chat_path(name) + ".bak");
     std::filesystem::remove(session_path(name));
     std::filesystem::remove(session_path(name) + ".bak");
+    std::filesystem::remove(pending_path(name));
+    std::filesystem::remove(pending_path(name) + ".bak");
     return true;
 }
 
@@ -574,8 +614,8 @@ bool rename_chat(const std::string& from, const std::string& to) {
     transaction.lock_settings();
     if (!chat_exists(from))
         return false;
-    const auto sources = chat_storage_paths(from);
-    const auto targets = chat_storage_paths(to);
+    const auto sources = owned_chat_paths(from);
+    const auto targets = owned_chat_paths(to);
     if (chat_namespace_exists(to))
         return false;
 
