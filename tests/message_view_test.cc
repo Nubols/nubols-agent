@@ -29,6 +29,26 @@ int main() {
 
     raw.back()["responses_state"] = {{"items", json::array({{{"encrypted_content", "opaque"}}})}};
     json view = collapse_messages_for_api(raw);
+    const auto transcript = transcript_for_api(raw, false);
+    require(transcript.size() == raw.size() && transcript[1]["role"] == "tool_use" && transcript[2]["role"] == "tool_result",
+            "transcript retains separate calls and results at their history indices");
+    require(transcript[1]["args"] == raw[1]["args"] && transcript[2]["result"] == raw[2]["result"],
+            "transcript retains call arguments and results");
+    require(transcript.dump().find("responses_state") == std::string::npos, "transcript excludes continuation data");
+    auto redacted = transcript_for_api(
+        json::array({{{"role", "user"}, {"content", "prompt"}, {"display_content", "visible"}, {"harness", "private"}},
+                     {{"role", "thinking"}, {"content", "private"}},
+                     {{"role", "event"}, {"silent", true}, {"content", "private"}},
+                     {{"role", "event"}, {"hook", "workspace"}, {"passive", true}, {"change_id", "private"}, {"content", "private"}},
+                     {{"role", "shell"}, {"cmd", "pwd"}, {"output", "/tmp"}, {"exit_code", 0}, {"context", "private"}},
+                     {{"role", "assistant"}, {"stopped", true}, {"content", "partial"}}}),
+        true);
+    require(redacted.size() == 6 && redacted[0]["display_content"] == "visible" && redacted[4]["cmd"] == "pwd" &&
+                redacted[4]["output"] == "/tmp" && redacted[5]["stopped"] == true,
+            "transcript keeps shell and partial answers");
+    require(redacted.dump().find("private") == std::string::npos && redacted[1]["silent"] == true && redacted[2]["silent"] == true &&
+                redacted[3]["silent"] == true,
+            "silent placeholders preserve positions only");
     require(view.dump().find("responses_state") == std::string::npos, "private continuation state stays out of UI responses");
     require(view.size() == 3, "tool activity collapses into an assistant message");
     require(view[0].value("created_at_ms", 0LL) == 1000, "user timestamp survives the API projection");

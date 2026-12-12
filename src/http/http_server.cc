@@ -860,7 +860,20 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
             return;
         }
         const auto snapshot = load_chat_snapshot(name);
-        json messages = collapse_messages_for_api(snapshot.messages, load_config().value("hide_thinking", false));
+        const bool hide_thinking = load_config().value("hide_thinking", false);
+        if (req.get_param_value("view") == "transcript") {
+            if (limit) {
+                res.status = 400;
+                res.set_content("transcript view requires a complete history", "text/plain");
+                return;
+            }
+            json body = {{"chat", name},
+                         {"history_revision", snapshot.revision},
+                         {"messages", transcript_for_api(snapshot.messages, hide_thinking)}};
+            res.set_content(body.dump(), "application/json");
+            return;
+        }
+        json messages = collapse_messages_for_api(snapshot.messages, hide_thinking);
         json body = {{"chat", name}, {"history_revision", snapshot.revision}};
         if (limit) {
             json page = page_of_api_messages(messages, limit, before);

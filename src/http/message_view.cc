@@ -128,6 +128,44 @@ json collapse_messages_for_api(const json& raw, bool hide_thinking) {
     return out;
 }
 
+json transcript_for_api(const json& raw, bool hide_thinking) {
+    json transcript = json::array();
+    for (const auto& source : raw) {
+        const auto role = source.value("role", "");
+        json row = {{"role", role}};
+        auto include = [&](std::initializer_list<const char*> names) {
+            for (const auto* name : names)
+                if (auto field = source.find(name); field != source.end())
+                    row[name] = *field;
+        };
+        if (role == "user")
+            include({"content", "display_content", "steered", "command_input"});
+        else if (role == "assistant")
+            include({"content", "stopped"});
+        else if (role == "thinking" && !hide_thinking)
+            include({"content"});
+        else if (role == "tool_use")
+            include({"name", "id", "item_id", "args"});
+        else if (role == "tool_result")
+            include({"name", "id", "item_id", "result"});
+        else if (role == "shell")
+            include({"cmd", "output", "exit_code", "error"});
+        else if (role == "command")
+            include({"command", "format", "content", "data", "output"});
+        else if (role == "event" && !source.value("silent", false) &&
+                 !(source.value("hook", "") == "workspace" && source.value("passive", false) &&
+                   !source.value("change_id", "").empty()))
+            include({"event", "hook", "source", "content", "passive", "change_id"});
+        else {
+            transcript.push_back({{"role", "event"}, {"silent", true}});
+            continue;
+        }
+        include({"created_at_ms", "completed_at_ms", "request_id"});
+        transcript.push_back(std::move(row));
+    }
+    return transcript;
+}
+
 json page_of_api_messages(const json& view, size_t limit, long long before) {
     size_t end = view.size();
     if (before >= 0)

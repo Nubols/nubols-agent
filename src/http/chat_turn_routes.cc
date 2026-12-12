@@ -291,6 +291,16 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::share
             res.set_content("invalid message or publish_transient", "text/plain");
             return;
         }
+        std::string expected_revision;
+        if (body.contains("history_revision")) {
+            if (!body["history_revision"].is_string() || body["history_revision"].get_ref<const std::string&>().empty() ||
+                body.size() != 2 || is_transient_chat(chat_name)) {
+                res.status = 400;
+                res.set_content("revision-checked sends require a saved chat, message and nonempty history_revision", "text/plain");
+                return;
+            }
+            expected_revision = body.at("history_revision");
+        }
         const bool publish = body.value("publish_transient", false);
         const bool filename = publish && req.get_param_value("title") == "filename";
         if (publish) {
@@ -323,7 +333,18 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::share
         // history, rather than the in-memory SessionManager entry, is therefore
         // the source of truth for whether this is the first user turn.
         // Validate the complete settings batch before creating or updating a session.
-        const bool is_first_turn = load_chat(chat_name).empty();
+        bool is_first_turn = false;
+        if (expected_revision.empty())
+            is_first_turn = load_chat(chat_name).empty();
+        else {
+            const auto snapshot = load_chat_snapshot(chat_name);
+            if (snapshot.revision == "missing" || snapshot.revision != expected_revision) {
+                res.status = 409;
+                res.set_content(R"({"error":"history_conflict"})", "application/json");
+                return;
+            }
+            is_first_turn = snapshot.messages.empty();
+        }
         if (!publish) {
             json settings = json::object();
             if (is_first_turn)
@@ -387,7 +408,8 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::share
         auto cancel = std::make_shared<std::atomic<bool>>(false);
         bool started = TaskSupervisor::instance().start("http:" + chat_name, [pipe, chat_mtx, chat_name, message, cancel,
                                                                               is_first_turn, replacement_original,
-                                                                              replacement_identity, publish, filename]() mutable {
+                                                                              replacement_identity, publish, filename,
+                                                                              expected_revision]() mutable {
             std::string live_id;
             try {
                 std::string published_revision;
@@ -422,7 +444,10 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::share
                 Session session = run.session();
 
                 json messages = run.load_history();
-                if (publish && run.history_revision() != published_revision)
+                // Admission can race a turn holding the chat lock. Recheck
+                // before dispatching even a command with side effects.
+                if ((!expected_revision.empty() && run.history_revision() != expected_revision) ||
+                    (publish && run.history_revision() != published_revision))
                     throw ChatHistoryConflict();
                 if (!replacement_original.empty()) {
                     auto popped = pop_last_user_turn(chat_name, replacement_original, replacement_identity);

@@ -9,6 +9,10 @@ using json = nlohmann::json;
 // `hide_thinking` (/config "Hide thinking") leaves the model's thinking out.
 json collapse_messages_for_api(const json& raw, bool hide_thinking = false);
 
+// A display transcript retains storage indices, including positions occupied
+// by hidden events, without returning provider continuation or prompt state.
+json transcript_for_api(const json& raw, bool hide_thinking);
+
 // One page of an API view (see collapse_messages_for_api): the last `limit`
 // messages that start before history index `before` (all of them when
 // `before` is negative). The page widens back to its turn's user message so
