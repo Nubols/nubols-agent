@@ -33,6 +33,7 @@ int main() {
     require(features.at("workspace_changes") == true, "workspace change tracking is discoverable");
     require(features.at("explicit_workspace_paths") == true, "explicit workspace paths are discoverable");
     require(features.at("provider_device_auth") == true, "headless provider authentication is discoverable");
+    require(features.at("structured_commands") == true, "command snapshots are discoverable");
     require(features.at("session_cwd") == true, "session CWD is discoverable");
 
     require(setenv("NUBOLS_RUNTIME_METADATA", R"({"kind":"managed_workspace","resources":{"memory_limit_bytes":2147483648}})", 1) == 0,

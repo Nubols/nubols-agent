@@ -93,6 +93,7 @@ available in the running runtime.
   "features":{
     "chat_streaming":"sse",
     "live_turn_events":true,
+    "structured_commands":true,
     "session_cwd":true,
     "workspace_changes":true,
     "workspace_revert":true
@@ -296,6 +297,30 @@ recorded; no further tools or model requests are started. Partial assistant
 output is saved and the endpoint returns `202` with
 `{"ok":true,"status":"cancelling"}`. The queue is kept: the next queued item
 runs after the stopped turn. The request is `404` if no turn is active.
+
+### `POST /chat/:name/commands/inspect`
+
+When `features.structured_commands` is true, clients can request a snapshot
+with a JSON body such as `{"message":"/context"}`. The response is a single
+`command_result` object. Inspection reads the latest saved messages, works
+during a running turn and adds nothing to history or the queue.
+
+Supported commands are `/help`, `/commands`, `/rules`, `/agent`, `/agents`,
+`/cwd`, `/context`, `/config` and `/usage`. Only `/usage` accepts arguments.
+An unknown chat returns 404. Unsupported commands, changes to settings,
+malformed requests and overrides by a user command return 400.
+
+The same structured `output` array is included in streamed `command_result`
+events and newly recorded command entries. Existing `content`, `format` and
+`data` are unchanged. Output items appear in presentation order. Each has
+a `kind` (text, heading, list, field, context, usage or session), a string
+`label` and a string array `values`. Text uses the label verbatim. Context
+and usage views read their snapshots from `data`. Older history may omit
+`output`.
+
+```json
+{"type":"command_result","command":"usage","format":"text","content":"Usage: /usage [1d..3650d] [costs]\n","data":{},"output":[{"kind":"text","label":"Usage: /usage [1d..3650d] [costs]\n","values":[]}]}
+```
 
 ### `GET /chat/:name/stream`
 

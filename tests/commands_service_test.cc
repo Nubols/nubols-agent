@@ -132,6 +132,9 @@ int main() {
     load_ext_commands();
     require(nebula::runtime::dispatch_session_command("test", "/context", messages).user_message == "override",
             "custom command may override builtin");
+    require(!nebula::runtime::inspect_session_command("test", "/context"), "inspection rejects a shadowed builtin");
+    require(!nebula::runtime::inspect_session_command("test", "/status"), "inspection cannot run a shell template");
+    require(!nebula::runtime::inspect_session_command("test", "/delegate task"), "inspection cannot start a subagent");
     // The delegated worker can still persist its result after the assertions.
     // Stop and join owned work before removing the fixture's files.
     g_stop.store(true);

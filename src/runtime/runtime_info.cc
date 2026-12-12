@@ -50,6 +50,7 @@ json capabilities_json() {
                      {"run_cancellation", true},
                      {"security_modes", true},
                      {"session_cwd", true},
+                     {"structured_commands", true},
                      {"system_prompt_transparency", true},
                      {"workspace_changes", true},
                      {"workspace_revert", true}}}};
