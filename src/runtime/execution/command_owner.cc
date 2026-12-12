@@ -158,7 +158,10 @@ pid_t fork_command_owner(CommandOwner& owner, int output_read, int output_write)
     if (pid == 0) {
         close(lifetime[1]);
         close(status[0]);
-        if (setpgid(0, 0) != 0 || !nebula::platform::own_descendants())
+        // A session of its own, without the user's terminal: a background
+        // process group that touches its terminal is suspended by the kernel,
+        // this owner included, and the command's end is never reported.
+        if (setsid() < 0 || !nebula::platform::own_descendants())
             _exit(126);
         owner_stopped = 0;
         signal(SIGTERM, owner_signal);
