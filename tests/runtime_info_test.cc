@@ -31,6 +31,7 @@ int main() {
     require(features.at("live_turn_events") == true, "live turn events are discoverable");
     require(features.at("chat_selection") == true, "chat selection is discoverable");
     require(features.at("chat_streaming") == "sse", "SSE streaming is discoverable");
+    require(features.at("transient_chats") == true, "transient chat publication is discoverable");
     require(features.at("workspace_changes") == true, "workspace change tracking is discoverable");
     require(features.at("explicit_workspace_paths") == true, "explicit workspace paths are discoverable");
     require(features.at("provider_device_auth") == true, "headless provider authentication is discoverable");

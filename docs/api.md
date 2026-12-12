@@ -96,6 +96,7 @@ available in the running runtime.
     "live_turn_events":true,
     "structured_commands":true,
     "session_cwd":true,
+    "transient_chats":true,
     "workspace_changes":true,
     "workspace_revert":true
   }
@@ -197,6 +198,26 @@ without a reliable directory, adopt the runtime workspace and report
 chat never adopts a directory. An unknown chat returns 404. A missing saved
 directory returns 409 with `error` set to `directory_missing` and the saved
 `cwd`. No turn starts.
+
+### `POST /chats/transient`
+
+With `features.transient_chats`, create a draft with an empty JSON object.
+The 201 response includes `chat`, `transient: true` and
+`history_revision: "transient"`. Use the returned key with session settings
+routes. No transcript is written and no other client's selection changes.
+
+- `DELETE /chat/:key/transient` releases an unused draft (204). An unknown
+  draft returns 404, a retained draft 409 and a saved key 400.
+- `PUT /chat/:key/title` with `{"title":"My chat","publish_transient":true}`
+  saves an empty draft under a unique key derived from the title. The response
+  includes `chat` and `display_name`. Renaming a saved chat still keeps its key.
+- `POST /chat/:key` with `{"message":"First prompt","publish_transient":true}`
+  publishes the first literal user message and the draft settings together.
+  Configure the draft before sending. No other request fields are accepted in
+  this mode. The stream starts with `chat_published` carrying the new `chat`
+  key, then follows the regular turn protocol. Use the new key for subsequent
+  requests, including reconnects. A concurrent send against the same draft
+  can receive a history conflict or 404. Never resubmit the message automatically.
 
 ### `GET /runs/events`
 

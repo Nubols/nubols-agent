@@ -6,9 +6,11 @@
 #include "runtime/configuration/capabilities.hpp"
 #include "runtime/configuration/configuration_documents.hpp"
 #include "runtime/documentation.hpp"
+#include "runtime/execution/session_notices.hpp"
 #include "runtime/runtime_info.hpp"
 #include "session/session.hpp"
 #include "session/session_manager.hpp"
+#include "tools/terminals.hpp"
 #include <cstdlib>
 #include <limits>
 #include <map>
@@ -391,6 +393,19 @@ json configure_session(const std::string& chat, const json& changes) {
     result["applied"] = changes;
     return result;
 }
+std::string publish_transient_session(const std::string& from, const std::string& to, const json& messages) {
+    auto& sessions = SessionManager::instance();
+    if (!is_transient_chat(from) || to.empty() || is_transient_chat(to))
+        throw std::invalid_argument("invalid transient publication");
+    const auto session = sessions.get_or_create(from);
+    const auto revision = create_chat_snapshot(to, messages, initial_session_settings(session), from);
+    sessions.rename(from, to);
+    terminals::rename_chat(from, to);
+    rename_session_notices(from, to);
+    discard_transient_session_state(from);
+    return revision;
+}
+
 json initial_session_settings(const Session& session) {
     json settings = json::object();
     for (const auto& [key, value] : std::vector<std::pair<const char*, std::string>>{{"provider", session.provider},

@@ -243,6 +243,27 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::share
             return;
         }
 
+        if (!body.is_object() || !body.contains("message") || !body["message"].is_string() ||
+            (body.contains("publish_transient") && !body["publish_transient"].is_boolean())) {
+            res.status = 400;
+            res.set_content("invalid message or publish_transient", "text/plain");
+            return;
+        }
+        const bool publish = body.value("publish_transient", false);
+        if (publish) {
+            // Configure the draft before sending it. Never implicitly recreate
+            // an already published key, including on a second concurrent send.
+            if (!is_transient_chat(chat_name) || body.size() != 2) {
+                res.status = 400;
+                res.set_content("expected a transient chat and message only", "text/plain");
+                return;
+            }
+            if (!SessionManager::instance().get(chat_name)) {
+                res.status = 404;
+                res.set_content("transient chat not found", "text/plain");
+                return;
+            }
+        }
         std::string message = body.value("message", "");
         if (message.empty()) {
             res.status = 400;
@@ -260,34 +281,36 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::share
         // the source of truth for whether this is the first user turn.
         // Validate the complete settings batch before creating or updating a session.
         const bool is_first_turn = load_chat(chat_name).empty();
-        json settings = json::object();
-        if (is_first_turn)
-            for (const auto* key : {"security_mode", "reasoning_effort", "model"})
-                if (body.contains(key)) {
-                    if (const auto error = nebula::runtime::validate_configuration_setting(key, body[key]); !error.empty()) {
-                        res.status = 400;
-                        res.set_content(json{{"error", error}}.dump(), "application/json");
-                        return;
+        if (!publish) {
+            json settings = json::object();
+            if (is_first_turn)
+                for (const auto* key : {"security_mode", "reasoning_effort", "model"})
+                    if (body.contains(key)) {
+                        if (const auto error = nebula::runtime::validate_configuration_setting(key, body[key]); !error.empty()) {
+                            res.status = 400;
+                            res.set_content(json{{"error", error}}.dump(), "application/json");
+                            return;
+                        }
+                        settings[key] = body[key];
                     }
-                    settings[key] = body[key];
+            const auto selected = settings.contains("model") && settings["model"] != "default"
+                                      ? resolve_runtime_model(settings["model"].get<std::string>())
+                                      : RuntimeModelInfo{};
+            auto maybe_agent = resolve_agent_from_request(body, load_session_cwd(chat_name));
+            SessionManager::instance().get_or_create(chat_name, maybe_agent);
+            if (is_first_turn && maybe_agent)
+                nebula::runtime::configure_session_agent(chat_name, *maybe_agent);
+            if (settings.contains("model")) {
+                nebula::runtime::configure_model_selection(chat_name, selected.provider, selected.url, selected.slug);
+                settings.erase("model");
+            }
+            if (!settings.empty()) {
+                const auto configured = nebula::runtime::configure_session(chat_name, settings);
+                if (configured.contains("error")) {
+                    res.status = 400;
+                    res.set_content(configured.dump(), "application/json");
+                    return;
                 }
-        const auto selected = settings.contains("model") && settings["model"] != "default"
-                                  ? resolve_runtime_model(settings["model"].get<std::string>())
-                                  : RuntimeModelInfo{};
-        auto maybe_agent = resolve_agent_from_request(body, load_session_cwd(chat_name));
-        SessionManager::instance().get_or_create(chat_name, maybe_agent);
-        if (is_first_turn && maybe_agent)
-            nebula::runtime::configure_session_agent(chat_name, *maybe_agent);
-        if (settings.contains("model")) {
-            nebula::runtime::configure_model_selection(chat_name, selected.provider, selected.url, selected.slug);
-            settings.erase("model");
-        }
-        if (!settings.empty()) {
-            const auto configured = nebula::runtime::configure_session(chat_name, settings);
-            if (configured.contains("error")) {
-                res.status = 400;
-                res.set_content(configured.dump(), "application/json");
-                return;
             }
         }
 
@@ -321,9 +344,22 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::share
         auto cancel = std::make_shared<std::atomic<bool>>(false);
         bool started = TaskSupervisor::instance().start("http:" + chat_name, [pipe, chat_mtx, chat_name, message, cancel,
                                                                               is_first_turn, replacement_original,
-                                                                              replacement_identity]() {
+                                                                              replacement_identity, publish]() mutable {
             std::string live_id;
             try {
+                std::string published_revision;
+                if (publish) {
+                    ChatLock guard(chat_name);
+                    if (!SessionManager::instance().get(chat_name))
+                        throw ChatHistoryConflict();
+                    const auto key = local_chat_title(message);
+                    const auto initial =
+                        json::array({{{"role", "user"}, {"content", message}, {"created_at_ms", message_timestamp_ms()}}});
+                    published_revision = nebula::runtime::publish_transient_session(chat_name, key, initial);
+                    chat_name = key;
+                    chat_mtx = chat_mutex(chat_name);
+                    pipe->push({{"type", "chat_published"}, {"chat", chat_name}});
+                }
                 RunService run(chat_name, "http", "User message", "", cancel);
                 if (!run.acquire_lock_until(
                         [&] {
@@ -343,6 +379,8 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::share
                 Session session = run.session();
 
                 json messages = run.load_history();
+                if (publish && run.history_revision() != published_revision)
+                    throw ChatHistoryConflict();
                 if (!replacement_original.empty()) {
                     auto popped = pop_last_user_turn(chat_name, replacement_original, replacement_identity);
                     run.expect_history_revision(popped.revision);
@@ -375,7 +413,7 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::share
                         }
                     }
                 };
-                if (nebula::runtime::is_command_line(message)) {
+                if (!publish && nebula::runtime::is_command_line(message)) {
                     std::istringstream command_input(message.substr(1));
                     std::string command_name;
                     command_input >> command_name;
@@ -419,7 +457,7 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::share
                     if (result.run_agent)
                         messages.push_back({{"role", "user"}, {"content", result.user_message}});
                 }
-                if (!command_runs_agent) {
+                if (!publish && !command_runs_agent) {
                     messages.push_back({{"role", "user"}, {"content", message}, {"created_at_ms", message_timestamp_ms()}});
                 }
                 publish_user_checkpoint(); // atomic replacement before inference starts

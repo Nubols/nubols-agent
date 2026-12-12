@@ -53,6 +53,7 @@ json capabilities_json() {
                      {"session_cwd", true},
                      {"structured_commands", true},
                      {"system_prompt_transparency", true},
+                     {"transient_chats", true},
                      {"workspace_changes", true},
                      {"workspace_revert", true}}}};
     json metadata = external_metadata_json();

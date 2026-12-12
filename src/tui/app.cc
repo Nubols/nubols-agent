@@ -449,9 +449,7 @@ static bool handle_tui_turn(AppState& app) {
         while (true) {
             const auto candidate = local_chat_title(first_user);
             try {
-                const auto session = SessionManager::instance().get_or_create(previous);
-                const auto revision =
-                    create_chat_snapshot(candidate, app.messages, nebula::runtime::initial_session_settings(session), previous);
+                const auto revision = nebula::runtime::publish_transient_session(previous, candidate, app.messages);
                 app.chat_name = candidate;
                 app.history_revision = revision;
                 break;
@@ -459,11 +457,7 @@ static bool handle_tui_turn(AppState& app) {
                 // A peer reserved the candidate after title discovery.
             }
         }
-        SessionManager::instance().rename(previous, app.chat_name);
-        terminals::rename_chat(previous, app.chat_name);
-        rename_session_notices(previous, app.chat_name);
         tui::rename_foreground_events(previous, app.chat_name);
-        discard_transient_session_state(previous);
         set_active_chat(app.chat_name);
         save_chat_session_state(app);
         start_tui_title_task(app);
