@@ -31,3 +31,19 @@ Keep fixtures local and temporary homes isolated from actual user configuration.
 Preserve meaningful regressions; remove a fixture only after checking every
 caller and optional/manual workflow. Do not commit caches or recorded terminal
 output. See [contributing](../CONTRIBUTING.md) and [security](../SECURITY.md).
+
+## Comparing TUI appearance
+
+Keep a copy of the reference binary outside the checkout. With Bun or Node.js
+and the optional `@xterm/headless` package, run
+
+```sh
+python3 tests/tui_compare.py /path/to/reference/nubols ./nubols --runtime bun \
+    --xterm /path/to/@xterm/headless/lib-headless/xterm-headless.js
+```
+
+The test drives each binary in a fresh PTY with the same offline provider. It
+pauses the reply while it exercises the queue, restores a message, edits a
+multiline draft and resizes the terminal. It compares rendered lines, styling,
+wrapping, scrollback and cursor position at each checkpoint. Only the rotating
+tip text is normalized. Intermediate animation timing is outside this check.

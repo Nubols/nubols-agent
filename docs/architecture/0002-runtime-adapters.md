@@ -46,6 +46,12 @@ shrink. It must not become a permanent exception list: fix one, then delete its
 line; never add one. The Codex OAuth loopback callback
 listener is a transport exception, not a Runtime API adapter.
 
+The TUI is moving to the Runtime API. The checker records each existing direct
+import of core, server, sandbox and transport headers from `src/tui` and
+`include/tui`. Use the client for new runtime interactions and remove the
+matching dependency entries as each area moves. The checker rejects both new
+imports and stale entries.
+
 Keep provider/callback injection seams and validate behavior with `make test`.
 Compare performance using identical workload settings, compiler flags and
 settling intervals; see [profiling](../../profiling/README.md).

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline real-PTY long-chat benchmark: tools, growing usage attribution, and release."""
 import argparse, datetime, fcntl, hashlib, http.server, json, os, platform, pty, select, struct
-import subprocess, tempfile, termios, threading, time, socket, urllib.request, urllib.error, csv
+import re, subprocess, tempfile, termios, threading, time, socket, urllib.request, urllib.error, csv
 from pathlib import Path
 from metrics import Sampler
 from metadata import git_metadata
@@ -33,7 +33,9 @@ def measure(binary, out, rounds, payload_bytes, attribution, settle, arena_max, 
             if any('You generate descriptive conversation titles.' in m.get('content','') for m in req.get('messages',[]) if m.get('role')=='system'):
                 event({'choices':[{'delta':{'content':'Benchmark continuation'},'finish_reason':'stop'}]}); return
             messages = req['messages']
-            last = max(i for i,m in enumerate(messages) if m.get('role')=='user')
+            # The provider also gets step reminders in the user role after a tool.
+            last = max(i for i, m in enumerate(messages)
+                       if m.get('role') == 'user' and re.fullmatch(r'TURN_[0-9]+', m.get('content', '')))
             done = any(m.get('role')=='tool' for m in messages[last+1:])
             user = messages[last]['content']
             if done:
