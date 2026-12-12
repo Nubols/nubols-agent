@@ -7,6 +7,8 @@ import http.server, json, os, socket, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 from nubols_home import write_config
 
+block = threading.Event()
+release = threading.Event()
 asked = []  # what each turn was started by, in order
 
 
@@ -22,6 +24,9 @@ class Provider(http.server.BaseHTTPRequestHandler):
             last = request['messages'][-1]
             started_by = last.get('hook') or last.get('content', '')
             asked.append(started_by)
+            if started_by == 'hold revision':
+                block.set()
+                release.wait(12)
             if started_by == 'slow turn':
                 for _ in range(30):  # a long answer the steer cuts
                     time.sleep(0.1)
@@ -150,8 +155,46 @@ with tempfile.TemporaryDirectory(prefix='nubols-queue-') as directory:
         assert [m['content'] for m in users] == ['slow turn', 'queued two'], users
         assert users[1].get('steered') is True and 'nothing was stopped' in users[1].get('harness', ''), users[1]
         wait(lambda: queues and queues[-1] == [], 'the queue empties')
+        # Pass admission while another request owns the lease. Once that
+        # turn saves, the waiting command must fail before changing settings.
+        with request('/chat/revision', {'message': 'seed'}) as response:
+            response.read()
+
+        def revision():
+            with request('/chat/revision?view=transcript') as response:
+                return json.load(response)['history_revision']
+
+        def send_checked(message, expected, result):
+            with request('/chat/revision', {'message': message, 'history_revision': expected}, timeout=20) as response:
+                result.extend(json.loads(line[6:]) for line in response if line.startswith(b'data: {'))
+
+        started, rejected = [], []
+        owner = threading.Thread(target=send_checked, args=('hold revision', revision(), started))
+        owner.start()
+        assert block.wait(6)
+        checkpoint = revision()
+        contender = threading.Thread(target=send_checked, args=('/config hooks off', checkpoint, rejected))
+        contender.start()
+
+        def two_runs():
+            with request('/runs') as response:
+                return sum(r['chat'] == 'revision' for r in json.load(response)['runs']) == 2
+
+        wait(two_runs, 'second send registered before the first turn finished', timeout=6)
+        release.set()
+        owner.join(8)
+        contender.join(8)
+        assert any(e['type'] == 'user_accepted' for e in started), started
+        assert rejected[0]['type'] == 'error' and rejected[0]['error_code'] == 'history_conflict', rejected
+        assert revision() != checkpoint
+        with request('/chat/revision/commands/inspect', {'message': '/config'}) as response:
+            assert json.load(response)['data']['hooks']
+        with request('/chat/revision?view=transcript') as response:
+            assert [m['content'] for m in json.load(response)['messages'] if m['role'] == 'user'] == ['seed', 'hold revision']
+        print('PASS: checked sends revalidate under the lease before command execution')
         print('PASS: one queue for messages and hooks, arrival order, take back, steering joins the running turn')
     finally:
+        release.set()
         process.terminate()
         process.wait(10)
         provider.shutdown()

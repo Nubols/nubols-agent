@@ -76,6 +76,15 @@ with tempfile.TemporaryDirectory(prefix='nubols-fork-edit-http-') as directory:
             assert request('/chat/original/fork', {'through_message':1}, False)[0] == 401
             snapshot = json.loads(request('/chat/original')[1])
             assert snapshot['messages'][1]['history_end_index'] == 1
+            transcript = json.loads(request('/chat/original?view=transcript')[1])
+            assert transcript['history_revision'] == snapshot['history_revision']
+            assert transcript['messages'] == history
+            assert request('/chat/original?view=transcript&limit=2')[0] == 400
+            assert request('/chat/original', {'message': 'discard', 'history_revision': None})[0] == 400
+            assert request('/chat/original', {'message': 'discard', 'history_revision': ''})[0] == 400
+            assert request('/chat/original', {'message': 'discard', 'history_revision': 'stale'})[0] == 409
+            assert request('/chat/original', {'message': 'discard', 'history_revision': 'stale', 'model': 'default'})[0] == 400
+            assert json.loads((chats / 'original.json').read_text()) == history
             status, data = request('/chat/original/fork', {'through_message':1,'history_revision':snapshot['history_revision']})
             assert status == 201, data
             fork = json.loads(data)['chat']

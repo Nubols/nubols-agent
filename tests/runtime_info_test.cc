@@ -29,6 +29,8 @@ int main() {
     require(capabilities.at("api_version") == version.at("api_version"), "capabilities report the same API version");
     const json& features = capabilities.at("features");
     require(features.at("filename_titles") == true, "filename titles are discoverable");
+    require(features.at("history_transcript") == true, "history transcript is discoverable");
+    require(features.at("revision_checked_sends") == true, "revision checked sends are discoverable");
     require(features.at("live_turn_events") == true, "live turn events are discoverable");
     require(features.at("chat_selection") == true, "chat selection is discoverable");
     require(features.at("chat_streaming") == "sse", "SSE streaming is discoverable");

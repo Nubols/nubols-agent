@@ -94,6 +94,8 @@ available in the running runtime.
     "chat_selection":true,
     "chat_streaming":"sse",
     "filename_titles":true,
+    "history_transcript":true,
+    "revision_checked_sends":true,
     "live_turn_events":true,
     "structured_commands":true,
     "session_cwd":true,
@@ -363,6 +365,27 @@ recorded; no further tools or model requests are started. Partial assistant
 output is saved and the endpoint returns `202` with
 `{"ok":true,"status":"cancelling"}`. The queue is kept: the next queued item
 runs after the stopped turn. The request is `404` if no turn is active.
+
+### `GET /chat/:name?view=transcript`
+
+With `features.history_transcript`, request a complete display transcript
+with one row per stored history index. Calls and results retain their
+separate `tool_use` and `tool_result` rows. Shell rows include `cmd`,
+`output` and `exit_code`. Hidden rows use `{"role":"event","silent":true}`
+so indices remain stable without exposing hidden text. Provider continuation
+state and internal prompt fields are omitted. Pagination parameters are not
+supported for this view. The default view still groups calls under replies.
+
+### Revision-checked sends
+
+With `features.revision_checked_sends`, send exactly `message` and a nonempty
+`history_revision` from the last history response to `POST /chat/:name` for a
+saved chat. Configure the session separately. The runtime compares the
+revision before admitting the send and again after acquiring the chat lock,
+before executing commands or calling a provider. Stale history returns 409
+with `history_conflict`. If the history changes while waiting for the lock,
+the stream emits an error with the same code and a failed status. Refresh
+the transcript and preserve the draft for the user to review.
 
 ### `POST /chat/:name/commands/inspect`
 

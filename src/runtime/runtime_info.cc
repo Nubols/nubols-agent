@@ -43,6 +43,8 @@ json capabilities_json() {
                      {"chat_selection", true},
                      {"chat_streaming", "sse"},
                      {"filename_titles", true},
+                     {"history_transcript", true},
+                     {"revision_checked_sends", true},
                      {"live_turn_events", true},
                      {"explicit_workspace_paths", true},
                      {"model_selection", true},
