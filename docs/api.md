@@ -93,6 +93,7 @@ available in the running runtime.
   "features":{
     "chat_selection":true,
     "chat_streaming":"sse",
+    "filename_titles":true,
     "live_turn_events":true,
     "structured_commands":true,
     "session_cwd":true,
@@ -218,6 +219,26 @@ routes. No transcript is written and no other client's selection changes.
   key, then follows the regular turn protocol. Use the new key for subsequent
   requests, including reconnects. A concurrent send against the same draft
   can receive a history conflict or 404. Never resubmit the message automatically.
+
+### `POST /chat/:key/title/apply`
+
+When `features.filename_titles` is available, a client publishing its first
+message with `publish_transient: true` may opt in to a generated **filename**
+by adding `?title=filename` to the turn URL. The runtime generates a title
+alongside the first answer. Without this option, generated titles continue
+to change only the display name.
+
+Use the key from `chat_published` and the `request_id` from `user_accepted`.
+Between turns, send `{"request_id":"…"}` to the apply route. A 202 response
+means generation or another turn is still active. A 200 response contains
+the resulting `chat` key. Switch to that key before sending more requests.
+An explicit user title, a generation failure or a name conflict keeps the
+original key. A missing chat returns 404. A missing, consumed or mismatched
+title result returns 409. Pending results are in memory. Restarting the
+runtime leaves the original saved conversation intact.
+
+A successful rename emits `chat_renamed` with `previous` and `chat` on
+`GET /runs/events`.
 
 ### `GET /runs/events`
 

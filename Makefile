@@ -57,6 +57,7 @@ CORE_SRCS = \
     $(SRC_DIR)/session/chat_search.cc \
     $(SRC_DIR)/runtime/execution/run_context.cc \
     $(SRC_DIR)/runtime/configuration/commands.cc \
+    $(SRC_DIR)/runtime/configuration/chat_titles.cc \
     $(SRC_DIR)/runtime/configuration/configuration.cc \
     $(SRC_DIR)/runtime/configuration/configuration_documents.cc \
     $(SRC_DIR)/runtime/execution/hook_sources.cc \

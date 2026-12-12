@@ -20,7 +20,6 @@
 #include "remote/openai_source.hpp"
 #include "runtime/execution/run_context.hpp"
 #include "runtime/execution/run_registry.hpp"
-#include "runtime/execution/session_notices.hpp"
 #include "runtime/execution/task_supervisor.hpp"
 #include "runtime/paths.hpp"
 #include "runtime/runtime_info.hpp"
@@ -29,7 +28,6 @@
 #include "session/session_manager.hpp"
 #include "tools/bash.hpp"
 #include "tools/builtins.hpp"
-#include "tools/terminals.hpp"
 #include "tui/colors.hpp"
 #include "tui/commands.hpp"
 #include "tui/selector.hpp"
@@ -350,65 +348,28 @@ static void apply_ready_chat_titles(AppState& app) {
     for (auto it = app.pending_titles.begin(); it != app.pending_titles.end();) {
         bool busy = false;
         for (const auto& run : RunRegistry::instance().snapshot())
-            if (run.chat_name == it->chat_name)
+            if (run.chat_name == *it)
                 busy = true;
-        if (busy) {
+        if (busy || !nebula::runtime::filename_title_ready(*it)) {
             ++it;
             continue;
         }
-        if (it->result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
-            ++it;
-            continue;
-        }
-        TitleResult title = it->result.get();
-        const std::string previous = it->chat_name;
-        const size_t message_count = it->message_count;
+        const std::string previous = *it;
         it = app.pending_titles.erase(it);
         auto guard = tui::acquire_session_lock(previous, [] {
             return g_stop.load();
         });
         if (!guard.owns_lock())
             return;
-        if (!chat_exists(previous) || load_session_meta(previous).kind == "subagent")
-            continue; // Deleted, explicitly renamed, or named by its parent.
-        record_llm_request(previous, "title", title.status, title.usage, false, message_count, title.error, title.request_identity);
-        if (title.status == "fallback" || title.name.empty())
+        const auto key = nebula::runtime::apply_filename_title(previous);
+        if (!key || *key == previous)
             continue;
-        if (!rename_chat(previous, title.name))
-            continue;
-        SessionManager::instance().rename(previous, title.name);
-        terminals::rename_chat(previous, title.name);
-        rename_session_notices(previous, title.name);
-        tui::rename_foreground_events(previous, title.name);
-        transfer_session_usage(previous, title.name);
-        transfer_session_compaction(previous, title.name);
-        transfer_session_meta(previous, title.name);
+        tui::rename_foreground_events(previous, *key);
         if (app.chat_name == previous) {
-            app.chat_name = title.name;
+            app.chat_name = *key;
             set_active_chat(app.chat_name);
         }
     }
-}
-
-static void start_tui_title_task(AppState& app) {
-    // Delegated chats already have the name chosen by their parent.
-    if (load_session_meta(app.chat_name).kind == "subagent")
-        return;
-    auto result = std::make_shared<std::promise<TitleResult>>();
-    PendingChatTitle pending{app.chat_name, app.messages.size(), result->get_future()};
-    Session snapshot = SessionManager::instance().get_or_create(app.chat_name);
-    const auto messages = app.messages;
-    if (TaskSupervisor::instance().start("title:" + app.chat_name, [result, snapshot, messages] {
-            try {
-                result->set_value(generate_chat_title(snapshot, messages, &g_stop));
-            } catch (const std::exception& error) {
-                TitleResult failed;
-                failed.status = "fallback";
-                failed.error = error.what();
-                result->set_value(std::move(failed));
-            }
-        }))
-        app.pending_titles.push_back(std::move(pending));
 }
 
 static void reload_active_tui_chat(AppState& app) {
@@ -460,7 +421,8 @@ static bool handle_tui_turn(AppState& app) {
         tui::rename_foreground_events(previous, app.chat_name);
         set_active_chat(app.chat_name);
         save_chat_session_state(app);
-        start_tui_title_task(app);
+        if (nebula::runtime::start_filename_title(SessionManager::instance().get_or_create(app.chat_name), app.messages))
+            app.pending_titles.push_back(app.chat_name);
     }
     auto cguard = tui::acquire_session_lock(app.chat_name, [] {
         return g_stop.load() || g_cancel.load();

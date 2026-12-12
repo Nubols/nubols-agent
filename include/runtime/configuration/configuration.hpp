@@ -16,6 +16,13 @@ nlohmann::json initial_session_settings(const Session& session);
 // collision-free key, owns the transient chat and handles any naming conflict.
 std::string publish_transient_session(const std::string& from, const std::string& to, const nlohmann::json& messages);
 
+// Generate a filename in parallel with the first turn. Apply only at a
+// client boundary, while holding the chat lock, so the active key never
+// changes underneath a running turn.
+bool start_filename_title(const Session& session, const nlohmann::json& messages, const std::string& request_id = "");
+bool filename_title_ready(const std::string& chat);
+std::optional<std::string> apply_filename_title(const std::string& chat, const std::string& request_id = "");
+
 // Internal model selectors already resolve/validate provider catalog entries.
 // This mutation preserves independently edited effort and other settings.
 void configure_capability_selection(const std::string& chat, const std::string& kind,
