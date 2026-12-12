@@ -512,12 +512,22 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
                 res.status = 400;
                 return;
             }
-            ChatLock guard(chat_name);
+            ChatLock guard(chat_name, [&] {
+                return g_stop.load() || req.is_connection_closed();
+            });
+            if (!guard.owns_lock()) {
+                res.status = 503;
+                return;
+            }
             if (!SessionManager::instance().get(chat_name)) {
                 res.status = 404;
                 return;
             }
-            const auto key = sanitize_chat_title(title);
+            // Two chats may share a title, but not a key.
+            const std::string base = sanitize_chat_title(title);
+            std::string key = base;
+            for (int i = 2; key.empty() || chat_namespace_exists(key); ++i)
+                key = (base.empty() ? std::string("chat") : base) + "_" + std::to_string(i);
             try {
                 nebula::runtime::publish_transient_session(chat_name, key, load_chat(chat_name));
             } catch (const ChatHistoryConflict&) {
@@ -878,16 +888,19 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         const auto scope = req.get_param_value("scope");
         const auto order = req.get_param_value("order");
         const auto saved = req.get_param_value("saved");
+        const auto details = req.get_param_value("details");
         if ((!scope.empty() && scope != "all" && scope != "project") || (!order.empty() && order != "recent") ||
-            (!saved.empty() && saved != "true" && saved != "false")) {
+            (!saved.empty() && saved != "true" && saved != "false") || (!details.empty() && details != "true" && details != "false")) {
             res.status = 400;
             res.set_content("invalid chat selection", "text/plain");
             return;
         }
-        const ChatSelection options{req.get_param_value("current"),
-                                    scope == "project" ? discover_project_root(nebula_workspace_root()) : std::string{},
-                                    saved == "true", order == "recent"};
-        res.set_content(chat_selection_json(options).dump(), "application/json");
+        const auto project = discover_project_root(nebula_workspace_root());
+        const ChatSelection options{req.get_param_value("current"), scope == "project" ? project : std::string{}, saved == "true",
+                                    order == "recent"};
+        auto selection = chat_selection_json(options, details != "false");
+        selection["runtime_project"] = project;
+        res.set_content(selection.dump(), "application/json");
     });
 
     // A user explicitly opening a legacy chat adopts this runtime's workspace.
@@ -1017,9 +1030,20 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         try {
             const std::string source = req.matches[1];
             const auto body = json::parse(req.body);
-            if (!body.contains("through_message") || !body["through_message"].is_number_unsigned())
-                throw std::invalid_argument("through_message must be a durable history index");
-            const auto target = fork_chat(source, body["through_message"].get<size_t>(), body.value("history_revision", ""));
+            std::string target;
+            if (body.contains("through_message") && body["through_message"] == "latest") {
+                ChatLock guard(source, [&] {
+                    return g_stop.load() || req.is_connection_closed();
+                });
+                if (!guard.owns_lock()) {
+                    res.status = 503;
+                    return;
+                }
+                target = fork_latest_chat(source);
+            } else if (!body.contains("through_message") || !body["through_message"].is_number_unsigned())
+                throw std::invalid_argument("through_message must be a durable history index or \"latest\"");
+            else
+                target = fork_chat(source, body["through_message"].get<size_t>(), body.value("history_revision", ""));
             res.status = 201;
             res.set_content(json{{"chat", target}, {"source", source}}.dump(), "application/json");
         } catch (const ChatHistoryConflict& error) {
@@ -1063,6 +1087,11 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     svr.Delete(R"(/chat/([^/]+))", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
         std::string name = req.matches[1];
+        if (req.get_param_value("strict") == "true" && !chat_exists(name)) {
+            res.status = 404;
+            res.set_content(R"({"error":"chat not found"})", "application/json");
+            return;
+        }
         cancel_registered_runs(name);
         // Acquire the per-chat mutex before deleting: this blocks until any
         // active agent turn for this chat has finished (and saved its output),

@@ -17,13 +17,13 @@ extern "C" {
 #include "runtime/configuration/commands.hpp"
 #include "runtime/execution/process_state.hpp"
 #include "runtime/execution/run_service.hpp"
-#include "session/chat_title.hpp"
 #include "session/session.hpp"
 #include "session/session_manager.hpp"
 #include "tui/background_view.hpp"
 #include "tui/commands.hpp"
 #include "tui/context_view.hpp"
 #include "tui/fields.hpp"
+#include "tui/runtime.hpp"
 #include "tui/session_lock.hpp"
 #include "tui/terminal_attach.hpp"
 #include "tui/usage_view.hpp"
@@ -40,6 +40,12 @@ extern "C" {
 #include <sstream>
 #include <thread>
 #include <unordered_map>
+
+using nebula::client::route;
+
+static bool interrupted() {
+    return g_stop.load() || g_cancel.load();
+}
 
 // ---- Registry ----
 
@@ -221,14 +227,9 @@ CommandResult dispatch_command(const std::string& line, json& messages, std::str
 #include "linenoise.h"
 #include "remote/model_catalog.hpp"
 #include "remote/provider_discovery.hpp"
-#include "runtime/execution/run_registry.hpp"
-#include "runtime/execution/session_notices.hpp"
-#include "session/chat_registry.hpp"
-#include "session/chat_search.hpp"
 #include "session/session.hpp"
 #include "session/session_explain.hpp"
 #include "tools/bash.hpp"
-#include "tools/terminals.hpp"
 #include "tui/colors.hpp"
 #include "tui/selector.hpp"
 #include "tui/session_print.hpp"
@@ -295,36 +296,17 @@ static std::string compact_chat_title(const std::string& title) {
     return title.substr(0, kMaxTitle - 3) + "…";
 }
 
-static std::string run_status_label(const RunInfo& run) {
-    if (run.status == "needs_input" || !run.input_prompt.empty() || !run.input_options.empty())
+static bool run_needs_input(const json& run) {
+    return run.value("status", "") == "needs_input" || !run.value("input_prompt", "").empty() ||
+           !run.value("input_options", json::array()).empty();
+}
+
+static std::string run_status_label(const json& run) {
+    if (run_needs_input(run))
         return "Needs input";
-    if (run.status == "cancelling")
+    if (run.value("status", "") == "cancelling")
         return "Cancelling" + animated_ellipsis();
     return "Thinking" + animated_ellipsis();
-}
-
-static std::optional<RunInfo> active_run_for_chat(const std::string& chat) {
-    std::optional<RunInfo> selected;
-    for (const auto& run : RunRegistry::instance().snapshot()) {
-        if (run.chat_name != chat)
-            continue;
-        if (!selected || run.updated_at_ms >= selected->updated_at_ms)
-            selected = run;
-    }
-    return selected;
-}
-
-static bool cancel_chat_run(const std::string& chat) {
-    auto run = active_run_for_chat(chat);
-    if (!run || !run->cancellable)
-        return false;
-    return RunRegistry::instance().cancel(run->run_id);
-}
-
-static void toggle_chat_hooks(const ChatEntry& chat) {
-    if (chat.transient || !chat.has_hooks)
-        return;
-    save_session_hooks_paused(chat.name, !chat.hooks_paused);
 }
 
 static std::optional<AgentDef> persisted_agent_for_chat(const std::string& chat) {
@@ -355,38 +337,29 @@ static std::pair<std::string, std::string> parse_agent_flag(const std::string& a
     return {agent, rest};
 }
 
-static std::vector<tui::LiveSelectRow> chat_picker_rows(const std::vector<ChatEntry>& chats) {
+static std::vector<tui::LiveSelectRow> chat_picker_rows(const std::vector<json>& chats) {
     std::vector<tui::LiveSelectRow> display;
     for (const auto& chat : chats) {
         tui::LiveSelectRow row;
-        if (chat.depth > 0) {
-            row.prefix = std::string("  ") + (chat.last_child ? "└ " : "├ ");
-            row.title = compact_chat_title(display_chat_title(chat.display_name));
-        } else {
-            row.title = compact_chat_title(display_chat_title(chat.display_name));
-        }
-        if (chat.kind == "subagent")
+        const bool active = chat.value("active", false);
+        if (chat.value("depth", 0) > 0)
+            row.prefix = std::string("  ") + (chat.value("last_child", true) ? "└ " : "├ ");
+        row.title = compact_chat_title(chat.value("title", ""));
+        if (chat.value("kind", "") == "subagent")
             row.title_color = tui::c(tui::kGray);
-        if (chat.has_hooks) {
-            row.marker = chat.hooks_paused ? "⚬" : hook_listening_frame();
+        if (chat.value("has_hooks", false)) {
+            row.marker = chat.value("hooks_paused", false) ? "⚬" : hook_listening_frame();
             row.marker_color = tui::c(tui::kCyan);
         }
-        if (chat.transient)
+        if (chat.value("transient", false))
             row.suffix += "  (unsaved)";
-        if (chat.active)
+        if (active)
             row.suffix += "  (active)";
-        row.bold = chat.active;
-
-        std::string agent = chat.agent.empty() ? "Default" : chat.agent;
-        row.chip = "[Agent: " + format_agent_name(agent) + "]";
-
-        if (auto run = active_run_for_chat(chat.name)) {
-            bool needs_input = run->status == "needs_input" || !run->input_prompt.empty() || !run->input_options.empty();
-            row.status = spinner_frame() + " " + run_status_label(*run);
-            if (needs_input)
-                row.status_color = tui::c(tui::kWarn);
-            else
-                row.status_color = tui::c(tui::kBlue);
+        row.bold = active;
+        row.chip = "[Agent: " + format_agent_name(chat.value("agent", "Default")) + "]";
+        if (const auto run = chat.value("run", json()); run.is_object()) {
+            row.status = spinner_frame() + " " + run_status_label(run);
+            row.status_color = run_needs_input(run) ? tui::c(tui::kWarn) : tui::c(tui::kBlue);
         }
         display.push_back(row);
     }
@@ -405,22 +378,35 @@ struct ChatPickerOptions {
     std::string initial_query;
 };
 
-static std::optional<ChatEntry> pick_chat(ChatPickerOptions& options) {
-    const std::string project = discover_project_root(nebula_workspace_root());
+static std::optional<json> pick_chat(ChatPickerOptions& options) {
+    auto fetch = [&] {
+        nebula::client::Query query = {{"view", "selection"}, {"details", "false"}, {"current", active_chat()}};
+        if (!options.all)
+            query.emplace_back("scope", "project");
+        if (options.saved_only)
+            query.emplace_back("saved", "true");
+        if (options.recent_first)
+            query.emplace_back("order", "recent");
+        return tui::runtime().get("/chats", query);
+    };
+    auto selection = fetch();
+    const std::string project = selection.at("runtime_project");
     // live_select_rows reports indices into the rows it last painted, which
     // can be one refresh older than `entries`; keep that list for lookups.
-    std::vector<ChatEntry> entries, painted;
+    std::vector<json> entries, painted;
     auto load = [&] {
-        auto next = select_chats({active_chat(), options.all ? std::string{} : project, options.saved_only, options.recent_first});
+        if (selection.is_null())
+            selection = fetch();
         painted = std::move(entries);
-        entries = std::move(next);
+        entries = selection.at("chats").get<std::vector<json>>();
+        selection = nullptr;
         auto rows = chat_picker_rows(entries);
         for (size_t i = 0; i < entries.size(); ++i) {
-            if (!entries[i].saved)
+            if (!entries[i].value("saved", false))
                 continue;
-            rows[i].suffix += !entries[i].directory_known       ? "  (directory unknown)"
-                              : !entries[i].directory_available ? "  (directory missing)"
-                                                                : "";
+            rows[i].suffix += !entries[i].value("directory_known", false)       ? "  (directory unknown)"
+                              : !entries[i].value("directory_available", false) ? "  (directory missing)"
+                                                                                : "";
         }
         if (rows.empty()) {
             tui::LiveSelectRow empty;
@@ -448,7 +434,8 @@ static std::optional<ChatEntry> pick_chat(ChatPickerOptions& options) {
             searched_query = typed;
             searched_names.clear();
             for (int offset = 0;; offset += 100) {
-                const json page = search_chats(typed, 100, offset);
+                const json page =
+                    tui::runtime().get("/chats/search", {{"q", typed}, {"limit", "100"}, {"offset", std::to_string(offset)}});
                 for (const auto& hit : page["chats"])
                     searched_names.insert(hit.value("name", ""));
                 if (page["chats"].size() < 100)
@@ -456,20 +443,21 @@ static std::optional<ChatEntry> pick_chat(ChatPickerOptions& options) {
             }
         }
         for (size_t i = 0; i < shown.size() && i < entries.size(); ++i)
-            if (searched_names.count(entries[i].name))
+            if (searched_names.count(entries[i].value("name", "")))
                 matches.push_back(static_cast<int>(i));
         // Label-only hits (including unsaved chats) need the same family
         // context as transcript hits returned by search_chats.
+        auto family = [](const json& entry) {
+            return entry.at("parent_chat").is_string() ? entry.at("parent_chat").get<std::string>() : entry.value("name", "");
+        };
         std::set<std::string> families;
         for (int index : matches) {
             if (index < 0 || static_cast<size_t>(index) >= entries.size())
                 continue;
-            const auto& entry = entries[static_cast<size_t>(index)];
-            families.insert(entry.parent_chat.empty() ? entry.name : entry.parent_chat);
+            families.insert(family(entries[static_cast<size_t>(index)]));
         }
         for (size_t i = 0; i < shown.size() && i < entries.size(); ++i) {
-            const auto& entry = entries[i];
-            if (families.count(entry.parent_chat.empty() ? entry.name : entry.parent_chat))
+            if (families.count(family(entries[i])))
                 matches.push_back(static_cast<int>(i));
         }
         std::sort(matches.begin(), matches.end());
@@ -488,10 +476,16 @@ static std::optional<ChatEntry> pick_chat(ChatPickerOptions& options) {
             if (index < 0 || index >= int(entries.size()))
                 return;
             const auto chosen = entries[size_t(index)];
-            if (action == 's')
-                toggle_chat_hooks(chosen);
-            else if (action == 'x')
-                cancel_chat_run(chosen.name);
+            const auto run = chosen.value("run", json());
+            try {
+                if (action == 's' && !chosen.value("transient", false) && chosen.value("has_hooks", false))
+                    tui::runtime().put(route({"chat", chosen.at("name"), "hooks"}),
+                                       {{"paused", !chosen.value("hooks_paused", false)}});
+                else if (action == 'x' && run.is_object() && run.value("cancellable", false))
+                    tui::runtime().post(route({"runs", run.at("id"), "cancel"}));
+            } catch (const nebula::client::RuntimeError&) {
+                // It ended or was deleted meanwhile; the next refresh shows it.
+            }
         },
         {true, options.initial_query, match_chats});
     if (result.action != '\n' || result.index < 0 || result.index >= int(painted.size()))
@@ -506,16 +500,17 @@ std::string choose_continue_chat() {
         const auto chosen = pick_chat(options);
         if (!chosen)
             return "";
-        const std::string name = chosen->name;
-        const auto location = session_location(name);
-        if (location.known && !location.available) {
-            std::cout << "Cannot open chat: saved directory is missing: " << location.cwd << "\n";
-            continue;
+        const std::string name = chosen->at("name");
+        try {
+            const auto opened = tui::runtime().post(route({"chat", name, "resume"}));
+            if (opened.value("legacy", false))
+                std::cout << "Legacy chat has no reliable directory; using " << opened.value("cwd", "") << "\n";
+            return name;
+        } catch (const nebula::client::RuntimeError& error) {
+            if (error.body.value("error", "") != "directory_missing")
+                throw;
+            std::cout << "Cannot open chat: saved directory is missing: " << error.body.value("cwd", "") << "\n";
         }
-        if (!location.known)
-            std::cout << "Legacy chat has no reliable directory; using " << nebula_workspace_root() << "\n";
-        ensure_session_location(name);
-        return name;
     }
 }
 
@@ -720,9 +715,8 @@ void register_builtin_commands() {
                       [](json& messages, const std::string&, [[maybe_unused]] std::string& history_revision) {
                           messages = json::array();
                           history_revision = "transient";
-                          std::string chat = new_transient_chat_id();
+                          const std::string chat = tui::runtime().post("/chats/transient").at("chat");
                           set_active_chat(chat);
-                          SessionManager::instance().get_or_create(chat);
                           int port = load_config().value("port", 7777);
                           print_banner();
                           print_session_info(chat, messages.size(), port, std::nullopt, load_hooks());
@@ -736,32 +730,15 @@ void register_builtin_commands() {
                               std::cout << "A saved assistant reply is required to fork.\n";
                               return CommandResult::Continue;
                           }
-                          auto ownership = tui::acquire_session_lock(current, [] {
-                              return g_stop.load() || g_cancel.load();
-                          });
-                          if (!ownership.owns_lock())
+                          const auto answer = tui::wait_for_chat("POST", route({"chat", current, "fork"}),
+                                                                 {{"through_message", "latest"}}, interrupted);
+                          if (!answer)
                               return CommandResult::Continue;
-                          const auto snapshot = load_chat_snapshot(current);
-                          size_t point = snapshot.messages.size();
-                          while (point > 0) {
-                              --point;
-                              const auto role = snapshot.messages[point].value("role", "");
-                              if (role == "assistant" || role == "tool_result")
-                                  break;
-                          }
-                          if (snapshot.messages.empty() || (snapshot.messages[point].value("role", "") != "assistant" &&
-                                                            snapshot.messages[point].value("role", "") != "tool_result")) {
-                              std::cout << "No assistant message to fork yet.\n";
+                          if (!answer->contains("chat")) {
+                              std::cout << answer->value("error", "Could not fork the chat.") << "\n";
                               return CommandResult::Continue;
                           }
-                          while (point + 1 < snapshot.messages.size()) {
-                              const auto role = snapshot.messages[point + 1].value("role", "");
-                              if (role != "tool_use" && role != "tool_result")
-                                  break;
-                              ++point;
-                          }
-                          const auto fork = fork_chat(current, point, snapshot.revision);
-                          SessionManager::instance().get_or_create(fork);
+                          const std::string fork = answer->at("chat");
                           set_active_chat(fork);
                           load_command_history(fork, messages, history_revision);
                           std::cout << "Forked '" << current << "' to '" << fork << "'.\n";
@@ -775,11 +752,10 @@ void register_builtin_commands() {
                           const auto picked = pick_chat(options);
                           if (!picked)
                               return CommandResult::Continue;
-                          const ChatEntry& chosen_entry = *picked;
-                          std::string chosen = chosen_entry.name;
-
-                          bool same_chat = chosen_entry.active;
-                          if (!chosen_entry.transient)
+                          const std::string chosen = picked->at("name");
+                          const bool transient = picked->value("transient", false);
+                          const bool same_chat = picked->value("active", false);
+                          if (!transient)
                               load_command_history(chosen, messages, history_revision);
 
                           if (same_chat) {
@@ -790,7 +766,7 @@ void register_builtin_commands() {
 
                           set_active_chat(chosen);
                           tui::discard_pending_hook_renders(chosen);
-                          auto agent = chosen_entry.transient ? std::nullopt : persisted_agent_for_chat(chosen);
+                          auto agent = transient ? std::nullopt : persisted_agent_for_chat(chosen);
                           SessionManager::instance().get_or_create(chosen, agent);
                           if (agent)
                               SessionManager::instance().set_agent(chosen, *agent);
@@ -859,9 +835,11 @@ void register_builtin_commands() {
                               std::cout << "Usage: /delete <name>\n";
                               return CommandResult::Continue;
                           }
-                          terminals::close_chat(args);
-                          drop_session_notices(args);
-                          if (!delete_chat(args)) {
+                          try {
+                              tui::runtime().remove(route({"chat", args}), {{"strict", "true"}});
+                          } catch (const nebula::client::RuntimeError& error) {
+                              if (error.status != 404)
+                                  throw;
                               std::cout << "No chat named '" << args << "'\n";
                               return CommandResult::Continue;
                           }
@@ -876,49 +854,33 @@ void register_builtin_commands() {
 
     register_command({"rename", "Rename the current chat: /rename <title>",
                       [](json& messages, const std::string& args, [[maybe_unused]] std::string& history_revision) {
-                          // The title is what lists show; the chat keeps its key,
-                          // so its terminals, notices and links stay attached.
-                          const std::string title = user_chat_title(args);
-                          if (title.empty()) {
+                          // The title is what lists show; a saved chat keeps its
+                          // key, so its terminals, notices and links stay attached.
+                          if (args.find_first_not_of(" \t") == std::string::npos) {
                               std::cout << "Usage: /rename <title>\n";
                               return CommandResult::Continue;
                           }
-                          std::string current = active_chat();
+                          const std::string current = active_chat();
                           if (current.empty()) {
                               std::cout << "No active chat to rename.\n";
                               return CommandResult::Continue;
                           }
-                          auto ownership = tui::acquire_session_lock(current, [] {
-                              return g_stop.load() || g_cancel.load();
-                          });
-                          if (!ownership.owns_lock())
+                          const bool unsaved = is_transient_chat(current);
+                          const auto answer = tui::wait_for_chat("PUT", route({"chat", current, "title"}),
+                                                                 {{"title", args}, {"publish_transient", unsaved}}, interrupted);
+                          if (!answer)
                               return CommandResult::Continue;
-                          if (is_transient_chat(current)) {
-                              // Saved now, under a key made from the title, as
-                              // automatic naming does.
-                              const std::string base = sanitize_chat_title(title);
-                              std::string key = base;
-                              for (int i = 2; key.empty() || chat_namespace_exists(key); ++i)
-                                  key = (base.empty() ? std::string("chat") : base) + "_" + std::to_string(i);
-                              try {
-                                  nebula::runtime::publish_transient_session(current, key, messages);
-                              } catch (const ChatHistoryConflict&) {
-                                  std::cout << "Could not rename chat.\n";
-                                  return CommandResult::Continue;
-                              }
-                              tui::rename_foreground_events(current, key);
-                              set_active_chat(key);
-                              load_command_history(key, messages, history_revision);
-                              current = key;
-                          }
-                          const auto meta = update_session_meta(current, [&](SessionMeta& value) {
-                              value.display_name = title;
-                          });
-                          if (!meta) {
+                          if (!answer->value("ok", false)) {
                               std::cout << "Could not rename chat.\n";
                               return CommandResult::Continue;
                           }
-                          SessionManager::instance().set_meta(current, *meta);
+                          if (unsaved) {
+                              const std::string key = answer->at("chat");
+                              tui::rename_foreground_events(current, key);
+                              set_active_chat(key);
+                              load_command_history(key, messages, history_revision);
+                          }
+                          const std::string title = answer->at("display_name");
                           std::cout << tui::c(tui::kGray) << "Renamed to '" << title << "'\n" << tui::c(tui::kReset);
                           return CommandResult::Continue;
                       }});

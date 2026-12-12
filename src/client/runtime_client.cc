@@ -3,7 +3,7 @@
 #include "httplib.h"
 
 #include <atomic>
-#include <mutex>
+#include <thread>
 
 using json = nlohmann::json;
 
@@ -99,7 +99,8 @@ bool EventParser::feed(const char* data, std::size_t size, const std::function<b
 struct RuntimeClient::Impl {
     Endpoint endpoint;
 
-    json send(const std::string& method, const std::string& path, const std::string& body, const std::string& type) const {
+    json send(const std::string& method, const std::string& path, const std::string& body, const std::string& type,
+              const std::function<bool()>& stopped = {}) const {
         httplib::Request request;
         request.method = method;
         request.path = path;
@@ -109,7 +110,29 @@ struct RuntimeClient::Impl {
             request.set_header("Content-Type", type);
         }
         // A connection per request keeps concurrent callers independent.
-        const auto response = connection(endpoint)->send(request);
+        const auto client = connection(endpoint);
+        std::atomic<bool> interrupted{false}, answered{false};
+        std::thread watcher;
+        if (stopped) {
+            client->set_read_timeout(std::chrono::hours(24)); // the user decides how long
+            watcher = std::thread([&] {
+                while (!answered && !stopped())
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                if (!answered) {
+                    interrupted = true;
+                    while (!answered) { // the connection may still be opening
+                        client->stop();
+                        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                    }
+                }
+            });
+        }
+        const auto response = client->send(request);
+        answered = true;
+        if (watcher.joinable())
+            watcher.join();
+        if (interrupted && !response)
+            throw RuntimeError(0, "Interrupted");
         if (!response)
             throw RuntimeError(0, "Cannot reach the runtime (" + httplib::to_string(response.error()) + ")");
         if (response->status < 200 || response->status >= 300)
@@ -141,6 +164,10 @@ json RuntimeClient::patch(const std::string& path, const json& body) const {
 }
 json RuntimeClient::remove(const std::string& path, const Query& query) const {
     return impl_->send("DELETE", with_query(path, query), "", "");
+}
+json RuntimeClient::request(const std::string& method, const std::string& path, const json& body,
+                            const std::function<bool()>& stopped) const {
+    return impl_->send(method, path, body.dump(-1, ' ', false, json::error_handler_t::replace), "application/json", stopped);
 }
 json RuntimeClient::upload(const std::string& path, const std::string& bytes, const std::string& content_type) const {
     return impl_->send("POST", path, bytes, content_type);

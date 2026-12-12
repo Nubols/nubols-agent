@@ -640,6 +640,21 @@ bool rename_chat(const std::string& from, const std::string& to) {
 
 // ---- Active chat ----
 
+std::string fork_latest_chat(const std::string& source) {
+    const auto snapshot = load_chat_snapshot(source);
+    auto role = [&](size_t index) {
+        return snapshot.messages[index].value("role", "");
+    };
+    size_t end = snapshot.messages.size();
+    while (end > 0 && role(end - 1) != "assistant" && role(end - 1) != "tool_result")
+        --end;
+    if (end == 0)
+        throw std::invalid_argument("No assistant message to fork yet.");
+    while (end < snapshot.messages.size() && (role(end) == "tool_use" || role(end) == "tool_result"))
+        ++end;
+    return fork_chat(source, end - 1, snapshot.revision);
+}
+
 std::string fork_chat(const std::string& source, size_t through_message, const std::string& expected_revision) {
     if (source.empty() || source == "." || source == ".." || source.find_first_of("/\\") != std::string::npos ||
         source.find('\0') != std::string::npos || is_transient_chat(source))

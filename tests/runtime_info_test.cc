@@ -38,6 +38,7 @@ int main() {
     require(features.at("revision_checked_sends") == true, "revision checked sends are discoverable");
     require(features.at("live_turn_events") == true, "live turn events are discoverable");
     require(features.at("chat_selection") == true, "chat selection is discoverable");
+    require(features.at("chat_navigation") == true, "brief lists, latest forks and strict deletes are discoverable");
     require(features.at("chat_streaming") == "sse", "SSE streaming is discoverable");
     require(features.at("transient_chats") == true, "transient chat publication is discoverable");
     require(features.at("workspace_changes") == true, "workspace change tracking is discoverable");

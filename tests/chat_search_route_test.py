@@ -240,6 +240,12 @@ with tempfile.TemporaryDirectory(prefix='nubols-search-http-') as directory:
             assert not (chats / 'legacy.session').exists()
             assert all('directory_known' not in row for row in request('/chats')[1]['chats'])
             assert request(select + '&scope=bad')[0] == 400
+            assert request(select + '&details=maybe')[0] == 400
+            full = request(select + '&order=recent')[1]
+            brief = request(select + '&order=recent&details=false')[1]
+            assert full['runtime_project'] == brief['runtime_project'] == directory
+            assert [row['name'] for row in brief['chats']] == [row['name'] for row in full['chats']]
+            assert all('sources' in row for row in full['chats']) and not any('sources' in row for row in brief['chats'])
             assert request('/chat/absent/resume', data=b'{}')[0] == 404
             assert request('/chat/missing/resume', data=b'{}')[0] == 409
             assert request('/chat/legacy/resume', False, data=b'{}')[0] == 401
@@ -247,6 +253,19 @@ with tempfile.TemporaryDirectory(prefix='nubols-search-http-') as directory:
             assert status == 200 and resumed == {'chat': 'legacy', 'cwd': directory, 'legacy': True}, resumed
             assert request('/chat/legacy/resume', data=b'{}')[1]['legacy'] is False
             assert (chats / 'legacy.json').read_text() == '[]'
+
+            # Fork through the latest reply; delete can report an unknown chat.
+            latest = json.dumps({'through_message': 'latest'}).encode()
+            assert request('/chat/local/fork', data=latest)[0] == 400
+            assert request('/chat/local/fork', data=b'{"through_message": "newest"}')[0] == 400
+            (chats / 'local.json').write_text(json.dumps([
+                {'role': 'user', 'content': 'one'}, {'role': 'assistant', 'content': 'two'}, {'role': 'user', 'content': 'three'}]))
+            status, fork = request('/chat/local/fork', data=latest)
+            assert status == 201 and fork == {'chat': 'local fork', 'source': 'local'}, fork
+            assert [row['content'] for row in json.loads((chats / 'local fork.json').read_text())] == ['one', 'two']
+            assert request('/chat/local%20fork?strict=true', method='DELETE')[0] == 204
+            assert request('/chat/local%20fork?strict=true', method='DELETE')[0] == 404
+            assert request('/chat/local%20fork', method='DELETE')[0] == 204
 
             print('PASS: authenticated HTTP search, validation, updates and deletion')
         finally:

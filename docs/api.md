@@ -197,6 +197,9 @@ the current transient chat is included. Each saved row includes
 - `scope=project` includes saved chats under the runtime's project and their
   children. Unsaved chats belong to the current project. The default is `all`.
 - `saved=true` excludes unsaved chats.
+- `details=false` (with `features.chat_navigation`) leaves out each row's model,
+  settings sources and directories. It is much cheaper, for a list that
+  refreshes itself.
 - `order=recent` puts recently modified conversations first, keeping children
   grouped with their parent. Otherwise the active conversation comes first.
 
@@ -361,7 +364,8 @@ model.
 
 Cancel any active turn, wait for it to finish, then delete the chat file and
 remove its session. The operation is idempotent and returns `204` even if the
-chat was already removed.
+chat was already removed. With `features.chat_navigation`, `?strict=true`
+returns `404` for an unknown chat instead.
 
 ### `POST /chat/:name/cancel`
 
@@ -927,7 +931,9 @@ folded into an assistant message are included in its end index.
 "history_revision": "<revision>" }` and returns HTTP 201 with `{ "chat":
 "<new session name>", "source": "<original>" }`. It copies session settings,
 recovery state and nested session files while trimming the conversation to the
-chosen reply. Concurrent changes return 409. The source project and chat remain
+chosen reply. With `features.chat_navigation`, `"through_message": "latest"`
+waits for the running turn and forks through the latest reply; it returns 400
+when there is none yet. Concurrent changes return 409. The source project and chat remain
 unchanged; the fork receives an independent provider-routing identity.
 
 To edit the latest user turn, send the normal streaming `POST /chat/:name` with
