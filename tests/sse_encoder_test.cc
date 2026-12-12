@@ -1,5 +1,5 @@
 #include "http/sse_encoder.hpp"
-#include "runtime/execution/event_callbacks.hpp"
+#include "runtime/execution/live_turn.hpp"
 #include <cstdlib>
 #include <iostream>
 
@@ -62,6 +62,36 @@ int main() {
     sizes->push(nested);
     require(sizes->retained_bytes() == nested.dump().size() + 8,
             "replay accounting preserves canonical bytes for nested Unicode and escaped payloads");
+
+    auto mixed = std::make_shared<EventChannel>();
+    auto ordinary = mixed->subscribe();
+    auto live = start_live_turn(mixed, "run", 2);
+    live.on_request_start();
+    live.on_retry(1, 3, "timeout");
+    live.on_tool_output("bash", "t", std::string(1, static_cast<char>(0xcf)));
+    live.on_tool_output("bash", "t", std::string(1, static_cast<char>(0x80)));
+    require(next_chat_frame(*mixed, *ordinary, false, std::chrono::milliseconds(0)) == ": heartbeat\n\n",
+            "filtered details do not close an idle stream");
+    live.on_text("answer");
+    live.on_request_end(false, "answer");
+    end_live_turn(*mixed, "run", {});
+    mixed->push({{"type", "stream_end"}});
+    mixed->finish();
+    require(next_chat_frame(*mixed, *ordinary, false) == sse(json{{"type", "text"}, {"content", "answer"}}),
+            "ordinary reader skips all extra events");
+    require(next_chat_frame(*mixed, *ordinary, false) == "data: [DONE]\n\n", "ordinary reader still sees completion");
+    require(next_chat_frame(*mixed, *ordinary, false).empty(), "ordinary reader sees closure");
+    auto detail_reader = mixed->subscribe();
+    auto detail = [&] {
+        return json::parse(next_chat_frame(*mixed, *detail_reader, true).substr(6));
+    };
+    require(detail().at("run_id") == "run" && detail().at("type") == "request_start", "late reader sees start");
+    require(detail() == json{{"type", "retry"}, {"attempt", 1}, {"total", 3}, {"error", "timeout"}}, "retry details");
+    require(detail().at("content_bytes") == json::array({207}) && detail().at("content_bytes") == json::array({128}),
+            "split Unicode tool output stays lossless");
+    require(detail().at("content") == "answer" && detail().at("has_pending_tools") == false, "normal delta and request end");
+    require(detail().at("status") == "done", "late reader sees completion");
+    require(next_chat_frame(*mixed, *detail_reader, true) == "data: [DONE]\n\n", "live reader sees sentinel");
 
     json local_event;
     auto local = make_event_run_callbacks(nullptr, [&local_event](const SessionEvent& event) {

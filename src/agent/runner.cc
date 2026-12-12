@@ -343,7 +343,9 @@ TurnResult run_turn(TurnRequest turn) {
         // revision before work starts. Scratch/report turns need no writer.
     };
     auto fail = [&](const std::string& code, const std::string& detail) {
-        if (cbs.on_error)
+        if (cbs.on_error_event)
+            cbs.on_error_event(error_display(detail, false), error_display(detail, true));
+        else if (cbs.on_error)
             cbs.on_error(error_display(detail, false));
         else if (cbs.on_text)
             cbs.on_text(error_display(detail, true));

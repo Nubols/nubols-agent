@@ -7,10 +7,10 @@
 #include "runtime/configuration/capabilities.hpp"
 #include "runtime/configuration/configuration.hpp"
 #include "runtime/execution/background_events.hpp"
-#include "runtime/execution/event_callbacks.hpp"
 #include "runtime/execution/event_channel.hpp"
 #include "runtime/execution/hook_order.hpp"
 #include "runtime/execution/hook_sources.hpp"
+#include "runtime/execution/live_turn.hpp"
 #include "runtime/execution/run_service.hpp"
 #include "runtime/execution/session_notices.hpp"
 #include "runtime/execution/steering.hpp"
@@ -439,7 +439,7 @@ void hook_worker_run() {
                 std::string target_chat = ticket.chat_name;
                 BackgroundRunObserver observer;
                 bool should_flush = false;
-                bool run_ok = false;
+                TurnResult outcome;
                 target_chat = resolve_hook_alias(target_chat);
 
                 // Announce the hook before waiting for an in-flight foreground
@@ -575,39 +575,44 @@ void hook_worker_run() {
                 run.adopt_lock(std::move(cguard));
                 run.expect_history_revision(std::move(history.revision));
 
-                if (g_serve_mode && !g_stop) {
-                    auto bus = SessionManager::instance().event_bus(target_chat);
-                    RunCallbacks cbs = make_event_run_callbacks(bus);
-
-                    TurnRequest request = run.prepare(messages, session, run_cancel.get(), std::move(cbs));
+                auto bus = SessionManager::instance().event_bus(target_chat);
+                const bool serving = g_serve_mode && !g_stop;
+                RunCallbacks callbacks;
+                if (serving) {
                     bus->push({{"type", "hook_running"}, {"hook", hook_name}});
-                    run_ok = run.execute(std::move(request)).completed();
-
-                    bus->push({{"type", "hook_end"}, {"hook", hook_name}});
-                    bus->complete_turn();
+                    callbacks = start_live_turn(bus, run.id(), messages.size());
                 } else {
                     // Notices render as a notice line and an ordinary reply, not a hook.
                     observer = observe_background_run(
                         {target_chat, notice_source ? "notice" : "hook", hook_name, notice_source ? notice_message.dump() : content,
                          std::shared_ptr<const std::atomic<bool>>(ticket.state, &ticket.state->retired), nullptr});
-                    auto bus = SessionManager::instance().event_bus(target_chat);
-                    RunCallbacks buffered = make_live_run_callbacks(bus, observer.on_event);
-
-                    TurnRequest request = run.prepare(messages, session, run_cancel.get(), std::move(buffered));
-                    bus->push({{"type", "live_run_start"}, {"run_id", run.id()}, {"history_size", messages.size()}});
-                    run_ok = run.execute(std::move(request)).completed();
-                    should_flush = !g_stop;
+                    callbacks = make_live_run_callbacks(bus, observer.on_event);
                 }
-
-                // Skip save on shutdown to avoid a partial write.
-                if (!g_stop) {
-                    // Established chats already persist explicit setting changes
-                    // through the configuration service. A turn must not flush
-                    // the settings snapshot captured before provider/tool work.
-                    run.save(messages);
+                try {
+                    TurnRequest request = run.prepare(messages, session, run_cancel.get(), std::move(callbacks));
+                    if (!serving)
+                        bus->push({{"type", "live_run_start"}, {"run_id", run.id()}, {"history_size", messages.size()}});
+                    outcome = run.execute(std::move(request));
+                    should_flush = !serving && !g_stop;
+                    // Never flush the settings snapshot captured before provider/tool work.
+                    if (!g_stop)
+                        run.save(messages);
+                } catch (const std::exception& error) {
+                    if (serving) {
+                        end_live_turn(*bus, run.id(), {TurnStatus::Failed, "runtime_exception", error.what()});
+                        bus->push({{"type", "hook_end"}, {"hook", hook_name}});
+                        bus->complete_turn();
+                    }
+                    throw;
                 }
-                SessionManager::instance().event_bus(target_chat)->complete_turn();
-                run.finish(g_stop.load() || run_cancel->load() ? "cancelled" : (run_ok ? "done" : "failed"));
+                if (g_stop || run_cancel->load())
+                    outcome.status = TurnStatus::Cancelled;
+                if (serving) {
+                    end_live_turn(*bus, run.id(), outcome);
+                    bus->push({{"type", "hook_end"}, {"hook", hook_name}});
+                }
+                bus->complete_turn();
+                run.finish(outcome);
                 turn_gate.release();
 
                 if (should_flush) {

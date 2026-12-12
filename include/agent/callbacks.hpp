@@ -19,6 +19,8 @@ struct RunCallbacks {
     std::function<void(int, int, const std::string&)> on_retry;
     std::function<void(bool, const std::string&)> on_request_end;
     std::function<void(const std::string&)> on_error;
+    // Shared streams can have both terminal and Markdown readers.
+    std::function<void(const std::string& plain, const std::string& markdown)> on_error_event;
     std::function<void(const std::string&, const std::string&, const std::string&)> on_tool_output;
     std::function<void(const std::string&)> on_text;
     std::function<void(const std::string&)> on_thinking;

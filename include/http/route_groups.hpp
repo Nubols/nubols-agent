@@ -10,7 +10,7 @@ namespace nebula::http {
 void setup_workspace_routes(httplib::Server& server); // /files/*, /workspace/*
 void setup_auth_routes(httplib::Server& server);      // /auth/*
 // /chat/:name turns, their replay stream and /chat/:name/events.
-void setup_chat_turn_routes(httplib::Server& server, std::shared_ptr<StreamSlots> stream_slots);
+void setup_chat_turn_routes(httplib::Server& server, const std::shared_ptr<StreamSlots>& stream_slots);
 // Stop the chat's running turn, whatever started it (a send, a queued message,
 // a hook, a notice), as Ctrl+C does in the TUI / stop every registered run of
 // the chat and answer its pending questions (delete route).

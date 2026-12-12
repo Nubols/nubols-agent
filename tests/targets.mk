@@ -591,3 +591,8 @@ step_text_history_test: nubols
 test: run_error_history_test
 run_error_history_test: nubols
 	python3 tests/run_error_history_test.py ./nubols
+
+.PHONY: live_turn_events_test
+test: live_turn_events_test
+live_turn_events_test: nubols
+	python3 tests/live_turn_events_test.py ./nubols

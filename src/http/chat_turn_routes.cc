@@ -6,8 +6,8 @@
 #include "http/sse_encoder.hpp"
 #include "remote/provider_discovery.hpp"
 #include "runtime/configuration/configuration.hpp"
-#include "runtime/execution/event_callbacks.hpp"
 #include "runtime/execution/hook_order.hpp"
+#include "runtime/execution/live_turn.hpp"
 #include "runtime/execution/run_service.hpp"
 #include "runtime/execution/run_status_bus.hpp"
 #include "runtime/execution/task_supervisor.hpp"
@@ -131,7 +131,7 @@ static std::shared_ptr<EventChannel> chat_pipe_get(const std::string& name) {
     return it != g_chat_pipes.end() ? it->second : nullptr;
 }
 
-void nebula::http::setup_chat_turn_routes(httplib::Server& svr, std::shared_ptr<StreamSlots> stream_slots) {
+void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::shared_ptr<StreamSlots>& stream_slots) {
     // ── Hook event stream ─────────────────────────────────────────────────────
     //
     // GET /chat/:name/events
@@ -166,8 +166,9 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, std::shared_ptr<
         res.set_header("X-Nubols-Replay-Policy", replay_tail ? "completed-tail" : "active-turn");
         res.set_chunked_content_provider(
             "text/event-stream",
-            [bus, stream_key, slot, reader = bus->subscribe(!replay_tail)](size_t, httplib::DataSink& sink) mutable -> bool {
-                std::string event = sse(bus->pop(*reader, std::chrono::seconds(2)));
+            [bus, stream_key, slot, live = req.get_param_value("detail") == "live",
+             reader = bus->subscribe(!replay_tail)](size_t, httplib::DataSink& sink) mutable -> bool {
+                std::string event = next_chat_frame(*bus, *reader, live);
                 if (event.empty()) {
                     stream_unregister(stream_key, bus);
                     sink.done();
@@ -287,6 +288,7 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, std::shared_ptr<
         bool started = TaskSupervisor::instance().start("http:" + chat_name, [pipe, chat_mtx, chat_name, message, cancel,
                                                                               is_first_turn, replacement_original,
                                                                               replacement_identity]() {
+            std::string live_id;
             try {
                 RunService run(chat_name, "http", "User message", "", cancel);
                 if (!run.acquire_lock_until(
@@ -414,7 +416,8 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, std::shared_ptr<
                 if (is_first_turn)
                     start_http_title_task(chat_name, session, messages);
 
-                RunCallbacks cbs = make_event_run_callbacks(pipe);
+                live_id = run.id();
+                RunCallbacks cbs = start_live_turn(pipe, live_id, messages.size());
                 cbs.on_user_input = [&](const std::string& prompt, const std::vector<std::string>& options) -> int {
                     // The run id lets POST /chat/:name/input address this
                     // prompt. Input requests intentionally have no timeout.
@@ -452,12 +455,15 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, std::shared_ptr<
                         {{"type", "status"}, {"status", "failed"}, {"error_code", outcome.error_code}, {"message", outcome.error}});
                 else if (cancel->load())
                     pipe->push({{"type", "status"}, {"status", "stopped"}});
+                end_live_turn(*pipe, live_id, outcome);
                 pipe->push({{"type", "stream_end"}});
                 pipe->finish();
                 chat_pipe_unregister(chat_name, pipe); // remove before releasing mutex
                 run.finish(outcome);
             } catch (const std::exception& error) {
                 const std::string code = dynamic_cast<const ChatHistoryConflict*>(&error) ? "history_conflict" : "runtime_exception";
+                if (!live_id.empty())
+                    end_live_turn(*pipe, live_id, {TurnStatus::Failed, code, error.what()});
                 pipe->push({{"type", "error"}, {"error_code", code}, {"message", error.what()}});
                 pipe->push({{"type", "status"}, {"status", "failed"}, {"error_code", code}});
                 pipe->push({{"type", "stream_end"}});
@@ -475,8 +481,9 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, std::shared_ptr<
         res.set_header("X-Accel-Buffering", "no");
 
         res.set_chunked_content_provider("text/event-stream",
-                                         [pipe, slot, reader = stream_reader](size_t, httplib::DataSink& sink) mutable -> bool {
-                                             std::string event = sse(pipe->pop(*reader, std::chrono::seconds(2)));
+                                         [pipe, slot, live = req.get_param_value("detail") == "live",
+                                          reader = stream_reader](size_t, httplib::DataSink& sink) mutable -> bool {
+                                             std::string event = next_chat_frame(*pipe, *reader, live);
                                              if (event.empty()) {
                                                  sink.done();
                                                  return true;
@@ -506,8 +513,9 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, std::shared_ptr<
         res.set_header("Cache-Control", "no-cache");
         res.set_header("X-Accel-Buffering", "no");
         res.set_chunked_content_provider("text/event-stream",
-                                         [pipe, slot, reader = pipe->subscribe()](size_t, httplib::DataSink& sink) mutable -> bool {
-                                             std::string event = sse(pipe->pop(*reader, std::chrono::seconds(2)));
+                                         [pipe, slot, live = req.get_param_value("detail") == "live",
+                                          reader = pipe->subscribe()](size_t, httplib::DataSink& sink) mutable -> bool {
+                                             std::string event = next_chat_frame(*pipe, *reader, live);
                                              if (event.empty()) {
                                                  sink.done();
                                                  return true;
