@@ -69,14 +69,16 @@ void stream_terminal(const Target& target, std::size_t offset, const std::shared
             const auto chunk = terminal.read_raw(offset, std::chrono::milliseconds(first ? 0 : 2000));
             std::string frame;
             if (first)
-                frame += "data: " +
-                         json{{"type", "terminal_start"}, {"terminal", terminal.name()}, {"interactive", terminal.interactive()}}.dump() +
-                         "\n\n";
+                frame +=
+                    "data: " +
+                    json{{"type", "terminal_start"}, {"terminal", terminal.name()}, {"interactive", terminal.interactive()}}.dump() +
+                    "\n\n";
             first = false;
             if (!chunk.data.empty())
-                frame += "data: " +
-                         json{{"type", "terminal_output"}, {"offset", chunk.offset}, {"data", util::base64_encode(chunk.data)}}.dump() +
-                         "\n\n";
+                frame +=
+                    "data: " +
+                    json{{"type", "terminal_output"}, {"offset", chunk.offset}, {"data", util::base64_encode(chunk.data)}}.dump() +
+                    "\n\n";
             offset = chunk.offset + chunk.data.size();
             if (chunk.exited) {
                 json end = {{"type", "terminal_exit"}, {"exit_code", terminal.exit_code().value_or(-1)}};

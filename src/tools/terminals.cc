@@ -360,8 +360,8 @@ void Terminal::on_bytes(const char* data, std::size_t size) {
         if (one_shot_) {
             head_.append(data, std::min(size, kHeadBytes + 1 - std::min(head_.size(), kHeadBytes + 1)));
             // The command waits for a slow reader, as it would for a slow screen.
-            while (raw_.size() > kRawReplayBytes && raw_taken_ < raw_base_ + raw_.size() - kRawReplayBytes && !stop_requested_.load() &&
-                   (raw_readers_ > 0 || (!raw_read_ && Clock::now() - started_ < kReaderGrace)))
+            while (raw_.size() > kRawReplayBytes && raw_taken_ < raw_base_ + raw_.size() - kRawReplayBytes &&
+                   !stop_requested_.load() && (raw_readers_ > 0 || (!raw_read_ && Clock::now() - started_ < kReaderGrace)))
                 changed_.wait_for(lock, std::chrono::milliseconds(50));
         }
         raw_.append(data, size);
