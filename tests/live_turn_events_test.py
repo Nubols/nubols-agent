@@ -9,6 +9,8 @@ from nubols_home import write_config
 
 waiting = threading.Event()
 release = threading.Event()
+allow_title = threading.Event()
+allow_title.set()
 
 
 class Provider(http.server.BaseHTTPRequestHandler):
@@ -26,6 +28,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
             self.wfile.flush()
 
         if 'You generate descriptive conversation titles.' in request.get('system', ''):
+            allow_title.wait(12)
             emit('text', content='Live test')
         else:
             last = request['messages'][-1].get('content', '')
@@ -226,9 +229,55 @@ with tempfile.TemporaryDirectory(prefix='nubols-live-') as directory:
         assert json.loads((state / 'chats/First_message_2.session').read_text())['cwd'] == str(folder)
         rejected('/chat/' + key, 404, {'publish_transient': True, 'message': 'expired'})
         assert not (state / 'chats/First_message_3.json').exists()
+        def with_title(prompt):
+            allow_title.clear()
+            with request('/chat/' + draft() + '?title=filename',
+                         {'publish_transient': True, 'message': prompt}) as response:
+                stream = frames(response)
+            name = stream[0]['chat']
+            request_id = next(e['request_id'] for e in stream if e['type'] == 'user_accepted')
+            path = '/chat/' + name + '/title/apply'
+            with request(path, {'request_id': request_id}) as response:
+                assert response.status == 202 and json.load(response)['pending']
+            assert (state / 'chats' / (name + '.json')).exists()
+            return name, request_id
+
+        def resolve(name, request_id):
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                with request('/chat/' + name + '/title/apply', {'request_id': request_id}) as response:
+                    if response.status == 200:
+                        return json.load(response)['chat']
+                    assert response.status == 202
+                time.sleep(.02)
+            raise AssertionError('title not ready')
+
+        name, identity = with_title('Generate a title')
+        allow_title.set()
+        try:
+            resolve(name, 'wrong request')
+            raise AssertionError('applied another request’s title')
+        except urllib.error.HTTPError as error:
+            assert error.code == 409
+        renamed = resolve(name, identity)
+        assert renamed == 'Live_test', renamed
+        assert not (state / 'chats' / (name + '.json')).exists()
+        history = json.loads((state / 'chats/Live_test.json').read_text())
+        assert history[0]['request_id'] == identity and history[-1]['content'] == 'reply', history
+        settings = json.loads((state / 'chats/Live_test.session').read_text())
+        assert len([e for e in settings['llm_request_log'] if e['purpose'] == 'title']) == 1
+        rejected('/chat/Live_test/title/apply', 409, {'request_id': identity})
+        name, identity = with_title('Keep my choice')
+        with request('/chat/' + name + '/title', {'title': 'Chosen title'}, 'PUT'):
+            pass
+        allow_title.set()
+        assert resolve(name, identity) == name
+        assert json.loads((state / 'chats' / (name + '.session')).read_text())['display_name'] == 'Chosen title'
+        print('PASS: delayed filename generation, request binding, usage and explicit title precedence')
         print('PASS: transient release, rename, first message, settings, name collision and concurrent publication')
         print('PASS: live turn details, independent replay, hooks, failure and cancellation')
     finally:
+        allow_title.set()
         release.set()
         process.terminate()
         process.wait(10)

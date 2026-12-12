@@ -133,6 +133,48 @@ static std::shared_ptr<EventChannel> chat_pipe_get(const std::string& name) {
 }
 
 void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::shared_ptr<StreamSlots>& stream_slots) {
+    // A filename change is explicit. Never rename a chat under an active
+    // stream, and never apply a result to another turn with a reused name.
+    svr.Post(R"(/chat/([^/]+)/title/apply)", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        const std::string chat = req.matches[1];
+        const auto body = json::parse(req.body, nullptr, false);
+        if (!body.is_object() || !body.contains("request_id") || !body["request_id"].is_string() ||
+            body["request_id"].get_ref<const std::string&>().empty()) {
+            res.status = 400;
+            return;
+        }
+        if (!chat_exists(chat)) {
+            res.status = 404;
+            return;
+        }
+        auto pending = [&] {
+            res.status = 202;
+            res.set_content(R"({"pending":true})", "application/json");
+        };
+        if (!nebula::runtime::filename_title_ready(chat))
+            return pending();
+        for (const auto& run : RunRegistry::instance().snapshot())
+            if (run.chat_name == chat)
+                return pending();
+        ChatLock guard(chat, [] {
+            return g_stop.load();
+        });
+        if (!guard.owns_lock()) {
+            res.status = 503;
+            return;
+        }
+        const auto key = nebula::runtime::apply_filename_title(chat, body["request_id"].get<std::string>());
+        if (!key) {
+            res.status = 409;
+            res.set_content(R"({"error":"no_matching_title"})", "application/json");
+            return;
+        }
+        if (*key != chat)
+            RunStatusBus::instance().publish({{"type", "chat_renamed"}, {"previous", chat}, {"chat", *key}});
+        res.set_content(json{{"chat", *key}, {"pending", false}}.dump(), "application/json");
+    });
+
     // A snapshot must also work while the active turn owns the chat lock.
     svr.Post(R"(/chat/([^/]+)/commands/inspect)", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
@@ -250,6 +292,7 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::share
             return;
         }
         const bool publish = body.value("publish_transient", false);
+        const bool filename = publish && req.get_param_value("title") == "filename";
         if (publish) {
             // Configure the draft before sending it. Never implicitly recreate
             // an already published key, including on a second concurrent send.
@@ -344,7 +387,7 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::share
         auto cancel = std::make_shared<std::atomic<bool>>(false);
         bool started = TaskSupervisor::instance().start("http:" + chat_name, [pipe, chat_mtx, chat_name, message, cancel,
                                                                               is_first_turn, replacement_original,
-                                                                              replacement_identity, publish]() mutable {
+                                                                              replacement_identity, publish, filename]() mutable {
             std::string live_id;
             try {
                 std::string published_revision;
@@ -461,7 +504,9 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::share
                     messages.push_back({{"role", "user"}, {"content", message}, {"created_at_ms", message_timestamp_ms()}});
                 }
                 publish_user_checkpoint(); // atomic replacement before inference starts
-                if (is_first_turn)
+                if (filename)
+                    nebula::runtime::start_filename_title(session, messages, run.id());
+                else if (is_first_turn)
                     start_http_title_task(chat_name, session, messages);
 
                 live_id = run.id();

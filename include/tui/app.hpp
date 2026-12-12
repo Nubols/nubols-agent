@@ -7,14 +7,12 @@
 #include "hooks/hooks_runner.hpp"
 #include "http/security.hpp"
 #include "json.hpp"
-#include "session/chat_title.hpp"
 #include "tui/queued_input.hpp"
 
 #include "httplib.h"
 
 #include <atomic>
 #include <deque>
-#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -23,14 +21,8 @@
 
 using json = nlohmann::json;
 
-struct PendingChatTitle {
-    std::string chat_name;
-    size_t message_count = 0;
-    std::future<TitleResult> result;
-};
-
 struct AppState {
-    std::vector<PendingChatTitle> pending_titles;
+    std::vector<std::string> pending_titles;
     bool composer_gap_ready = false;
     std::deque<tui::QueuedInput> pending_input;
     int api_port = 7777;

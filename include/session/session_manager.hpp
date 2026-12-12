@@ -21,11 +21,14 @@ using json = nlohmann::json;
 // from the agent definition overriding the base config where specified.
 namespace nebula::runtime {
 struct CapabilityRule;
-}
+struct PendingTitle;
+} // namespace nebula::runtime
 SecurityMode default_security_mode();
 
 struct Session {
     std::string chat_name;
+    // In-memory work follows this session and expires when the session is removed.
+    std::shared_ptr<nebula::runtime::PendingTitle> pending_title;
     std::optional<AgentDef> agent;
     bool default_profile = false;
     std::string provider;
