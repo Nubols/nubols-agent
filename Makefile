@@ -77,6 +77,7 @@ CORE_SRCS = \
     $(SRC_DIR)/runtime/execution/steering.cc \
     $(SRC_DIR)/runtime/execution/hook_order.cc \
     $(SRC_DIR)/runtime/execution/subagent_service.cc \
+    $(SRC_DIR)/runtime/execution/shell_command.cc \
     $(SRC_DIR)/runtime/execution/process_state.cc \
     $(SRC_DIR)/runtime/execution/run_status_bus.cc \
     $(SRC_DIR)/runtime/runtime_info.cc \
@@ -190,6 +191,7 @@ NUBOLS_SRCS = \
     $(SRC_DIR)/http/http_server.cc \
     $(SRC_DIR)/http/configuration_routes.cc \
     $(SRC_DIR)/http/workspace_routes.cc \
+    $(SRC_DIR)/http/terminal_routes.cc \
     $(SRC_DIR)/http/auth_routes.cc \
     $(SRC_DIR)/http/chat_turn_routes.cc \
     $(TUI_CLI_SRCS)

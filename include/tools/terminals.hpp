@@ -41,6 +41,11 @@ struct TerminalSpec {
     std::string workspace_root;
     SecurityMode security_mode = SecurityMode::Default;
     bool notify = true;
+    // One command of the user's own (`!cmd`): not listed, it ends when the
+    // command does, and it keeps the user's pager and terminal type.
+    bool one_shot = false;
+    std::string term = "xterm-256color";
+    unsigned short rows = 40, columns = 160; // wide, so the agent's view rarely wraps
 };
 
 class Terminal : public std::enable_shared_from_this<Terminal> {
@@ -114,12 +119,29 @@ public:
     int add_observer(Observer observer);
     void remove_observer(int id);
     std::string raw_snapshot() const;
+    // The raw bytes from an absolute offset on, waiting up to `timeout` for
+    // some. An offset older than what is kept starts at the oldest byte.
+    struct RawRead {
+        std::string data;
+        std::size_t offset = 0; // of data[0]
+        bool exited = false;    // and `data` holds the last of it
+    };
+    RawRead read_raw(std::size_t from, std::chrono::milliseconds timeout);
+    // While a one-shot command has a reader, or is about to, its output waits
+    // for the reader instead of being dropped.
+    void attach_reader();
+    void detach_reader();
+    // The first 16 KiB a one-shot command printed.
+    std::string head(bool* truncated) const;
 
     // The exit reached the agent: true for the first caller only. Later
     // notices for it are not sent.
     bool claim_report();
     bool notify() const {
         return notify_;
+    }
+    bool one_shot() const {
+        return one_shot_;
     }
 
 private:
@@ -139,6 +161,7 @@ private:
     const long long started_at_ms_;
     const bool interactive_;
     const bool notify_;
+    const bool one_shot_;
     std::atomic<bool> reported_{false};
     std::atomic<bool> stop_requested_{false};
 
@@ -150,6 +173,11 @@ private:
     int exit_code_ = -1;
     Clock::time_point started_ = Clock::now(), ended_{}, last_output_ = Clock::now();
     std::string raw_;           // recent raw bytes for replay
+    std::size_t raw_base_ = 0;  // absolute offset of raw_[0]
+    std::size_t raw_taken_ = 0; // a one-shot command's reader has everything before this
+    int raw_readers_ = 0;
+    bool raw_read_ = false; // a reader came
+    std::string head_;
     std::string text_;          // recent cleaned text
     std::size_t text_base_ = 0; // absolute offset of text_[0]
     std::size_t read_cursor_ = 0;

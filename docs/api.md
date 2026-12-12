@@ -101,6 +101,7 @@ available in the running runtime.
     "live_turn_events":true,
     "structured_commands":true,
     "session_cwd":true,
+    "terminal_streams":true,
     "transient_chats":true,
     "user_subagents":true,
     "workspace_changes":true,
@@ -531,6 +532,32 @@ Pause or resume hooks for a chat.
 ```json
 {"paused": true}
 ```
+
+### Terminals and shell commands
+
+`GET /chat/:name/terminals` lists a chat's terminals and
+`POST /chat/:name/terminals/:terminal/stop` stops one. With
+`features.terminal_streams`, a client can also open and use them:
+
+- `POST /chat/:name/terminals` with optional `name`, `command`, `rows` and
+  `columns` opens a terminal in the chat's folder and security mode. Returns 201
+  with its `terminal` name. A name in use by a running terminal returns 409.
+- `POST /chat/:name/shell` with `command` and optional `rows`, `columns` and
+  `term` runs one command, like `!command` in the TUI. When it ends, the command
+  and the start of its output join the chat's history; no turn starts. Returns
+  201 with a `terminal` id for the routes below and a `run_id` that
+  `POST /runs/:id/cancel` accepts. Returns 409 while the chat is busy.
+- `GET .../terminals/:terminal/stream` is an SSE stream of raw output. It starts
+  with `terminal_start`, then sends `terminal_output` events with base64 `data`
+  and the byte `offset` of their first byte, then `terminal_exit` with
+  `exit_code` and `[DONE]`. To resume, pass `?offset=` one past the last byte
+  received. The runtime keeps about the last 256 KiB; a later first offset means
+  some output is gone. A shell command's exit event also has `output`,
+  `cancelled` and the new `history_revision`.
+- `POST .../terminals/:terminal/input` sends base64 `data` as keyboard input.
+- `POST .../terminals/:terminal/size` takes `rows` and `columns`.
+
+Output and input are base64 because terminal bytes are not always valid text.
 
 ### `POST /chat/:name/subagents`
 

@@ -418,8 +418,8 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::share
                     if (!SessionManager::instance().get(chat_name))
                         throw ChatHistoryConflict();
                     const auto key = local_chat_title(message);
-                    const auto initial =
-                        json::array({{{"role", "user"}, {"content", message}, {"created_at_ms", message_timestamp_ms()}}});
+                    auto initial = load_chat(chat_name);
+                    initial.push_back({{"role", "user"}, {"content", message}, {"created_at_ms", message_timestamp_ms()}});
                     published_revision = nebula::runtime::publish_transient_session(chat_name, key, initial);
                     chat_name = key;
                     chat_mtx = chat_mutex(chat_name);

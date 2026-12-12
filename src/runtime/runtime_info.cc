@@ -58,6 +58,7 @@ json capabilities_json() {
                      {"session_cwd", true},
                      {"structured_commands", true},
                      {"system_prompt_transparency", true},
+                     {"terminal_streams", true},
                      {"transient_chats", true},
                      {"user_subagents", true},
                      {"workspace_changes", true},

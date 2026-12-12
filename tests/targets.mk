@@ -448,6 +448,11 @@ user_subagent_route_test: nubols
 	python3 tests/user_subagent_route_test.py ./nubols
 test: user_subagent_route_test
 
+.PHONY: terminal_stream_test
+terminal_stream_test: nubols
+	python3 tests/terminal_stream_test.py ./nubols
+test: terminal_stream_test
+
 .PHONY: cross_process_turn_test
 test: cross_process_turn_test
 cross_process_turn_test: nubols
