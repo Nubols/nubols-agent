@@ -18,7 +18,6 @@
 #include "runtime/harness_messages.hpp"
 #include "session/session.hpp"
 #include "session/session_manager.hpp"
-#include "tools/terminals.hpp"
 
 #include <algorithm>
 #include <condition_variable>
@@ -536,21 +535,15 @@ void hook_worker_run() {
                 if (!queued_message && offer_foreground_event(target_chat, messages.back()))
                     return;
                 if (is_transient_chat(target_chat)) {
-                    const auto transient_session = RunService::acquire_session(target_chat);
                     std::string named_chat;
                     while (true) {
                         named_chat = derive_chat_name(messages);
                         try {
-                            history.revision = create_chat_snapshot(
-                                named_chat, messages, nebula::runtime::initial_session_settings(transient_session), target_chat);
+                            history.revision = nebula::runtime::publish_transient_session(target_chat, named_chat, messages);
                             break;
                         } catch (const ChatHistoryConflict&) {
                         }
                     }
-                    SessionManager::instance().rename(target_chat, named_chat);
-                    terminals::rename_chat(target_chat, named_chat);
-                    rename_session_notices(target_chat, named_chat);
-                    discard_transient_session_state(target_chat);
                     if (active_chat() == target_chat)
                         set_active_chat(named_chat);
                     alias_hook_chat(target_chat, named_chat, ticket.state);

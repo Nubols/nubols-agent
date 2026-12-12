@@ -12,6 +12,10 @@ namespace nebula::runtime {
 // Serialize only initial runtime state; callers publish it with new-chat history.
 nlohmann::json initial_session_settings(const Session& session);
 
+// Publish the initial transcript and settings together. The caller chooses a
+// collision-free key, owns the transient chat and handles any naming conflict.
+std::string publish_transient_session(const std::string& from, const std::string& to, const nlohmann::json& messages);
+
 // Internal model selectors already resolve/validate provider catalog entries.
 // This mutation preserves independently edited effort and other settings.
 void configure_capability_selection(const std::string& chat, const std::string& kind,

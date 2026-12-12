@@ -943,17 +943,12 @@ void register_builtin_commands() {
                               for (int i = 2; key.empty() || chat_namespace_exists(key); ++i)
                                   key = (base.empty() ? std::string("chat") : base) + "_" + std::to_string(i);
                               try {
-                                  const auto initial = SessionManager::instance().get_or_create(current);
-                                  create_chat_snapshot(key, messages, nebula::runtime::initial_session_settings(initial), current);
+                                  nebula::runtime::publish_transient_session(current, key, messages);
                               } catch (const ChatHistoryConflict&) {
                                   std::cout << "Could not rename chat.\n";
                                   return CommandResult::Continue;
                               }
-                              SessionManager::instance().rename(current, key);
-                              terminals::rename_chat(current, key);
-                              rename_session_notices(current, key);
                               tui::rename_foreground_events(current, key);
-                              discard_transient_session_state(current);
                               set_active_chat(key);
                               load_command_history(key, messages, history_revision);
                               current = key;

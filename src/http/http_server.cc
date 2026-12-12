@@ -334,11 +334,37 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         res.set_content(json{{"ok", true}, {"paused", paused}}.dump(), "application/json");
     });
 
+    // A client owns its selection. Creating a draft does not switch the
+    // runtime's active chat or write a transcript.
+    svr.Post("/chats/transient", [](const httplib::Request&, httplib::Response& res) {
+        set_cors(res);
+        const auto key = new_transient_chat_id();
+        SessionManager::instance().get_or_create(key);
+        res.status = 201;
+        res.set_content(json{{"chat", key}, {"transient", true}, {"history_revision", "transient"}}.dump(), "application/json");
+    });
+
+    svr.Delete(R"(/chat/([^/]+)/transient)", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        const std::string key = req.matches[1];
+        if (!is_transient_chat(key)) {
+            res.status = 400;
+            return;
+        }
+        ChatLock guard(key);
+        auto& sessions = SessionManager::instance();
+        if (!sessions.get(key)) {
+            res.status = 404;
+            return;
+        }
+        res.status = sessions.release_unused_transient(key) ? 204 : 409;
+    });
+
     // PUT /chat/:name/title  Body: {"title": "..."}
     // The user's title for the chat. Its key (and URL) stays the same.
     svr.Put(R"(/chat/([^/]+)/title)", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
-        const std::string chat_name = req.matches[1];
+        std::string chat_name = req.matches[1];
         const json body = json::parse(req.body, nullptr, false);
         if (!body.is_object() || !body.contains("title") || !body["title"].is_string()) {
             res.status = 400;
@@ -351,6 +377,30 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
             res.set_content("the title is empty", "text/plain");
             return;
         }
+        if (body.contains("publish_transient") && !body["publish_transient"].is_boolean()) {
+            res.status = 400;
+            return;
+        }
+        const bool publish = body.value("publish_transient", false);
+        if (publish) {
+            if (!is_transient_chat(chat_name)) {
+                res.status = 400;
+                return;
+            }
+            ChatLock guard(chat_name);
+            if (!SessionManager::instance().get(chat_name)) {
+                res.status = 404;
+                return;
+            }
+            const auto key = sanitize_chat_title(title);
+            try {
+                nebula::runtime::publish_transient_session(chat_name, key, json::array());
+            } catch (const ChatHistoryConflict&) {
+                res.status = 409;
+                return;
+            }
+            chat_name = key;
+        }
         const auto meta = update_session_meta(chat_name, [&](SessionMeta& current) {
             current.display_name = title;
         });
@@ -361,7 +411,10 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         }
         SessionManager::instance().set_meta(chat_name, *meta);
         RunStatusBus::instance().publish({{"type", "chat_title"}, {"chat", chat_name}, {"display_name", title}});
-        res.set_content(json{{"ok", true}, {"display_name", title}}.dump(), "application/json");
+        json result = {{"ok", true}, {"display_name", title}};
+        if (publish)
+            result["chat"] = chat_name;
+        res.set_content(result.dump(), "application/json");
     });
 
     // PUT /chat/:name/pin  Body: {"pinned": true|false}
@@ -440,7 +493,7 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
             res.set_content(json{{"ok", false}, {"error", change.error}}.dump(), "application/json");
             return;
         }
-        if (change.previous != change.resolved) {
+        if (!is_transient_chat(chat_name) && change.previous != change.resolved) {
             update_chat(chat_name, [&](json& messages) {
                 if (!messages.empty())
                     append_session_cwd_event(messages, change.previous, change.resolved);

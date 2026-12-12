@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Compare default and detailed active replay, terminal states and hook replay."""
+import concurrent.futures
+import urllib.error
 import http.server, json, os, socket, subprocess, sys, tempfile, threading, time, urllib.request
 from pathlib import Path
 from nubols_home import write_config
@@ -159,6 +161,72 @@ with tempfile.TemporaryDirectory(prefix='nubols-live-') as directory:
             cancelled = frames(stream)
         check_run(cancelled, 'cancelled')
         assert any(e['type'] == 'status' and e['status'] == 'stopped' for e in cancelled), cancelled
+        def draft():
+            with request('/chats/transient', {}) as response:
+                assert response.status == 201
+                value = json.load(response)
+            assert value['transient'] and value['history_revision'] == 'transient'
+            key = value['chat']
+            assert not (state / 'chats' / (key + '.json')).exists()
+            return key
+
+        def rejected(path, status, data=None, method=None):
+            try:
+                with request(path, data, method):
+                    raise AssertionError(('unexpected success', path))
+            except urllib.error.HTTPError as error:
+                assert error.code == status, (path, error.code)
+
+        unused = draft()
+        with request('/chat/' + unused + '/transient', method='DELETE') as response:
+            assert response.status == 204
+        rejected('/chat/default/transient', 400, method='DELETE')
+        rejected('/chat/' + unused, 404, {'publish_transient': True, 'message': 'expired'})
+
+        named = draft()
+        with request('/chat/' + named + '/title', {'publish_transient': True, 'title': 'First message'}, 'PUT') as response:
+            result = json.load(response)
+            assert result['chat'] == 'First_message' and result['display_name'] == 'First message', result
+        assert json.loads((state / 'chats/First_message.json').read_text()) == []
+
+        key = draft()
+        with request('/chats?view=selection&current=' + key) as response:
+            selected = json.load(response)['chats'][0]
+            assert selected['chat'] == key and selected['active'] and not selected['saved'], selected
+        folder = root / 'nested'
+        folder.mkdir()
+        with request('/chat/' + key + '/cwd', {'path': str(folder)}, 'PUT'):
+            pass
+        assert not any((state / 'chats').glob(key + '.*'))
+        rejected('/chat/' + key, 400, {'publish_transient': True, 'message': 'reject', 'replace_last_user': 'old'})
+        ready = threading.Barrier(2)
+
+        def publish():
+            ready.wait(timeout=5)
+            try:
+                with request('/chat/' + key + '?detail=live',
+                             {'publish_transient': True, 'message': 'First message'}) as response:
+                    events = frames(response)
+            except urllib.error.HTTPError as error:
+                assert error.code == 404, error
+                return None
+            if events[0]['type'] == 'error':
+                assert events[0]['error_code'] == 'history_conflict', events
+                return None
+            assert events[0]['type'] == 'chat_published', events
+            check_run(events, 'done')
+            return events[0]['chat']
+
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            jobs = [pool.submit(publish) for _ in range(2)]
+            results = [job.result() for job in jobs]
+        assert results.count(None) == 1 and 'First_message_2' in results, results
+        saved = json.loads((state / 'chats/First_message_2.json').read_text())
+        assert [m['content'] for m in saved if m['role'] == 'user'] == ['First message'], saved
+        assert json.loads((state / 'chats/First_message_2.session').read_text())['cwd'] == str(folder)
+        rejected('/chat/' + key, 404, {'publish_transient': True, 'message': 'expired'})
+        assert not (state / 'chats/First_message_3.json').exists()
+        print('PASS: transient release, rename, first message, settings, name collision and concurrent publication')
         print('PASS: live turn details, independent replay, hooks, failure and cancellation')
     finally:
         release.set()
