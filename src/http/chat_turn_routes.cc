@@ -8,6 +8,7 @@
 #include "runtime/configuration/configuration.hpp"
 #include "runtime/execution/hook_order.hpp"
 #include "runtime/execution/live_turn.hpp"
+#include "runtime/execution/run_context.hpp"
 #include "runtime/execution/run_service.hpp"
 #include "runtime/execution/run_status_bus.hpp"
 #include "runtime/execution/task_supervisor.hpp"
@@ -132,6 +133,39 @@ static std::shared_ptr<EventChannel> chat_pipe_get(const std::string& name) {
 }
 
 void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::shared_ptr<StreamSlots>& stream_slots) {
+    // A snapshot must also work while the active turn owns the chat lock.
+    svr.Post(R"(/chat/([^/]+)/commands/inspect)", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        const std::string chat = req.matches[1];
+        const json body = json::parse(req.body, nullptr, false);
+        if (!body.is_object() || !body.contains("message") || !body["message"].is_string()) {
+            res.status = 400;
+            res.set_content("missing string 'message'", "text/plain");
+            return;
+        }
+        if (!chat_exists(chat) && !(is_transient_chat(chat) && SessionManager::instance().get(chat))) {
+            res.status = 404;
+            res.set_content("chat not found", "text/plain");
+            return;
+        }
+        const auto session = RunService::acquire_session(chat);
+        RunContext context;
+        context.session_name = chat;
+        context.working_directory = session.cwd;
+        RunContextScope scope(std::move(context));
+        const std::string line = body.at("message");
+        const auto result = nebula::runtime::inspect_session_command(chat, line);
+        if (!result) {
+            res.status = 400;
+            res.set_content("expected a read-only built-in command", "text/plain");
+            return;
+        }
+        std::string name;
+        std::istringstream(line.substr(1)) >> name;
+        res.set_header("Cache-Control", "no-store");
+        res.set_content(http_command_result(*result, chat, name).dump(), "application/json");
+    });
+
     // ── Hook event stream ─────────────────────────────────────────────────────
     //
     // GET /chat/:name/events
@@ -365,32 +399,12 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::share
                         } else {
                             if (manual_compact)
                                 pipe->push({{"type", "compaction_end"}});
-                            std::string text = http_command_text(result, chat_name);
-                            if (text.empty())
-                                text = "Command completed.";
-                            const std::string format = command_name == "context"                                          ? "context"
-                                                       : command_name == "help"                                           ? "help"
-                                                       : command_name == "usage" && result.data.contains("daily")         ? "usage"
-                                                       : command_name == "config" && result.data.contains("auto_compact") ? "config"
-                                                                                                                          : "text";
-                            const json data = result.data;
-                            if (format == "context")
-                                text = "Context snapshot";
-                            if (format == "help")
-                                text = "Command catalog";
-                            if (format == "usage")
-                                text = "Usage snapshot";
-                            if (format == "config")
-                                text = "Configuration snapshot";
-                            json entry = {{"role", "command"}, {"command", command_name},
-                                          {"format", format},  {"content", text},
-                                          {"data", data},      {"created_at_ms", message_timestamp_ms()}};
-                            messages.push_back(entry);
-                            pipe->push({{"type", "command_result"},
-                                        {"command", command_name},
-                                        {"format", format},
-                                        {"content", text},
-                                        {"data", data}});
+                            json entry = http_command_result(result, chat_name, command_name);
+                            pipe->push(entry);
+                            entry.erase("type");
+                            entry["role"] = "command";
+                            entry["created_at_ms"] = message_timestamp_ms();
+                            messages.push_back(std::move(entry));
                         }
                         publish_user_checkpoint();
                         pipe->push({{"type", "stream_end"}});
@@ -400,11 +414,7 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::share
                         return;
                     }
                     if (result.data.contains("execution"))
-                        pipe->push({{"type", "command_result"},
-                                    {"command", command_name},
-                                    {"format", "text"},
-                                    {"content", http_command_text(result, chat_name)},
-                                    {"data", result.data}});
+                        pipe->push(http_command_result(result, chat_name, command_name));
                     command_runs_agent = result.run_agent;
                     if (result.run_agent)
                         messages.push_back({{"role", "user"}, {"content", result.user_message}});

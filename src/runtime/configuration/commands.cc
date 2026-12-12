@@ -167,8 +167,8 @@ std::string expand_command_template(const std::string& prompt, const std::string
     return output;
 }
 
-CommandOutcome dispatch_session_command(const std::string& chat, const std::string& line, json& messages, std::atomic<bool>* stop_flag,
-                                        std::function<bool()> cancel_poll) {
+static std::optional<CommandOutcome> dispatch(const std::string& chat, const std::string& line, json& messages,
+                                              std::atomic<bool>* stop_flag, std::function<bool()> cancel_poll, bool inspect) {
     CommandOutcome result;
     auto text = [&](const std::string& value) {
         result.output.push_back({"text", value, {}});
@@ -182,6 +182,13 @@ CommandOutcome dispatch_session_command(const std::string& chat, const std::stri
     std::getline(input >> std::ws, args);
     const auto session = SessionManager::instance().get(chat);
     const auto external = all_ext_commands(session ? session->cwd : "");
+    if (inspect) {
+        const bool snapshot =
+            name == "usage" || (args.empty() && (name == "context" || name == "help" || name == "config" || name == "cwd" ||
+                                                 name == "commands" || name == "rules" || name == "agent" || name == "agents"));
+        if (!snapshot || external.count(name))
+            return std::nullopt;
+    }
     if (auto it = external.find(name); it != external.end()) {
         const ExtCommand& command = it->second;
         const std::string cwd = session ? session->cwd : capability_cwd();
@@ -502,5 +509,17 @@ CommandOutcome dispatch_session_command(const std::string& chat, const std::stri
     else
         text("Unknown command: /" + name + "  (try /help)\n");
     return result;
+}
+
+std::optional<CommandOutcome> inspect_session_command(const std::string& chat, const std::string& line) {
+    if (line.empty() || line.front() != '/' || line.find_first_of("\r\n") != std::string::npos)
+        return std::nullopt;
+    json messages = json::array();
+    return dispatch(chat, line, messages, nullptr, {}, true);
+}
+
+CommandOutcome dispatch_session_command(const std::string& chat, const std::string& line, json& messages, std::atomic<bool>* stop_flag,
+                                        std::function<bool()> cancel_poll) {
+    return dispatch(chat, line, messages, stop_flag, std::move(cancel_poll), false).value();
 }
 } // namespace nebula::runtime

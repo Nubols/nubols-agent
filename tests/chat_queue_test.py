@@ -95,6 +95,13 @@ with tempfile.TemporaryDirectory(prefix='nubols-queue-') as directory:
         turn = threading.Thread(target=slow_turn); turn.start()
         wait(lambda: 'slow turn' in asked, ('the slow turn starts', asked))
 
+        # A read-only snapshot must be available while the active turn still
+        # has the chat mutex. It must not start a second request or join the queue.
+        with request('/chat/default/commands/inspect', {'message': '/context'}) as response:
+            snapshot = json.load(response)
+            assert snapshot['format'] == 'context' and snapshot['data']['messages'] > 0
+            assert turn.is_alive() and asked == ['slow turn'], asked
+
         def queue(text):
             with request('/chat/default/queue', {'message': text}) as response:
                 return json.load(response)['id']

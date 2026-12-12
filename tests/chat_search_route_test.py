@@ -115,6 +115,30 @@ with tempfile.TemporaryDirectory(prefix='nubols-search-http-') as directory:
             assert [item['role'] for item in stored] == ['user', 'command']
             assert stored[0]['content'] == '/cwd'
             assert stored[0]['command_input'] is True
+            cwd_event = next(json.loads(line[6:]) for line in command_output.splitlines()
+                             if line.startswith('data: {') and 'command_result' in line)
+            assert cwd_event['output'] == stored[1]['output']
+            assert cwd_event['output'][0] == {'kind': 'field', 'label': 'Directory', 'values': [directory]}, cwd_event
+
+            def inspect(message, chat='web-command', authenticated=True):
+                return request('/chat/' + chat + '/commands/inspect', authenticated,
+                               json.dumps({'message': message}).encode())
+
+            original = (chats / 'web-command.json').read_bytes()
+            status, snapshot = inspect('/context')
+            assert status == 200 and snapshot['data']['messages'] == 2, snapshot
+            assert snapshot['output'] == [{'kind': 'context', 'label': '', 'values': []}]
+            assert inspect('/cwd') == (200, cwd_event)
+            assert inspect('/usage 2d')[1]['data']['days'] == 2
+            assert inspect('/config')[1]['data']['hooks']
+            assert inspect('/help', authenticated=False)[0] == 401
+            assert inspect('/help', chat='missing')[0] == 404
+            assert not (chats / 'missing.json').exists()
+            for rejected in [None, 42, '', 'help', '/cwd /tmp', '/config hooks off', '/safe *', '/compact',
+                             '/agent default', '/unknown', '/help\n/cwd']:
+                assert inspect(rejected)[0] == 400, rejected
+            assert inspect('/config')[1]['data']['hooks']
+            assert (chats / 'web-command.json').read_bytes() == original
             context_output = command('web-command', '/context')
             context_event = next(json.loads(line[6:]) for line in context_output.splitlines()
                                  if line.startswith('data: {') and 'command_result' in line)
@@ -126,6 +150,9 @@ with tempfile.TemporaryDirectory(prefix='nubols-search-http-') as directory:
             help_event = next(json.loads(line[6:]) for line in help_output.splitlines()
                               if line.startswith('data: {') and 'command_result' in line)
             assert help_event['format'] == 'help'
+            assert help_event['output'][0] == {'kind': 'heading', 'label': 'Commands:', 'values': []}
+            assert any(o['kind'] == 'list' and o['label'] == 'cwd' and o['values'] for o in help_event['output'])
+            assert inspect('/help') == (200, help_event)
             assert any(item['name'] == 'context' for item in help_event['data']['commands'])
             for text, kind, check in [
                 ('/usage 30d', 'usage', lambda data: data['days'] == 30 and len(data['daily']) == 30 and not data['costs']),
@@ -143,6 +170,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-search-http-') as directory:
             invalid_event = next(json.loads(line[6:]) for line in invalid_usage.splitlines()
                                  if line.startswith('data: {') and 'command_result' in line)
             assert invalid_event['format'] == 'text' and 'Usage: /usage' in invalid_event['content']
+            assert invalid_event['output'] == [{'kind': 'text', 'label': invalid_event['content'], 'values': []}]
             assert request('/files/upload?name=cv.pdf', False, b'pdf')[0] == 401
             assert request('/files/upload?name=..%2Fescape', data=b'bad')[0] == 400
             status, upload = request('/files/upload?name=cv.pdf', data=b'%PDF-example')

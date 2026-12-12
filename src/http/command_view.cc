@@ -2,7 +2,7 @@
 #include "session/session_explain.hpp"
 #include <iomanip>
 #include <sstream>
-std::string http_command_text(const nebula::runtime::CommandOutcome& result, const std::string& chat) {
+static std::string http_command_text(const nebula::runtime::CommandOutcome& result, const std::string& chat) {
     std::ostringstream output;
     for (const auto& item : result.output) {
         if (item.kind == "field") {
@@ -24,4 +24,31 @@ std::string http_command_text(const nebula::runtime::CommandOutcome& result, con
             output << item.label;
     }
     return output.str();
+}
+
+nlohmann::json http_command_result(const nebula::runtime::CommandOutcome& result, const std::string& chat, const std::string& name) {
+    std::string text = http_command_text(result, chat);
+    std::string format = "text";
+    if (!result.run_agent) {
+        if (text.empty())
+            text = "Command completed.";
+        if (name == "context") {
+            format = "context";
+            text = "Context snapshot";
+        } else if (name == "help") {
+            format = "help";
+            text = "Command catalog";
+        } else if (name == "usage" && result.data.contains("daily")) {
+            format = "usage";
+            text = "Usage snapshot";
+        } else if (name == "config" && result.data.contains("auto_compact")) {
+            format = "config";
+            text = "Configuration snapshot";
+        }
+    }
+    auto output = nlohmann::json::array();
+    for (const auto& item : result.output)
+        output.push_back({{"kind", item.kind}, {"label", item.label}, {"values", item.values}});
+    return {{"type", "command_result"}, {"command", name},     {"format", format},
+            {"content", text},          {"data", result.data}, {"output", std::move(output)}};
 }
