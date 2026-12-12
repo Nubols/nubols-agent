@@ -12,7 +12,11 @@ bool foreground_event_waiting(const std::string& chat);
 // The idle prompt's callback: shows background output and ends the prompt
 // (keeping the draft) when an event is waiting for the open chat.
 void idle_prompt(linenoiseState* editor);
-void install_background_view(bool terminal_runs);
+// Anything but the list of runs that the runtime tells its terminal: hooks for
+// the open chat, work in the background, diagnostics. Called from one thread.
+void show_background_event(const nlohmann::json& event);
+// A diagnostic as one line of text.
+std::string diagnostic_line(const nlohmann::json& event);
 void set_background_conversation_screen(bool enabled);
 void bg_print(const std::string& message);
 void flush_background_messages(linenoiseState* editor);

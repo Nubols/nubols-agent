@@ -104,7 +104,9 @@ with tempfile.TemporaryDirectory(prefix='nubols-cross-process-turn-') as directo
             deadline = time.monotonic() + 5
             waiting = False
             while time.monotonic() < deadline:
-                for descriptor in Path(f'/proc/{pid}/fd').glob('*'):
+                # The TUI's runtime, a child process, waits for the turn.
+                children = Path(f'/proc/{pid}/task/{pid}/children').read_text().split()
+                for descriptor in (fd for child in children for fd in Path(f'/proc/{child}/fd').glob('*')):
                     try:
                         if os.readlink(descriptor) == str(state/'chats/.shared.turn.lock'): waiting = True
                     except OSError: pass

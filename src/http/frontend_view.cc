@@ -7,6 +7,8 @@
 #include "remote/claude_cli_source.hpp"
 #include "remote/model_catalog.hpp"
 #include "remote/model_registry.hpp"
+#include "runtime/configuration/configuration.hpp"
+#include "runtime/execution/run_context.hpp"
 #include "session/chat_title.hpp"
 #include "session/session.hpp"
 #include "session/session_explain.hpp"
@@ -123,6 +125,11 @@ json hooks_json(const std::optional<AgentDef>& agent) {
 } // namespace
 
 json frontend_chat_json(const std::string& chat, const std::string& profile, bool every_server) {
+    // The chat's own project decides its MCP servers and hooks.
+    RunContext context;
+    context.session_name = chat;
+    context.working_directory = load_session_cwd(chat);
+    RunContextScope scope(std::move(context));
     const auto config = load_config();
     const auto explanation = explain_session(chat);
     const bool saved = !chat.empty() && !is_transient_chat(chat);
@@ -145,6 +152,12 @@ json frontend_chat_json(const std::string& chat, const std::string& profile, boo
         model = *agent->model;
     const std::string effort =
         explanation.reasoning_effort.value.empty() ? config.value("reasoning_effort", "medium") : explanation.reasoning_effort.value;
+    const std::string chosen_effort = chat.empty() ? "" : load_session_runtime(chat).value("reasoning_effort", "");
+    std::string inherited_effort = nebula::runtime::configuration_defaults().value("reasoning_effort", "medium");
+    if (auto inherited = session) {
+        inherited->reasoning_effort.clear();
+        inherited_effort = inherited->effective_reasoning_effort();
+    }
     const auto meta = saved ? load_session_meta(chat) : SessionMeta{};
     auto setting = [&](const char* name, const std::optional<bool>& chosen) {
         return chosen.value_or(config.value(name, false));
@@ -155,9 +168,11 @@ json frontend_chat_json(const std::string& chat, const std::string& profile, boo
             {"kind", meta.kind},
             {"parent_chat", meta.parent_chat},
             {"agent", agent ? json(agent->name) : json(nullptr)},
+            {"default_profile", session && session->default_profile},
             {"model", model},
             {"model_title", model_title(model)},
             {"reasoning_effort", capitalized(effort)},
+            {"effort", {{"chosen", chosen_effort}, {"inherited", inherited_effort}}},
             {"security_mode", explanation.security_mode},
             {"security_mode_title", capitalized(explanation.security_mode)},
             {"sandbox_supported", nebula::platform::sandbox_supported()},

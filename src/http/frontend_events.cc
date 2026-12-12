@@ -43,8 +43,9 @@ BackgroundRunObserver observe(const BackgroundRunInfo& info) {
     observer.on_event = [id](const SessionEvent& event) {
         publish({{"type", "background_event"}, {"id", id}, {"event", event.snapshot()}});
     };
-    observer.on_complete = [id] {
-        publish({{"type", "background_end"}, {"id", id}});
+    observer.on_complete = [id, retired = info.retired] {
+        if (!retired || !retired->load())
+            publish({{"type", "background_end"}, {"id", id}});
     };
     return observer;
 }

@@ -1,11 +1,10 @@
 #include "tui/transcript.hpp"
 #include "linenoise.h"
-#include "runtime/execution/event_channel.hpp"
 
-#include "runtime/input_images.hpp"
-#include "tools/presentation.hpp"
 #include "tui/colors.hpp"
 #include "tui/markdown.hpp"
+#include "util/attached_files.hpp"
+#include "util/tool_display.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -450,8 +449,8 @@ static void render_list_files(const json& args, const json& result) {
 }
 
 void render_user_message(const std::string& text) {
-    std::cout << c(kPrompt) << "> " << c(kReset) << c(kUser) << compact_preview(nebula::runtime::visible_input(text), 220) << c(kReset)
-              << "\n";
+    std::cout << c(kPrompt) << "> " << c(kReset) << c(kUser) << compact_preview(nebula::util::without_attached_files(text), 220)
+              << c(kReset) << "\n";
 }
 
 void render_assistant_message(const std::string& text) {
@@ -721,16 +720,7 @@ void render_recent_messages(const json& messages, std::size_t count, bool full_u
 
 namespace tui {
 
-void buffer_run_event(BufferedRunOutput& output, const SessionEvent& record) {
-    if (record.kind() == SessionEvent::Kind::Text) {
-        output.text += record.text();
-        return;
-    }
-    if (record.kind() == SessionEvent::Kind::Thinking) {
-        output.thinking += record.text();
-        return;
-    }
-    const auto& event = record.data();
+void buffer_run_event(BufferedRunOutput& output, const json& event) {
     const auto type = event.value("type", "");
     if (type == "text")
         output.text += event.value("content", "");

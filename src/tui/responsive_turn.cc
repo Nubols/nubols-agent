@@ -1,32 +1,24 @@
-#include "agent/subagent.hpp"
-#include "config/config.hpp"
-#include "hooks/hooks_runner.hpp"
-#include "runtime/execution/event_callbacks.hpp"
-#include "runtime/execution/run_registry.hpp"
-#include "runtime/execution/run_service.hpp"
-#include "runtime/execution/steering.hpp"
-#include "runtime/execution/task_supervisor.hpp"
-#include "runtime/harness_messages.hpp"
-#include "session/session.hpp"
-#include "tools/presentation.hpp"
 #include "tui/background_view.hpp"
+#include "tui/chat.hpp"
 #include "tui/colors.hpp"
 #include "tui/commands.hpp"
 #include "tui/display_lock.hpp"
+#include "tui/interrupt.hpp"
+#include "tui/live_runs.hpp"
 #include "tui/live_screen.hpp"
 #include "tui/prompt_marker.hpp"
+#include "tui/runtime.hpp"
 #include "tui/selector.hpp"
 #include "tui/stream_pacer.hpp"
 #include "tui/terminal_attach.hpp"
 #include "tui/terminal_capture.hpp"
 #include "tui/transcript.hpp"
 #include "tui/turn_renderer.hpp"
-#include "util/json_io.hpp"
+#include "util/tool_display.hpp"
 
 #include <algorithm>
 #include <cerrno>
 #include <deque>
-#include <future>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -39,10 +31,6 @@ extern "C" {
 }
 namespace tui {
 namespace {
-std::string pending_path(const std::string& chat) {
-    return nebula_dir() + "/pending/" + chat + ".json";
-}
-
 // Capture a redraw so the terminal receives output and composer as one frame.
 std::string capture_output(const std::function<void()>& render) {
     std::lock_guard<std::recursive_mutex> display(display_mutex());
@@ -132,73 +120,29 @@ std::string queue_preview(const std::string& text, size_t columns) {
     return result;
 }
 
+using nebula::client::route;
+using nebula::client::RuntimeError;
+
 // Ctrl+S hands a message to the chat's running turn, which takes it before
-// its next model request (runtime/execution/steering). One it never takes
-// comes back when the turn ends.
-std::mutex steer_mutex;
-std::map<std::string, std::vector<std::string>> steered_messages;
-
-std::vector<json> take_steered(const std::string& chat) {
-    std::vector<json> out;
-    std::lock_guard<std::mutex> lock(steer_mutex);
-    const auto found = steered_messages.find(chat);
-    if (found == steered_messages.end())
-        return out;
-    for (const auto& text : found->second)
-        out.push_back({{"role", "user"},
-                       {"content", text},
-                       {"harness", nebula::harness::steering_note()},
-                       {"steered", true},
-                       {"created_at_ms", message_timestamp_ms()}});
-    steered_messages.erase(found);
-    return out;
-}
-
+// its next model request. One it never takes comes back when the turn ends.
 void hand_to_running_turn(const std::string& chat, const std::string& text) {
-    static std::once_flag registered;
-    std::call_once(registered, [] {
-        nebula::runtime::add_steering_source(take_steered);
-    });
-    {
-        std::lock_guard<std::mutex> lock(steer_mutex);
-        steered_messages[chat].push_back(text);
-    }
-    nebula::runtime::announce_steering(chat);
+    runtime().post(route({"frontend", "chats", chat, "steer"}), {{"message", text}});
 }
 
 std::vector<std::string> take_back_from_running_turn(const std::string& chat) {
-    std::lock_guard<std::mutex> lock(steer_mutex);
-    const auto found = steered_messages.find(chat);
-    if (found == steered_messages.end())
+    try {
+        return runtime().remove(route({"frontend", "chats", chat, "steer"})).at("messages");
+    } catch (const RuntimeError&) {
         return {};
-    auto texts = std::move(found->second);
-    steered_messages.erase(found);
-    return texts;
+    }
+}
+
+// The chat's queue runs without this screen; returns the message's id.
+std::string run_later(const std::string& chat, const std::string& text) {
+    return runtime().post(route({"chat", chat, "queue"}), {{"message", text}}).at("id");
 }
 
 } // namespace
-void save_queued_input(const std::string& chat, const std::deque<QueuedInput>& queued) {
-    json pending = json::array();
-    for (const auto& input : queued) {
-        if (input.is_hook())
-            pending.push_back({{"event", input.event}});
-        else
-            pending.push_back(input.text);
-    }
-    nebula::json_io::atomic_write_json(pending_path(chat), pending);
-}
-std::deque<QueuedInput> load_queued_input(const std::string& chat) {
-    std::deque<QueuedInput> result;
-    for (const auto& entry : nebula::json_io::load_array(pending_path(chat))) {
-        if (entry.is_object() && entry.contains("event") && entry["event"].is_object())
-            result.push_back(QueuedInput::hook(entry["event"]));
-        else if (entry.is_string())
-            result.push_back({entry.get<std::string>()});
-        else if (entry.is_object() && entry.contains("text") && entry["text"].is_string())
-            result.push_back({entry["text"].get<std::string>()}); // older files marked steered messages
-    }
-    return result;
-}
 
 bool conversation_screen_enabled() {
     return persistent_screen.load();
@@ -234,10 +178,10 @@ char* read_conversation_input() {
     std::vector<std::string> body;
     bool dirty = true;
     char* result = nullptr;
-    while (!g_stop.load()) {
+    while (!quit.load() && !runtime_lost()) {
         const auto messages = capture_output([&] {
             flush_background_messages(nullptr);
-            flush_pending_hook_renders(active_chat());
+            flush_pending_hook_renders(open_chat());
         });
         if (!messages.empty()) {
             pause_terminal_capture(false);
@@ -293,7 +237,7 @@ char* read_conversation_input() {
             write_screen(output);
             dirty = false;
         }
-        if (foreground_event_waiting(active_chat())) {
+        if (foreground_event_waiting(open_chat())) {
             // A hook or notice arrived for this chat: it runs first, and the
             // unfinished line comes back at the next prompt.
             linenoiseSetInitialText(std::string(editor.buf, editor.len).c_str());
@@ -348,80 +292,26 @@ static std::string running_tool_status(const std::string& name, const json& args
 }
 
 namespace {
-std::string start_tui_run(const Session& session, json messages, const std::string& revision,
-                          const std::shared_ptr<EventChannel>& pipe) {
-    auto cancel = std::make_shared<std::atomic<bool>>(false);
-    auto run = std::make_shared<RunService>(session.chat_name, "tui", "User message", "", cancel);
-    run->expect_history_revision(revision);
-    const auto id = run->id();
-    if (!TaskSupervisor::instance().start(
-            "tui:" + session.chat_name, [run, cancel, session, messages = std::move(messages), pipe]() mutable {
-                TurnResult outcome{TurnStatus::Cancelled, "cancelled", ""};
-                try {
-                    if (run->acquire_lock_until([&] {
-                            return cancel->load() || g_stop.load();
-                        })) {
-                        if (session.meta.kind == "subagent") {
-                            const auto meta = update_session_meta(session.chat_name, [](SessionMeta& current) {
-                                current.terminal = false;
-                                current.status = "working";
-                                current.completion_id.clear();
-                            });
-                            if (meta)
-                                SessionManager::instance().set_meta(session.chat_name, *meta);
-                        }
-                        RunService::RequestOptions options;
-                        options.checkpoints = true;
-                        options.snapshot_defaults = false;
-                        auto request = run->prepare(messages, session, cancel.get(), make_live_run_callbacks(pipe), options);
-                        request.on_compaction_start = [pipe] {
-                            pipe->push({{"type", "compaction_start"}});
-                        };
-                        pipe->push({{"type", "live_run_start"}, {"run_id", run->id()}, {"history_size", messages.size()}});
-                        outcome = run->execute(std::move(request));
-                        run->save(messages);
-                    }
-                } catch (const std::exception& error) {
-                    outcome = {TurnStatus::Failed, "runtime_error", error.what()};
-                    pipe->push({{"type", "error"}, {"content", error.what()}});
-                }
-                if (session.meta.kind == "subagent") {
-                    bool transitioned = false;
-                    const auto meta = update_session_meta(session.chat_name, [&](SessionMeta& current) {
-                        if (!current.terminal) {
-                            transitioned = true;
-                            for (auto it = messages.rbegin(); it != messages.rend(); ++it)
-                                if (it->value("role", "") == "assistant" && it->contains("content") && (*it)["content"].is_string()) {
-                                    current.summary = (*it)["content"].get<std::string>().substr(0, 2000);
-                                    break;
-                                }
-                            finish_subagent_meta(current, outcome.completed(), cancel->load(), outcome.error, outcome.error_code);
-                        }
-                    });
-                    if (meta) {
-                        SessionManager::instance().set_meta(session.chat_name, *meta);
-                        if (transitioned)
-                            notify_subagent_parent(session.chat_name, *meta);
-                    }
-                }
-                pipe->push({{"type", "tui_run_end"},
-                            {"run_id", run->id()},
-                            {"status", outcome.status == TurnStatus::Cancelled ? "cancelled"
-                                       : outcome.completed()                   ? "done"
-                                                                               : "failed"},
-                            {"error", outcome.error}});
-                pipe->complete_turn();
-                run->finish(outcome);
-            })) {
-        pipe->push({{"type", "tui_run_end"}, {"run_id", id}, {"status", "failed"}, {"error", "Runtime is shutting down."}});
-        run->finish("failed");
-    }
-    return id;
+constexpr auto kLastEvents = std::chrono::milliseconds(300);
+
+// A tool can split a character across two chunks; the runtime then sends bytes.
+std::string output_text(const json& event) {
+    if (!event.contains("content_bytes"))
+        return event.value("content", "");
+    const auto bytes = event.at("content_bytes").get<std::vector<unsigned char>>();
+    return std::string(bytes.begin(), bytes.end());
 }
 
-TurnResult view_live_run(const Session& session, const std::string& run_id, const std::shared_ptr<EventChannel>& pipe,
-                         const std::shared_ptr<EventChannel::Reader>& reader, json& messages, std::deque<QueuedInput>& queued,
-                         std::string& history_revision, bool attached) {
+struct ToolCall {
+    std::string name, id;
+    json args = json::object();
+    json result = json::object();
+};
+
+TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& source, ChatView& chat_view,
+                      std::deque<QueuedInput>& queued, bool attached) {
+    const std::string chat = info.at("chat");
+    const json& messages = chat_view.messages;
     // One owner of terminal output; the worker publishes presentation callbacks.
     std::mutex event_mutex, input_mutex;
     std::vector<std::string> sending_steers; // steered, not yet shown in the transcript (input_mutex)
@@ -437,27 +327,27 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
         events.push_back({std::move(event), {}, false, 0});
     };
     auto persist_input = [&] {
-        save_queued_input(session.chat_name, queued);
+        save_queued_input(chat, queued);
     };
     TurnStreamRenderer renderer;
     bool thinking = true;
     std::string thinking_label = "Thinking";
     std::string preparing_tool;
     auto thinking_since = std::chrono::steady_clock::now();
-    RunCallbacks callbacks;
     bool cancel_requested = false;
     auto request_cancel = [&] {
+        if (!cancel_requested)
+            cancel_run(run_id);
         cancel_requested = true;
-        RunRegistry::instance().cancel(run_id);
     };
-    g_cancel.store(false);
+    interrupt.store(false);
     auto compaction_started = [&] {
         publish([&] {
             thinking = true;
             thinking_since = std::chrono::steady_clock::now();
         });
     };
-    callbacks.on_request_start = [&] {
+    auto request_started = [&] {
         publish([&] {
             preparing_tool.clear();
             thinking_label = "Thinking";
@@ -465,7 +355,7 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
             thinking_since = std::chrono::steady_clock::now();
         });
     };
-    callbacks.on_retry = [&](int attempt, int total, const std::string& error) {
+    auto retrying = [&](int attempt, int total, const std::string& error) {
         publish([&, attempt, total, error] {
             thinking = true;
             thinking_label = "Retrying request (" + std::to_string(attempt) + "/" + std::to_string(total) + ")";
@@ -475,7 +365,7 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
     };
     // Set when a steer echo closed the answer's line before the cut request ended.
     bool steer_closed_line = false;
-    callbacks.on_request_end = [&](bool, const std::string& text) {
+    auto request_ended = [&](const std::string& text) {
         publish([&, text] {
             thinking = false;
             thinking_label = "Thinking";
@@ -493,10 +383,10 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
         std::lock_guard<std::mutex> lock(event_mutex);
         events.push_back({{}, std::move(text), reasoning, 0});
     };
-    callbacks.on_text = [&](const std::string& text) {
+    auto text_received = [&](const std::string& text) {
         publish_text(text, false);
     };
-    callbacks.on_tool_start = [&](const std::string& name) {
+    auto tool_preparing = [&](const std::string& name) {
         publish([&, name] {
             preparing_tool = tool_display_label(name);
             thinking = true;
@@ -504,10 +394,10 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
             thinking_since = std::chrono::steady_clock::now();
         });
     };
-    callbacks.on_thinking = [&](const std::string& text) {
+    auto thinking_received = [&](const std::string& text) {
         publish_text(text, true);
     };
-    callbacks.on_error = [&](const std::string& text) {
+    auto failed = [&](const std::string& text) {
         publish([&, text] {
             thinking = false;
             renderer.error(text);
@@ -515,7 +405,7 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
     };
     // Accessed only by queued render events on the UI thread.
     bool dirty = true;
-    std::optional<ToolCallbackEvent> pending_tool;
+    std::optional<ToolCall> pending_tool;
     std::map<std::string, bool> previewed_edits;
     LiveDocument active_tool_output;
     std::string tool_approval;
@@ -525,7 +415,7 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
     std::string dismissed_approval;
     std::map<std::string, bool> tool_carriage_return;
     std::map<std::string, std::string> tool_partial;
-    callbacks.on_tool_call_event = [&](const ToolCallbackEvent& call) {
+    auto tool_called = [&](const ToolCall& call) {
         publish([&, call] {
             dirty = true;
             pending_tool = call;
@@ -536,7 +426,7 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
             tool_seconds = -1;
         });
     };
-    callbacks.on_tool_output = [&](const std::string&, const std::string& id, const std::string& text) {
+    auto tool_printed = [&](const std::string& id, const std::string& text) {
         publish([&, id, text] {
             std::string clean;
             auto& partial = tool_partial[id];
@@ -564,7 +454,7 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
             dirty = true;
         });
     };
-    callbacks.on_notice = [&](const json& message) {
+    auto notice_received = [&](const json& message) {
         publish([&, message] {
             render_notice_message(message);
         });
@@ -587,7 +477,7 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
         render_user_message(text);
         dirty = true;
     };
-    callbacks.on_steer = [&](const json& message) {
+    auto steered = [&](const json& message) {
         publish([&, message] {
             const std::string text = message.value("content", "");
             steer_closed_line = false; // the turn took it: later requests close their own lines
@@ -599,7 +489,7 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
             echo_steer(text);
         });
     };
-    callbacks.on_tool_result_event = [&](const ToolCallbackEvent& call) {
+    auto tool_finished = [&](const ToolCall& call) {
         publish([&, call] {
             render_tool_call_result(call.name, call.args, call.result, false, tool_approval, previewed_edits[call.id]);
             for (const auto& text : steers_after_tool)
@@ -630,11 +520,11 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
     bool history_loaded = false;
     char buffer[65536];
     linenoiseState editor{};
-    set_prompt_mode(session.security_mode);
+    set_prompt_mode(info.value("security_mode", ""));
     const std::string prompt = prompt_marker();
     LiveScreenScope screen;
     if (linenoiseEditStart(&editor, STDIN_FILENO, STDOUT_FILENO, buffer, sizeof(buffer), prompt.c_str()) != 0) {
-        return {TurnStatus::Failed, "terminal_input", "Could not open the live composer."};
+        return {TurnEnd::Status::Failed, "terminal_input", "Could not open the live composer."};
     }
     tui::push_hook_render_suppression();
     struct HookGuard {
@@ -819,28 +709,23 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
     size_t backlog = 0;
     StreamPacer pacer;
     auto previous_tick = std::chrono::steady_clock::now();
-    std::optional<TurnResult> finished_result;
-    const bool scroll_on_end = session.scroll_chat_on_turn_end.value_or(load_config().value("scroll_chat_on_turn_end", false));
+    std::optional<TurnEnd> finished_result;
+    const bool scroll_on_end = info.value("scroll_chat_on_turn_end", false);
     bool detached = false;
     bool stream_ended = false;
-    TurnResult outcome{TurnStatus::Completed, "", ""};
+    TurnEnd outcome;
+    std::map<std::string, json> tool_args; // results name only the call
+    std::optional<std::chrono::steady_clock::time_point> approval_since;
+    auto last_event = std::chrono::steady_clock::now();
     while (true) {
-        if (g_cancel.load() || g_stop.load())
+        if (tui::interrupted())
             request_cancel();
         for (;;) {
-            const auto next = pipe->pop(*reader, std::chrono::milliseconds(0));
-            if (next.state != EventChannel::Read::State::Event)
+            const auto event = source.take();
+            if (!event)
                 break;
-            const auto& event = *next.event;
-            if (event.kind() == SessionEvent::Kind::Text) {
-                callbacks.on_text(event.text());
-                continue;
-            }
-            if (event.kind() == SessionEvent::Kind::Thinking) {
-                callbacks.on_thinking(event.text());
-                continue;
-            }
-            const auto& data = event.data();
+            last_event = std::chrono::steady_clock::now();
+            const json& data = *event;
             const auto type = data.value("type", "");
             if (attached && (type == "live_run_start" || type == "background_start") && data.contains("history_size")) {
                 const auto count = std::min(messages.size(), data.value("history_size", messages.size()));
@@ -852,49 +737,59 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
                     render_recent_messages(initial, initial.size());
                 }));
                 context_width = 0;
-            } else if (type == "request_start")
-                callbacks.on_request_start();
+            } else if (type == "text")
+                text_received(data.value("content", ""));
+            else if (type == "thinking")
+                thinking_received(data.value("content", ""));
+            else if (type == "request_start")
+                request_started();
             else if (type == "request_end")
-                callbacks.on_request_end(data.value("ok", true), data.value("content", ""));
+                request_ended(data.value("content", ""));
             else if (type == "retry")
-                callbacks.on_retry(data.value("attempt", 0), data.value("total", 0), data.value("error", ""));
+                retrying(data.value("attempt", 0), data.value("total", 0), data.value("error", ""));
             else if (type == "error")
-                callbacks.on_error(data.value("content", ""));
+                failed(data.value("content", ""));
             else if (type == "tool_start")
-                callbacks.on_tool_start(data.value("name", ""));
+                tool_preparing(data.value("name", ""));
             else if (type == "compaction_start")
                 compaction_started();
             else if (type == "notice")
-                callbacks.on_notice(data.at("message"));
+                notice_received(data.at("message"));
             else if (type == "steered")
-                callbacks.on_steer(data.at("message"));
+                steered(data.at("message"));
             else if (type == "tool_output")
-                callbacks.on_tool_output(data.value("name", ""), data.value("id", ""), data.value("content", ""));
+                tool_printed(data.value("id", ""), output_text(data));
             else if (type == "tool_call" || type == "tool_result") {
-                ToolCallbackEvent call;
+                ToolCall call;
                 call.name = data.value("name", "");
                 call.id = data.value("id", "");
-                call.item_id = data.value("item_id", "");
-                call.args = data.value("args", json::object());
+                if (type == "tool_call")
+                    tool_args[call.id] = data.value("args", json::object());
+                call.args = tool_args[call.id];
                 call.result = data.value("result", json::object());
                 if (type == "tool_call")
-                    callbacks.on_tool_call_event(call);
-                else
-                    callbacks.on_tool_result_event(call);
-            } else if (type == "tui_run_end" && data.value("run_id", "") == run_id) {
+                    tool_called(call);
+                else {
+                    tool_finished(call);
+                    tool_args.erase(call.id);
+                }
+            } else if (type == "live_run_end" && data.value("run_id", "") == run_id) {
                 stream_ended = true;
                 const auto status = data.value("status", "done");
-                outcome = {status == "cancelled" ? TurnStatus::Cancelled
-                           : status == "failed"  ? TurnStatus::Failed
-                                                 : TurnStatus::Completed,
-                           "", data.value("error", "")};
+                outcome = {status == "cancelled" ? TurnEnd::Status::Cancelled
+                           : status == "failed"  ? TurnEnd::Status::Failed
+                                                 : TurnEnd::Status::Completed,
+                           data.value("error_code", ""), data.value("error", "")};
             }
         }
-        bool running = false;
-        for (const auto& info : RunRegistry::instance().snapshot())
-            if (info.run_id == run_id)
-                running = true;
-        const bool worker_done = stream_ended || !running;
+        const auto run = find_run(run_id);
+        if (!stream_ended && (runtime_lost() || source.ended())) {
+            stream_ended = true;
+            outcome = {TurnEnd::Status::Failed, "connection_lost", ""};
+        }
+        // A run someone else started may end without saying so here; its
+        // last events can arrive just after the runtime lists it as over.
+        const bool worker_done = stream_ended || (attached && !run && std::chrono::steady_clock::now() - last_event > kLastEvents);
         std::deque<RenderEvent> ready;
         {
             std::lock_guard<std::mutex> lock(event_mutex);
@@ -904,11 +799,16 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
             backlog += character_count(event.text);
             presentation.push_back(std::move(event));
         }
-        std::optional<RunInfo> approval;
-        for (const auto& info : RunRegistry::instance().snapshot())
-            if (info.run_id == run_id && info.status == "needs_input")
-                approval = info;
         const auto now = std::chrono::steady_clock::now();
+        std::optional<Run> approval;
+        if (run && run->needs_input()) {
+            if (!approval_since)
+                approval_since = now;
+            // The tool it is about arrives on another stream, maybe just after.
+            if (pending_tool || now - *approval_since >= kLastEvents)
+                approval = run;
+        } else
+            approval_since.reset();
         if (!input_hint.empty() && now >= hint_until) {
             input_hint.clear();
             dirty = true;
@@ -1005,7 +905,7 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
             const size_t visible = view.size();
             paint(view, visible, 0);
             const int choice = select("", approval->input_options, false, true, [&] {
-                if (g_stop.load())
+                if (quit.load() || runtime_lost())
                     request_cancel();
                 return cancel_requested;
             });
@@ -1018,7 +918,7 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
                                  c(kReset) + "\r\n";
             response_width = 0;
             if (choice >= 0)
-                RunRegistry::instance().respond_input(run_id, choice);
+                answer_run(*approval, choice);
             write_screen("\033[?1000h\033[?1006h");
             linenoiseSetInitialText(saved_draft.c_str());
             linenoiseEditStart(&editor, STDIN_FILENO, STDOUT_FILENO, buffer, sizeof(buffer), prompt.c_str());
@@ -1030,7 +930,7 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
         }
         // Hooks for this chat join the queue as they arrive, after anything
         // the user queued before them.
-        while (auto event = take_foreground_event(session.chat_name)) {
+        while (auto event = take_foreground_event(chat)) {
             std::lock_guard<std::mutex> lock(input_mutex);
             queued.push_back(QueuedInput::hook(*event));
             persist_input();
@@ -1040,8 +940,8 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
             if (!finished_result) {
                 finished_result = outcome;
                 if (cancel_requested)
-                    finished_result->status = TurnStatus::Cancelled;
-                if (finished_result->status == TurnStatus::Failed && finished_result->error_code == "runtime_error") {
+                    finished_result->status = TurnEnd::Status::Cancelled;
+                if (finished_result->status == TurnEnd::Status::Failed && finished_result->error_code == "runtime_error") {
                     document.feed(capture_output([&] {
                         renderer.finish(false, "");
                         renderer.error(finished_result->error);
@@ -1054,12 +954,12 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
             }
             // Preserve a reviewer's live viewport while idle. The turn itself
             // is already finished; Enter/Cancel hands input back to the app.
-            if (scroll_on_end || viewport.following() || !queued.empty() || g_stop.load() || cancel_requested)
+            if (scroll_on_end || viewport.following() || !queued.empty() || quit.load() || runtime_lost() || cancel_requested)
                 break;
         }
         pollfd input{STDIN_FILENO, POLLIN, 0};
         if (!linenoisePendingInput() && poll(&input, 1, backlog ? 8 : 50) <= 0) {
-            if (g_stop.load()) {
+            if (quit.load()) {
                 if (finished_result)
                     break;
                 request_cancel();
@@ -1132,7 +1032,7 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
                     echo_steer(text);
                     steer_closed_line = true;
                 });
-                hand_to_running_turn(session.chat_name, text);
+                hand_to_running_turn(chat, text);
             }
             dirty = true;
             continue;
@@ -1182,17 +1082,16 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
             if (command_available_while_running(input_text)) {
                 screen.leave();
                 linenoiseSetOutputCallback(nullptr);
-                auto snapshot = load_chat_snapshot(session.chat_name);
                 const auto first_space = input_text.find(' ');
                 const auto command = input_text.substr(0, first_space);
                 bool hold_output = command != "/chats";
                 if (command == "/terminal" || command == "/terminals") {
                     const auto arguments = first_space == std::string::npos ? "" : input_text.substr(first_space + 1);
-                    hold_output = !terminal_command(session.chat_name, arguments);
+                    hold_output = !terminal_command(chat, arguments);
                 } else {
-                    dispatch_live_command(input_text, snapshot.messages, snapshot.revision);
+                    dispatch_live_command(input_text);
                 }
-                if (active_chat() != session.chat_name) {
+                if (open_chat() != chat) {
                     detached = true;
                     editor.len = editor.pos = 0;
                     editor.buf[0] = '\0';
@@ -1227,8 +1126,7 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
                 persist_input();
             }
         }
-        linenoiseHistoryAdd(input_text.c_str());
-        linenoiseHistorySave((nebula_dir() + "/history").c_str());
+        add_recall(input_text);
         linenoiseEditStart(&editor, STDIN_FILENO, STDOUT_FILENO, buffer, sizeof(buffer), prompt.c_str());
     }
     if (persistent_screen)
@@ -1236,23 +1134,22 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
     const auto result = finished_result ? *finished_result : outcome;
     // Steered messages the turn ended before taking run next as plain
     // messages; after leaving the chat, the runtime queue hands them on.
-    const auto unclaimed = take_back_from_running_turn(session.chat_name);
+    const auto unclaimed = take_back_from_running_turn(chat);
     if (!detached) {
         for (auto it = unclaimed.rbegin(); it != unclaimed.rend(); ++it)
             queued.push_front({*it});
         if (!unclaimed.empty())
             persist_input();
-        auto snapshot = load_chat_snapshot(session.chat_name);
-        messages = std::move(snapshot.messages);
-        history_revision = std::move(snapshot.revision);
+        if (!runtime_lost())
+            chat_view.load(chat);
     } else {
         for (const auto& text : unclaimed)
-            steer_queued_message(session.chat_name, enqueue_user_message(session.chat_name, text));
+            runtime().post(route({"chat", chat, "queue", run_later(chat, text), "steer"}));
         // User messages continue in the runtime queue after we leave. Deferred
         // local commands stay persisted until this chat is viewed again.
         for (auto it = queued.begin(); it != queued.end();) {
             if (!it->is_hook() && !it->text.empty() && it->text[0] != '/') {
-                enqueue_user_message(session.chat_name, it->text);
+                run_later(chat, it->text);
                 it = queued.erase(it);
             } else
                 ++it;
@@ -1295,25 +1192,26 @@ TurnResult view_live_run(const Session& session, const std::string& run_id, cons
         if (!draft.empty())
             linenoiseSetInitialText(draft.c_str());
         linenoiseSetInitialPaste(editor.bracketed_paste);
-        save_queued_input(session.chat_name, queued);
+        save_queued_input(chat, queued);
     }
     write_screen("\033[?2026l");
     return result;
 }
 } // namespace
 
-TurnResult run_responsive_turn(const Session& session, json& messages, std::deque<QueuedInput>& queued,
-                               std::string& history_revision) {
-    auto pipe = SessionManager::instance().event_bus(session.chat_name);
-    auto reader = pipe->subscribe(true);
-    const auto id = start_tui_run(session, messages, history_revision, pipe);
-    return view_live_run(session, id, pipe, reader, messages, queued, history_revision, false);
+TurnEnd watch_turn(const json& info, const std::string& run_id, ChatEvents& events, ChatView& view, std::deque<QueuedInput>& queued) {
+    const auto end = view_live_run(info, run_id, events, view, queued, false);
+    if (open_chat() == info.at("chat"))
+        forget_run(run_id);
+    return end;
 }
 
-TurnResult watch_responsive_run(const Session& session, const std::string& run_id, json& messages, std::deque<QueuedInput>& queued,
-                                std::string& history_revision) {
-    auto pipe = SessionManager::instance().event_bus(session.chat_name);
-    auto reader = pipe->subscribe(true);
-    return view_live_run(session, run_id, pipe, reader, messages, queued, history_revision, true);
+TurnEnd attach_to_run(const json& info, const std::string& run_id, ChatView& view, std::deque<QueuedInput>& queued) {
+    const std::string chat = info.at("chat");
+    ChatEvents events(runtime().stream(route({"chat", chat, "events"}), {{"detail", "live"}}));
+    const auto end = view_live_run(info, run_id, events, view, queued, true);
+    if (open_chat() == chat)
+        forget_run(run_id);
+    return end;
 }
 } // namespace tui

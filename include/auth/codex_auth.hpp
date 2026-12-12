@@ -35,7 +35,6 @@ ChatGptLoginStatus chatgpt_browser_login_status(const std::string& flow_id);
 // Parses the URL locally; never fetches a browser-supplied address.
 CodexAuthResult chatgpt_browser_login_callback(const std::string& flow_id, const std::string& callback_url);
 void chatgpt_browser_login_cancel(const std::string& flow_id);
-ChatGptLoginStart chatgpt_oauth_login();
 bool chatgpt_has_credentials();
 // Forgets Nubols' ChatGPT sign-in (the plan tokens it stored). Returns false
 // when the stored file could not be removed.

@@ -58,7 +58,7 @@ image_input_test: $(OBJ_DIR)/tests/image_input_test.o $(OBJ_DIR)/tui/input_image
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/image_input_test $^ $(LIBS)
 	./$(OBJ_DIR)/image_input_test
 
-message_view_test: $(MESSAGE_VIEW_TEST_OBJ) $(OBJ_DIR)/http/message_view.o $(OBJ_DIR)/tools/presentation.o $(OBJ_DIR)/linenoise.o $(PLATFORM_OBJS)
+message_view_test: $(MESSAGE_VIEW_TEST_OBJ) $(OBJ_DIR)/http/message_view.o $(OBJ_DIR)/util/tool_display.o $(OBJ_DIR)/linenoise.o $(PLATFORM_OBJS)
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/message_view_test $^
 	./$(OBJ_DIR)/message_view_test
 
@@ -73,7 +73,7 @@ change_ledger_test: $(CHANGE_LEDGER_TEST_OBJ) $(SHARED_OBJS)
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/change_ledger_test $^ $(LIBS)
 	./$(OBJ_DIR)/change_ledger_test
 
-transcript_test: $(TRANSCRIPT_TEST_OBJ) $(OBJ_DIR)/tui/transcript.o $(OBJ_DIR)/tui/markdown.o $(OBJ_DIR)/tools/presentation.o $(OBJ_DIR)/linenoise.o $(OBJ_DIR)/runtime/input_images.o $(PLATFORM_OBJS)
+transcript_test: $(TRANSCRIPT_TEST_OBJ) $(OBJ_DIR)/tui/transcript.o $(OBJ_DIR)/tui/markdown.o $(OBJ_DIR)/util/tool_display.o $(OBJ_DIR)/linenoise.o $(OBJ_DIR)/runtime/input_images.o $(PLATFORM_OBJS)
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/transcript_test $^ -lcrypto
 	./$(OBJ_DIR)/transcript_test
 
@@ -238,7 +238,7 @@ tui_terminal_reflow_test: nubols
 
 .PHONY: sse_encoder_test http_admission_test
 test: sse_encoder_test http_admission_test
-sse_encoder_test: $(OBJ_DIR)/tests/sse_encoder_test.o $(OBJ_DIR)/tools/presentation.o $(PLATFORM_OBJS)
+sse_encoder_test: $(OBJ_DIR)/tests/sse_encoder_test.o $(OBJ_DIR)/util/tool_display.o $(PLATFORM_OBJS)
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/sse_encoder_test $^ -lpthread
 	./$(OBJ_DIR)/sse_encoder_test
 
@@ -628,3 +628,13 @@ test: runtime_client_test
 frontend_routes_test: nubols
 	python3 tests/frontend_routes_test.py ./nubols
 test: frontend_routes_test
+
+.PHONY: private_runtime_test
+private_runtime_test: nubols
+	python3 tests/private_runtime_test.py ./nubols
+test: private_runtime_test
+
+.PHONY: tui_sign_in_test
+tui_sign_in_test: nubols
+	python3 tests/tui_sign_in_test.py ./nubols
+test: tui_sign_in_test

@@ -193,16 +193,6 @@ std::string pkce_challenge(const std::string& verifier) {
     return base64_url(digest, sizeof(digest));
 }
 
-void open_browser(const std::string& url) {
-    std::string cmd =
-        "(xdg-open '" + url + "' || powershell.exe -NoProfile -Command \"Start-Process '" + url + "'\") </dev/null >/dev/null 2>&1 &";
-    int rc = std::system(cmd.c_str());
-    (void)rc;
-}
-
-} // namespace
-
-namespace {
 constexpr auto kChatGptResource = "https://api.openai.com/v1";
 constexpr auto kChatGptIssuer = "https://auth.openai.com";
 constexpr auto kChatGptToken = "https://auth.openai.com/api/accounts/oauth/token";
@@ -492,13 +482,6 @@ BrowserLogin& browser_login() {
     return login;
 }
 } // namespace
-
-ChatGptLoginStart chatgpt_oauth_login() {
-    auto flow = chatgpt_browser_login_start(true);
-    if (!flow.authorization_url.empty())
-        open_browser(flow.authorization_url);
-    return flow;
-}
 
 ChatGptLoginStart chatgpt_browser_login_start(bool notify_terminal) {
     auto& login = browser_login();

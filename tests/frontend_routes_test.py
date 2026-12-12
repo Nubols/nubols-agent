@@ -221,7 +221,34 @@ with tempfile.TemporaryDirectory(prefix='nubols-frontend-') as directory:
         child = child[1]['chat']
         ran = turn(child, {'history_revision': history(child)['history_revision']})
         assert ran[-1]['status'] == 'done' and history(child)['messages'][-1]['content'] == 'reply'
-        print('PASS: attached terminal turns, steering, cancel, commands, events, pending input and recall')
+
+        # Opening a chat with an agent and mode, and what it may use.
+        (state / 'agents' / 'helper.md').write_text('---\nname: helper\n---\nHelp.\n')
+        status, opened = call('POST', f'/frontend/chats/{chat}/open', {'agent': 'helper', 'security_mode': 'sandbox'})
+        assert status == 200 and opened['agent_found'] and opened['agent'] == 'helper', opened
+        assert opened['security_mode'] == 'sandbox', opened
+        assert call('POST', f'/frontend/chats/{chat}/open', {'agent': 'absent'})[1]['agent_found'] is False
+        assert call('POST', f'/frontend/chats/{chat}/open', {'security_mode': 'wild'})[0] == 400
+        assert call('POST', '/frontend/chats/absent/open', {})[0] == 404
+        choice = call('GET', f'/frontend/chats/{chat}/capabilities')[1]
+        assert choice == {'skills': {'names': [], 'selected': None}, 'mcps': {'names': [], 'selected': None}}, choice
+
+        # Models: the chat's own, then the default again; a new default is saved.
+        assert call('GET', f'/frontend/models?chat={chat}') == (200, {'models': [], 'warnings': []})  # no provider set up
+        url = f'http://127.0.0.1:{provider.server_port}/agent'
+        other = {'provider': 'mock', 'url': url, 'model': 'other-model'}
+        assert call('PUT', f'/frontend/chats/{chat}/model', other)[0] == 200
+        assert call('GET', f'/frontend/chats/{chat}?agent=session')[1]['model'] == 'other-model'
+        assert call('PUT', f'/frontend/chats/{chat}/model', {'provider': '', 'url': '', 'model': ''})[0] == 200
+        assert call('GET', f'/frontend/chats/{chat}?agent=session')[1]['model'] == 'mock-model'
+        for bad in ({}, {'provider': 'mock', 'url': url}, {**other, 'effort': 1}):
+            assert call('PUT', f'/frontend/chats/{chat}/model', bad)[0] == 400, bad
+        assert call('PUT', '/frontend/chats/absent/model', other)[0] == 404
+        assert call('PUT', '/frontend/models/default', {**other, 'model': ''})[0] == 400
+        saved = call('PUT', '/frontend/models/default', other)
+        assert saved[0] == 200 and saved[1]['applies'] is True, saved
+        assert 'other-model' in (state / 'agents' / 'default.md').read_text()
+        print('PASS: attached terminal turns, steering, cancel, commands, events, pending input, recall, capabilities and models')
     finally:
         release.set()
         process.terminate()

@@ -9,5 +9,7 @@ namespace tui {
 // until it ends. The runtime saves its output in the chat's history. False
 // when it did not run; the reason is on the screen.
 bool run_shell_command(const std::string& chat, const std::string& command, std::atomic<bool>& stop);
+// Claude Code's own sign-in, shown the same way.
+bool show_claude_login(std::atomic<bool>& stop);
 
 } // namespace tui

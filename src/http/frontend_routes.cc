@@ -1,4 +1,7 @@
+#include "config/agent_md.hpp"
 #include "config/ext_commands.hpp"
+#include "config/mcp.hpp"
+#include "config/skills.hpp"
 #include "http/frontend_events.hpp"
 #include "http/frontend_view.hpp"
 #include "http/http_server.hpp"
@@ -8,6 +11,7 @@
 #include "http/sse_encoder.hpp"
 #include "runtime/configuration/commands.hpp"
 #include "runtime/configuration/configuration.hpp"
+#include "runtime/configuration/model_picker.hpp"
 #include "runtime/execution/interactive_turn.hpp"
 #include "runtime/execution/process_state.hpp"
 #include "runtime/execution/run_context.hpp"
@@ -193,6 +197,51 @@ void run_command(const httplib::Request& req, httplib::Response& res) {
                 {"history_changed", result.history_changed}});
 }
 
+bool valid_model_choice(const json& body) {
+    if (!body.is_object() || (body.contains("effort") && !body["effort"].is_string()))
+        return false;
+    for (const char* name : {"provider", "url", "model"})
+        if (!body.contains(name) || !body[name].is_string())
+            return false;
+    return true;
+}
+
+void open_chat(const httplib::Request& req, httplib::Response& res) {
+    set_cors(res);
+    const std::string chat = req.matches[1];
+    const auto body = req.body.empty() ? json::object() : json::parse(req.body, nullptr, false);
+    if (!body.is_object() || (body.contains("agent") && !body["agent"].is_string()) ||
+        (body.contains("security_mode") && !body["security_mode"].is_string()))
+        return fail(res, 400, "agent and security_mode must be strings");
+    const auto mode = body.contains("security_mode") ? parse_security_mode(body["security_mode"]) : std::nullopt;
+    if (body.contains("security_mode") && !mode)
+        return fail(res, 400, "unknown security mode");
+    if (!known_chat(chat))
+        return fail(res, 404, "chat not found");
+    const std::string requested = body.value("agent", "");
+    std::optional<AgentDef> agent;
+    if (!requested.empty())
+        agent = load_agent_file(requested, load_session_cwd(chat));
+    else if (const auto [name, definition] = load_session_agent(chat); !name.empty())
+        agent = load_agent_file(name, load_session_cwd(chat));
+    else if (!definition.empty())
+        agent = parse_agent_md(definition);
+    const bool found = requested.empty() || agent;
+    set_active_chat(chat);
+    auto& sessions = SessionManager::instance();
+    sessions.get_or_create(chat, agent);
+    if (agent)
+        sessions.set_agent(chat, *agent);
+    if (agent && !requested.empty())
+        save_session_agent(chat, agent->name, agent->name.empty() ? agent->prompt : "");
+    if (mode)
+        nebula::runtime::configure_security_mode(chat, *mode);
+    // An unsaved chat has no saved agent yet: describe the one in use.
+    auto info = frontend_chat_json(chat, is_transient_chat(chat) && !requested.empty() ? "session" : "saved");
+    info["agent_found"] = found;
+    reply(res, info);
+}
+
 void start_turn(const httplib::Request& req, httplib::Response& res, const std::shared_ptr<nebula::http::StreamSlots>& slots) {
     set_cors(res);
     const std::string chat = req.matches[1];
@@ -329,6 +378,68 @@ void nebula::http::setup_frontend_routes(httplib::Server& svr, const std::shared
             return fail(res, 404, "chat not found");
         reply(res, frontend_chat_json(chat, agent));
     });
+    // Opens a chat on screen with its saved agent, or with the one given.
+    svr.Post(R"(/frontend/chats/([^/]+)/open)", open_chat);
+    // The skills and MCP servers to choose from, and the chat's choice (null:
+    // the agent's own).
+    svr.Get(R"(/frontend/chats/([^/]+)/capabilities)", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        const std::string chat = req.matches[1];
+        if (!known_chat(chat))
+            return fail(res, 404, "chat not found");
+        const auto session = SessionManager::instance().get_or_create(chat);
+        json skills = json::array(), mcps = json::array();
+        for (const auto& [name, _] : all_skills(session.cwd))
+            skills.push_back(name);
+        for (const auto& [name, _] : mcp_catalog(session.cwd))
+            mcps.push_back(name);
+        auto chosen = [](const std::optional<std::vector<std::string>>& names) {
+            return names ? json(*names) : json(nullptr);
+        };
+        reply(res, {{"skills", {{"names", skills}, {"selected", chosen(session.selected_skills)}}},
+                    {"mcps", {{"names", mcps}, {"selected", chosen(session.selected_mcps)}}}});
+    });
+
+    svr.Get("/frontend/models", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        reply(res, nebula::runtime::model_choices(req.get_param_value("chat")));
+    });
+    svr.Post("/frontend/models/prefetch", [](const httplib::Request&, httplib::Response& res) {
+        set_cors(res);
+        nebula::runtime::prefetch_models();
+        reply(res, {{"ok", true}}, 202);
+    });
+    svr.Put("/frontend/models/default", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        const auto body = json::parse(req.body, nullptr, false);
+        if (!valid_model_choice(body) || body["model"].get<std::string>().empty())
+            return fail(res, 400, "expected provider, url and model, and an optional effort");
+        try {
+            const auto saved =
+                nebula::runtime::save_default_model(body["provider"], body["url"], body["model"], body.value("effort", ""));
+            reply(res, {{"applies", saved.applies}, {"notice", saved.notice}});
+        } catch (const std::exception&) {
+            fail(res, 500, "Could not save the default model.");
+        }
+    });
+    // An empty model returns the chat to the default.
+    svr.Put(R"(/frontend/chats/([^/]+)/model)", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        const std::string chat = req.matches[1];
+        const auto body = json::parse(req.body, nullptr, false);
+        if (!valid_model_choice(body))
+            return fail(res, 400, "expected provider, url and model, and an optional effort");
+        if (!known_chat(chat))
+            return fail(res, 404, "chat not found");
+        nebula::runtime::configure_model_selection(chat, body["provider"], body["url"], body["model"]);
+        if (const auto effort = body.value("effort", ""); !effort.empty()) {
+            const auto applied = nebula::runtime::configure_session(chat, {{"reasoning_effort", effort}});
+            if (applied.contains("error"))
+                return reply(res, applied, 400);
+        }
+        reply(res, {{"ok", true}});
+    });
+
     svr.Get(R"(/frontend/chats/([^/]+)/history)", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
         const std::string chat = req.matches[1];

@@ -90,8 +90,8 @@ Hooks without a `name` field cannot be claimed by sessions. They always behave a
 
 ### `webhook`
 
-Webhook reception requires `nubols --serve`. A normal TUI launch has no HTTP
-listener and reports configured webhook hooks as inactive. Cron, file and
+Webhook reception requires `nubols --serve`. A normal TUI launch opens
+no port and reports configured webhook hooks as inactive. Cron, file and
 Telegram hooks continue to work without serving HTTP.
 
 Listens for HTTP POST requests on a specific path. Webhook requests require the

@@ -6,6 +6,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <fcntl.h>
+#include <functional>
 #include <iostream>
 #include <poll.h>
 #include <sys/ioctl.h>
@@ -46,10 +47,11 @@ struct TerminalGuard {
         std::cout << alternate << "\033[?7h\033[?25h\033[?2004l\033[?1000l\033[?1006l\033[0m\r\n" << std::flush;
     }
 };
-} // namespace
 
-bool run_shell_command(const std::string& chat, const std::string& command, std::atomic<bool>& stop) {
-    using nebula::client::route;
+// Starts a command in the runtime on a terminal like this one and shows it
+// until it ends. `start` sends the request; `stop_it` ends the command early.
+bool show_command(nlohmann::json request, const std::function<nlohmann::json(const nlohmann::json&)>& start,
+                  const std::function<void(const nlohmann::json&)>& stop_it, std::atomic<bool>& stop) {
     using nebula::client::RuntimeError;
     std::lock_guard<std::recursive_mutex> display(display_mutex());
     termios original{};
@@ -59,14 +61,13 @@ bool run_shell_command(const std::string& chat, const std::string& command, std:
     }
     winsize dimensions{};
     ioctl(STDOUT_FILENO, TIOCGWINSZ, &dimensions);
-    nlohmann::json request = {{"command", command}};
     if (dimensions.ws_row && dimensions.ws_col)
         request.update({{"rows", dimensions.ws_row}, {"columns", dimensions.ws_col}});
     if (const char* term = std::getenv("TERM"); term && *term)
         request["term"] = term;
     nlohmann::json started;
     try {
-        started = runtime().post(route({"chat", chat, "shell"}), request);
+        started = start(request);
     } catch (const RuntimeError& error) {
         std::cout << error.what() << "\n";
         return false;
@@ -82,7 +83,7 @@ bool run_shell_command(const std::string& chat, const std::string& command, std:
     }
     for (const int end : output)
         fcntl(end, F_SETFD, FD_CLOEXEC);
-    RemoteTerminal terminal(chat, started.at("terminal"), mutex);
+    RemoteTerminal terminal(started.at("chat"), started.at("terminal"), mutex);
     terminal.play([write_end = output[1]](const std::string& bytes) {
         if (bytes.empty()) {
             close(write_end);
@@ -101,7 +102,7 @@ bool run_shell_command(const std::string& chat, const std::string& command, std:
             return;
         cancelled = true;
         try {
-            runtime().post(route({"runs", started.at("run_id"), "cancel"}));
+            stop_it(started);
         } catch (const RuntimeError&) {
             // It has just ended.
         }
@@ -140,5 +141,34 @@ bool run_shell_command(const std::string& chat, const std::string& command, std:
     }
     close(output[0]);
     return true;
+}
+} // namespace
+
+using nebula::client::route;
+
+bool run_shell_command(const std::string& chat, const std::string& command, std::atomic<bool>& stop) {
+    return show_command(
+        {{"command", command}},
+        [&](const nlohmann::json& request) {
+            auto started = runtime().post(route({"chat", chat, "shell"}), request);
+            started["chat"] = chat;
+            return started;
+        },
+        [](const nlohmann::json& started) {
+            runtime().post(route({"runs", started.at("run_id"), "cancel"}));
+        },
+        stop);
+}
+
+bool show_claude_login(std::atomic<bool>& stop) {
+    return show_command(
+        nlohmann::json::object(),
+        [](const nlohmann::json& request) {
+            return runtime().post("/auth/claude", request);
+        },
+        [](const nlohmann::json& started) {
+            runtime().post(route({"chat", started.at("chat"), "terminals", started.at("terminal"), "stop"}));
+        },
+        stop);
 }
 } // namespace tui

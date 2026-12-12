@@ -27,10 +27,12 @@ void nebula::http::setup_auth_routes(httplib::Server& svr) {
         res.set_header("Cache-Control", "no-store");
         res.set_content(json{{"authenticated", chatgpt_has_credentials()}}.dump(), "application/json");
     });
-    svr.Post("/auth/chatgpt", [](const httplib::Request&, httplib::Response& res) {
+    svr.Post("/auth/chatgpt", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
         res.set_header("Cache-Control", "no-store");
-        const auto flow = chatgpt_browser_login_start();
+        // "notify" also reports the result as a diagnostic, for a terminal.
+        const auto body = json::parse(req.body.empty() ? "{}" : req.body, nullptr, false);
+        const auto flow = chatgpt_browser_login_start(body.is_object() && body.value("notify", json(false)) == json(true));
         if (flow.authorization_url.empty()) {
             res.status = 409;
             res.set_content(json{{"error", flow.message}}.dump(), "application/json");
