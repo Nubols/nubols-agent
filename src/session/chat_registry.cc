@@ -251,15 +251,72 @@ static json chat_entry_json(const ChatEntry& chat, const std::map<std::string, R
     return entry;
 }
 
-std::vector<ChatEntry> chat_registry_snapshot() {
+static std::vector<ChatEntry> collect_chats(const std::string& active) {
     std::vector<ChatEntry> out;
     std::set<std::string> seen;
-    std::string active = active_chat();
-
     append_saved_chat_entries(out, seen, active);
     append_live_chat_entries(out, seen, active);
     sort_chat_entries(out);
     return nest_chat_entries(out);
+}
+
+std::vector<ChatEntry> chat_registry_snapshot() {
+    return collect_chats(active_chat());
+}
+
+std::vector<ChatEntry> select_chats(const ChatSelection& options) {
+    auto entries = collect_chats(options.current);
+    std::map<std::string, SessionLocation> locations;
+    auto location = [&](const std::string& name) -> const SessionLocation& {
+        auto [it, added] = locations.try_emplace(name);
+        if (added)
+            it->second = session_location(name);
+        return it->second;
+    };
+    entries.erase(std::remove_if(entries.begin(), entries.end(),
+                                 [&](const ChatEntry& entry) {
+                                     if (!entry.saved)
+                                         return options.saved_only;
+                                     // A child is selected with its parent, even if its own cwd differs.
+                                     return !options.project.empty() &&
+                                            !session_belongs_to_project(
+                                                location(entry.parent_chat.empty() ? entry.name : entry.parent_chat), options.project);
+                                 }),
+                  entries.end());
+    if (options.recent_first) {
+        std::map<std::string, size_t> rank;
+        for (const auto& name : list_chats())
+            rank.emplace(name, rank.size());
+        auto order = [&](const std::string& name) {
+            const auto it = rank.find(name);
+            return it == rank.end() ? rank.size() : it->second;
+        };
+        std::stable_sort(entries.begin(), entries.end(), [&](const auto& a, const auto& b) {
+            return order(a.name) < order(b.name);
+        });
+    }
+    for (auto& entry : entries) {
+        if (!entry.saved)
+            continue;
+        const auto& saved = location(entry.name);
+        entry.directory_known = saved.known;
+        entry.directory_available = saved.available;
+    }
+    return nest_chat_entries(entries, !options.recent_first);
+}
+
+json chat_selection_json(const ChatSelection& options) {
+    json entries = json::array();
+    const auto runs = active_run_map();
+    for (const auto& chat : select_chats(options)) {
+        auto row = chat_entry_json(chat, runs);
+        if (chat.saved) {
+            row["directory_known"] = chat.directory_known;
+            row["directory_available"] = chat.directory_available;
+        }
+        entries.push_back(std::move(row));
+    }
+    return {{"chats", std::move(entries)}, {"project", options.project}};
 }
 
 json chat_registry_json() {

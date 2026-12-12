@@ -211,6 +211,43 @@ with tempfile.TemporaryDirectory(prefix='nubols-search-http-') as directory:
             (chats / 'redis.json').unlink()
             (chats / 'web-command.json').unlink()
             assert request('/chats/search')[1]['total_chats'] == 0
+
+            def seed(name, age, cwd=None, parent=None):
+                path = chats / (name + '.json')
+                path.write_text('[]')
+                os.utime(path, (age, age))
+                if cwd is not None:
+                    settings = {'cwd': str(cwd), 'project_root': directory}
+                    if parent:
+                        settings.update(kind='subagent', parent_chat=parent)
+                    (chats / (name + '.session')).write_text(json.dumps(settings))
+
+            seed('legacy', 50)
+            seed('outside', 40, root.parent)
+            seed('child', 30, root.parent, 'local')
+            seed('local', 20, root)
+            seed('missing', 10, root / 'missing')
+            select = '/chats?view=selection&saved=true&current=missing'
+            status, selection = request(select + '&scope=project&order=recent')
+            rows = selection['chats']
+            assert status == 200 and [row['name'] for row in rows] == ['local', 'child', 'missing'], rows
+            assert rows[0]['directory_available'] and rows[1]['depth'] == 1
+            assert rows[2]['active'] and rows[2]['directory_known'] and not rows[2]['directory_available']
+            assert request(select + '&scope=project')[1]['chats'][0]['name'] == 'missing'
+            rows = request(select + '&order=recent')[1]['chats']
+            assert rows[0]['name'] == 'legacy' and not rows[0]['directory_known'], rows
+            assert any(row['name'] == 'outside' for row in rows)
+            assert not (chats / 'legacy.session').exists()
+            assert all('directory_known' not in row for row in request('/chats')[1]['chats'])
+            assert request(select + '&scope=bad')[0] == 400
+            assert request('/chat/absent/resume', data=b'{}')[0] == 404
+            assert request('/chat/missing/resume', data=b'{}')[0] == 409
+            assert request('/chat/legacy/resume', False, data=b'{}')[0] == 401
+            status, resumed = request('/chat/legacy/resume', data=b'{}')
+            assert status == 200 and resumed == {'chat': 'legacy', 'cwd': directory, 'legacy': True}, resumed
+            assert request('/chat/legacy/resume', data=b'{}')[1]['legacy'] is False
+            assert (chats / 'legacy.json').read_text() == '[]'
+
             print('PASS: authenticated HTTP search, validation, updates and deletion')
         finally:
             process.terminate()

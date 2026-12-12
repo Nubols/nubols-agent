@@ -691,9 +691,45 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         }
     });
 
-    svr.Get("/chats", [](const httplib::Request&, httplib::Response& res) {
+    svr.Get("/chats", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
-        res.set_content(chat_registry_json().dump(), "application/json");
+        if (req.get_param_value("view") != "selection") {
+            res.set_content(chat_registry_json().dump(), "application/json");
+            return;
+        }
+        const auto scope = req.get_param_value("scope");
+        const auto order = req.get_param_value("order");
+        const auto saved = req.get_param_value("saved");
+        if ((!scope.empty() && scope != "all" && scope != "project") || (!order.empty() && order != "recent") ||
+            (!saved.empty() && saved != "true" && saved != "false")) {
+            res.status = 400;
+            res.set_content("invalid chat selection", "text/plain");
+            return;
+        }
+        const ChatSelection options{req.get_param_value("current"),
+                                    scope == "project" ? discover_project_root(nebula_workspace_root()) : std::string{},
+                                    saved == "true", order == "recent"};
+        res.set_content(chat_selection_json(options).dump(), "application/json");
+    });
+
+    // A user explicitly opening a legacy chat adopts this runtime's workspace.
+    // Listing a chat must never make that choice.
+    svr.Post(R"(/chat/([^/]+)/resume)", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        const std::string name = req.matches[1];
+        if (!chat_exists(name)) {
+            res.status = 404;
+            res.set_content("chat not found", "text/plain");
+            return;
+        }
+        const auto location = session_location(name);
+        if (location.known && !location.available) {
+            res.status = 409;
+            res.set_content(json{{"error", "directory_missing"}, {"cwd", location.cwd}}.dump(), "application/json");
+            return;
+        }
+        ensure_session_location(name);
+        res.set_content(json{{"chat", name}, {"cwd", load_session_cwd(name)}, {"legacy", !location.known}}.dump(), "application/json");
     });
 
     // The user's sidebar order: session names and project keys, first to last.
