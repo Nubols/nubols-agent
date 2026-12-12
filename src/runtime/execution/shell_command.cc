@@ -86,7 +86,6 @@ std::string shell_context_content(const std::string& cmd, const json& result) {
     return out;
 }
 
-
 } // namespace
 
 json shell_message(const std::string& cmd, const json& result) {
