@@ -119,7 +119,7 @@
   "src/tui/commands.cc: include tools/terminals.hpp",
   "src/tui/context_commands.cc: include agent/context.hpp",
   "src/tui/context_commands.cc: include session/session.hpp",
-  "src/tui/input_images.cc: include runtime/paths.hpp",
+  "src/tui/input_images.cc: include runtime/input_images.hpp",
   "src/tui/responsive_turn.cc: include agent/subagent.hpp",
   "src/tui/responsive_turn.cc: include config/config.hpp",
   "src/tui/responsive_turn.cc: include hooks/hooks_runner.hpp",

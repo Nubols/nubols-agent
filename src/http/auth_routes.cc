@@ -100,7 +100,8 @@ void nebula::http::setup_auth_routes(httplib::Server& svr) {
     // The OpenCode Go key is persisted by the runtime beneath NUBOLS_DIR/oauth.
     svr.Get("/auth/opencode", [](const httplib::Request&, httplib::Response& res) {
         set_cors(res);
-        res.set_content(json{{"authenticated", opencode_has_credentials()}, {"source", saved_key_source("opencode-go")}}.dump(), "application/json");
+        res.set_content(json{{"authenticated", opencode_has_credentials()}, {"source", saved_key_source("opencode-go")}}.dump(),
+                        "application/json");
     });
     svr.Post("/auth/opencode", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
@@ -134,7 +135,10 @@ void nebula::http::setup_auth_routes(httplib::Server& svr) {
     // The Firecrawl key for web tools is persisted like the OpenCode Go key.
     svr.Get("/auth/firecrawl", [](const httplib::Request&, httplib::Response& res) {
         set_cors(res);
-        res.set_content(json{{"authenticated", !firecrawl_api_key().empty()}, {"stored", !firecrawl_stored_api_key().empty()}, {"source", saved_key_source("firecrawl")}}.dump(),
+        res.set_content(json{{"authenticated", !firecrawl_api_key().empty()},
+                             {"stored", !firecrawl_stored_api_key().empty()},
+                             {"source", saved_key_source("firecrawl")}}
+                            .dump(),
                         "application/json");
     });
     svr.Post("/auth/firecrawl", [](const httplib::Request& req, httplib::Response& res) {
@@ -162,10 +166,11 @@ void nebula::http::setup_auth_routes(httplib::Server& svr) {
     // OpenRouter keys use the shared store; Ollama has no sign-in, only reachability.
     svr.Get("/auth/openrouter", [](const httplib::Request&, httplib::Response& res) {
         set_cors(res);
-        res.set_content(
-            json{{"authenticated", !config_get_api_key("openrouter").empty()}, {"stored", !stored_api_key("openrouter").empty()}, {"source", saved_key_source("openrouter")}}
-                .dump(),
-            "application/json");
+        res.set_content(json{{"authenticated", !config_get_api_key("openrouter").empty()},
+                             {"stored", !stored_api_key("openrouter").empty()},
+                             {"source", saved_key_source("openrouter")}}
+                            .dump(),
+                        "application/json");
     });
     svr.Post("/auth/openrouter", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
