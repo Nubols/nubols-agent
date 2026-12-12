@@ -31,6 +31,15 @@ std::optional<AgentDef> inherited_subagent_agent(const std::string& parent);
 json build_subagent_initial_messages(const std::string& parent, const std::string& task, const json* parent_messages = nullptr,
                                      const std::string& known_context = "");
 
+// A subagent the user starts from a saved chat. It gets the parent's recent
+// context and is saved but not running. Nonempty error: nothing was created.
+struct UserSubagent {
+    std::string chat;
+    std::string agent;
+    std::string error;
+};
+UserSubagent create_user_subagent(const std::string& parent, const std::string& task, const std::string& agent_name = "");
+
 bool is_subagent_terminal_state(const std::string& state);
 void stamp_subagent_completion(SessionMeta& meta);
 bool subagent_completion_observed(const json& messages, const std::string& source, const std::string& prompt);

@@ -1,4 +1,5 @@
 #include "http/http_server.hpp"
+#include "agent/subagent.hpp"
 #include "auth/codex_auth.hpp"
 #include "config/config.hpp"
 #include "hooks/hooks_runner.hpp"
@@ -332,6 +333,68 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         }
         res.status = 202;
         res.set_content(R"({"ok":true})", "application/json");
+    });
+
+    // The user's own subagent: a child chat with the parent's recent context.
+    svr.Post(R"(/chat/([^/]+)/subagents)", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        auto fail = [&](int code, const std::string& error) {
+            res.status = code;
+            res.set_content(json{{"error", error}}.dump(), "application/json");
+        };
+        const std::string parent = req.matches[1];
+        const auto body = json::parse(req.body, nullptr, false);
+        if (!body.is_object() || !body.contains("task") || !body["task"].is_string() || body["task"].get<std::string>().empty() ||
+            (body.contains("agent") && !body["agent"].is_string()))
+            return fail(400, "task must be a nonempty string");
+        if (!chat_exists(parent))
+            return fail(404, "chat not found");
+        try {
+            const auto created = create_user_subagent(parent, body["task"], body.value("agent", ""));
+            if (!created.error.empty())
+                return fail(400, created.error);
+            RunService::start_subagent(created.chat);
+            res.status = 201;
+            res.set_content(json{{"chat", created.chat}, {"parent", parent}, {"agent", created.agent}}.dump(), "application/json");
+        } catch (const std::exception& error) {
+            fail(500, error.what());
+        }
+    });
+
+    // Writes a subagent's report into its parent chat. Waits for the model;
+    // cancel it like any other run of this chat.
+    svr.Post(R"(/chat/([^/]+)/report)", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        auto fail = [&](int code, const std::string& error) {
+            res.status = code;
+            res.set_content(json{{"error", error}}.dump(), "application/json");
+        };
+        const std::string child = req.matches[1];
+        const auto body = req.body.empty() ? json::object() : json::parse(req.body, nullptr, false);
+        if (!body.is_object() || (body.contains("note") && !body["note"].is_string()))
+            return fail(400, "note must be a string");
+        if (!chat_exists(child))
+            return fail(404, "chat not found");
+        const auto parent = load_session_meta(child).parent_chat;
+        for (const auto& run : RunRegistry::instance().snapshot())
+            if (run.chat_name == child)
+                return fail(409, "the subagent is still running");
+        ChatLock guard(child, [] {
+            return g_stop.load();
+        });
+        if (!guard.owns_lock())
+            return fail(503, "the runtime is stopping");
+        try {
+            SessionManager::instance().get_or_create(child);
+            const auto report = RunService::report_to_parent(child, body.value("note", ""), load_chat(child));
+            if (report.outcome.error_code == "not_a_subagent")
+                return fail(400, report.outcome.error);
+            if (!report.outcome.completed() || report.text.empty())
+                return fail(502, "Could not create subagent report.");
+            res.set_content(json{{"chat", child}, {"parent", parent}, {"report", report.text}}.dump(), "application/json");
+        } catch (const std::exception& error) {
+            fail(500, error.what());
+        }
     });
 
     // Workspace change history is backed by Nubols' private shadow Git

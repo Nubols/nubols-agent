@@ -443,6 +443,11 @@ chat_capabilities_test: nubols
 	python3 tests/chat_capabilities_test.py ./nubols
 test: chat_capabilities_test
 
+.PHONY: user_subagent_route_test
+user_subagent_route_test: nubols
+	python3 tests/user_subagent_route_test.py ./nubols
+test: user_subagent_route_test
+
 .PHONY: cross_process_turn_test
 test: cross_process_turn_test
 cross_process_turn_test: nubols
