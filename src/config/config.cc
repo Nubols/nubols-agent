@@ -1,6 +1,5 @@
 #include "config/config.hpp"
 #include "auth/api_key_store.hpp"
-#include "auth/firecrawl_auth.hpp"
 #include "auth/opencode_auth.hpp"
 #include "session/session.hpp"
 #include "util/file_lock.hpp"
@@ -280,24 +279,6 @@ ApiKeyResolution resolve_api_key(const std::string& provider) {
     if (auto key = cfg.value("api_key", ""); !key.empty())
         return from_config(key, "configuration (api_key)");
     return {};
-}
-
-std::string saved_key_source(const std::string& id) {
-    const bool firecrawl = id == "firecrawl";
-    const auto active = firecrawl ? firecrawl_api_key() : config_get_api_key(id);
-    if (active.empty())
-        return {};
-    const auto stored = firecrawl ? firecrawl_stored_api_key() : id == "opencode-go" ? opencode_api_key() : stored_api_key(id);
-    if (!stored.empty())
-        return "saved with /auth";
-    const std::string variable = firecrawl             ? "NUBOLS_FIRECRAWL_API_KEY"
-                                 : id == "opencode-go" ? "NUBOLS_OPENCODE_GO_API_KEY"
-                                                       : "NUBOLS_OPENROUTER_API_KEY";
-    if (!env_or(variable.c_str(), "").empty())
-        return "from " + variable;
-    if (id == "opencode-go" && std::getenv("NUBOLS_OPENCODE_GO_KEY_FILE"))
-        return "from NUBOLS_OPENCODE_GO_KEY_FILE or configuration";
-    return "from configuration";
 }
 
 std::string config_get_api_key(const std::string& provider) {

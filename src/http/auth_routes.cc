@@ -8,6 +8,7 @@
 #include "http/route_groups.hpp"
 #include "remote/claude_cli_source.hpp"
 #include "remote/provider_discovery.hpp"
+#include "runtime/configuration/configuration.hpp"
 #include "runtime/execution/shell_command.hpp"
 
 using nebula::http::set_cors;
@@ -100,7 +101,7 @@ void nebula::http::setup_auth_routes(httplib::Server& svr) {
     // The OpenCode Go key is persisted by the runtime beneath NUBOLS_DIR/oauth.
     svr.Get("/auth/opencode", [](const httplib::Request&, httplib::Response& res) {
         set_cors(res);
-        res.set_content(json{{"authenticated", opencode_has_credentials()}, {"source", saved_key_source("opencode-go")}}.dump(),
+        res.set_content(json{{"authenticated", opencode_has_credentials()}, {"source", nebula::runtime::saved_key_source("opencode-go")}}.dump(),
                         "application/json");
     });
     svr.Post("/auth/opencode", [](const httplib::Request& req, httplib::Response& res) {
@@ -137,7 +138,7 @@ void nebula::http::setup_auth_routes(httplib::Server& svr) {
         set_cors(res);
         res.set_content(json{{"authenticated", !firecrawl_api_key().empty()},
                              {"stored", !firecrawl_stored_api_key().empty()},
-                             {"source", saved_key_source("firecrawl")}}
+                             {"source", nebula::runtime::saved_key_source("firecrawl")}}
                             .dump(),
                         "application/json");
     });
@@ -168,7 +169,7 @@ void nebula::http::setup_auth_routes(httplib::Server& svr) {
         set_cors(res);
         res.set_content(json{{"authenticated", !config_get_api_key("openrouter").empty()},
                              {"stored", !stored_api_key("openrouter").empty()},
-                             {"source", saved_key_source("openrouter")}}
+                             {"source", nebula::runtime::saved_key_source("openrouter")}}
                             .dump(),
                         "application/json");
     });

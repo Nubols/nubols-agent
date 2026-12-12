@@ -100,9 +100,6 @@ std::string config_get_url();
 std::string config_get_model();
 std::string config_get_api_key();
 std::string config_get_api_key(const std::string& provider);
-// Where the key in use for opencode-go, openrouter or firecrawl comes from, in
-// words for the user; "" when there is none.
-std::string saved_key_source(const std::string& id);
 
 // The key config_get_api_key(provider) returns and where it came from: "saved
 // with /auth", an environment variable name, a key file, or "configuration

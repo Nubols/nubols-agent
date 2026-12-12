@@ -1272,7 +1272,7 @@ void register_builtin_commands() {
                  return CommandResult::Continue;
              }
              if (args == "opencode") {
-                 const auto source = saved_key_source("opencode-go");
+                 const auto source = nebula::runtime::saved_key_source("opencode-go");
                  if (!source.empty() && keep_existing("An OpenCode Go key is already configured (" + source + ")."))
                      return CommandResult::Continue;
                  const auto key = read_key("OpenCode API key: ");
@@ -1286,7 +1286,7 @@ void register_builtin_commands() {
                  return CommandResult::Continue;
              }
              if (args == "firecrawl") {
-                 const auto source = saved_key_source("firecrawl");
+                 const auto source = nebula::runtime::saved_key_source("firecrawl");
                  if (!source.empty() && keep_existing("A Firecrawl key is already configured (" + source + ")."))
                      return CommandResult::Continue;
                  std::cout << "Web search and fetch use Firecrawl. Get a free API key at https://firecrawl.dev.\n";
@@ -1301,7 +1301,7 @@ void register_builtin_commands() {
                  return CommandResult::Continue;
              }
              if (args == "openrouter") {
-                 const auto source = saved_key_source("openrouter");
+                 const auto source = nebula::runtime::saved_key_source("openrouter");
                  if (!source.empty() && keep_existing("An OpenRouter key is already configured (" + source + ")."))
                      return CommandResult::Continue;
                  std::cout << "Create an API key at https://openrouter.ai/settings/keys.\n";
