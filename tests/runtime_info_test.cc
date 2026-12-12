@@ -28,6 +28,7 @@ int main() {
     const json capabilities = nebula::runtime::capabilities_json();
     require(capabilities.at("api_version") == version.at("api_version"), "capabilities report the same API version");
     const json& features = capabilities.at("features");
+    require(features.at("live_turn_events") == true, "live turn events are discoverable");
     require(features.at("chat_streaming") == "sse", "SSE streaming is discoverable");
     require(features.at("workspace_changes") == true, "workspace change tracking is discoverable");
     require(features.at("explicit_workspace_paths") == true, "explicit workspace paths are discoverable");

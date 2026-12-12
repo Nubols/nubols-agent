@@ -41,6 +41,7 @@ json capabilities_json() {
                     {{"agents", true},
                      {"capability_management", true},
                      {"chat_streaming", "sse"},
+                     {"live_turn_events", true},
                      {"explicit_workspace_paths", true},
                      {"model_selection", true},
                      {"provider_device_auth", true},

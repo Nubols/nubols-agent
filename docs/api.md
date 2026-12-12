@@ -92,6 +92,7 @@ available in the running runtime.
   "api_version":"1",
   "features":{
     "chat_streaming":"sse",
+    "live_turn_events":true,
     "session_cwd":true,
     "workspace_changes":true,
     "workspace_revert":true
@@ -475,6 +476,32 @@ data: [DONE]
 | `tool_result` | `name`, `result` | Tool execution result |
 | `status` | `status: "stopped"` | Turn stopped after the provider response drained |
 | `[DONE]` | — | Turn complete (literal string, not JSON) |
+
+### Live turn details
+
+When `features.live_turn_events` is true, add `?detail=live` to
+`POST /chat/:name`, `GET /chat/:name/stream` or `GET /chat/:name/events`.
+Each reader chooses independently, even when replaying a turn started by a
+different client. Omit the parameter for the existing stream. The same
+active-turn and completed-tail replay limits apply.
+
+For direct turns and for queued, notice and hook turns on the event bus,
+live readers also receive these events in execution order.
+
+| Event | Fields and meaning |
+| --- | --- |
+| `live_run_start` | `run_id` and `history_size` (message count before inference) |
+| `request_start` | A provider request begins |
+| `retry` | `attempt`, `total`, `error` |
+| `tool_start` | `name` of a tool whose arguments are being prepared |
+| `request_end` | `has_pending_tools` and the step's complete assistant `content`. Do not append this text to streamed deltas. A turn may have several requests. |
+| `tool_output` | Tool `name`, call `id` and an incremental `content` string. For chunks containing invalid or incomplete UTF-8, `content_bytes` is an array of unsigned bytes in place of `content`. Join the chunks per call before decoding. |
+| `error` | Displayable provider error in `content` in place of the ordinary Markdown error delta. Existing transport errors still use `message`. |
+| `live_run_end` | Matching `run_id`, `status` (`done`, `cancelled` or `failed`), `error_code` and `error` |
+
+A command that returns immediately or a request rejected before inference
+has no live run. Direct turn streams still end with `[DONE]`. The event bus
+remains open across turns. Background subagents retain their existing events.
 
 ---
 

@@ -46,20 +46,24 @@ inline RunCallbacks make_event_run_callbacks(const std::shared_ptr<EventChannel>
     return cbs;
 }
 
-// Lifecycle/detail events used by live local viewers of foreground and background runs.
+// Existing local viewers consume every event. Shared streams can mark only
+// the additional callbacks as live detail without changing common events.
 inline RunCallbacks make_live_run_callbacks(const std::shared_ptr<EventChannel>& pipe,
-                                            const std::function<void(const SessionEvent&)>& observe = {}) {
+                                            const std::function<void(const SessionEvent&)>& observe = {},
+                                            SessionEvent::Detail detail = SessionEvent::Detail::Standard) {
     auto callbacks = make_event_run_callbacks(pipe, observe);
-    auto publish = [pipe, observe](json event) {
-        auto payload = pipe->push(std::move(event));
+    auto publish = [pipe, observe, detail](json event) {
+        auto payload = pipe->push(std::move(event), detail);
         if (observe)
             observe(*payload);
     };
     callbacks.on_request_start = [publish] {
         publish({{"type", "request_start"}});
     };
-    callbacks.on_request_end = [publish](bool ok, const std::string& text) {
-        publish({{"type", "request_end"}, {"ok", ok}, {"content", text}});
+    callbacks.on_request_end = [publish, detail](bool pending, const std::string& text) {
+        publish({{"type", "request_end"},
+                 {detail == SessionEvent::Detail::Live ? "has_pending_tools" : "ok", pending},
+                 {"content", text}});
     };
     callbacks.on_retry = [publish](int attempt, int total, const std::string& error) {
         publish({{"type", "retry"}, {"attempt", attempt}, {"total", total}, {"error", error}});
