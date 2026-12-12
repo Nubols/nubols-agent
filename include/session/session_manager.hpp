@@ -64,6 +64,10 @@ struct Session {
     std::string check_permission(const std::string& tool_name) const;
 };
 
+// The servers this session may use: its own selection, else its agent's, else
+// the catalog defaults. Sandbox mode leaves out local stdio servers.
+std::vector<std::string> enabled_mcp_servers(const Session& session);
+
 // Singleton. Manages all live sessions keyed by chat name. Thread-safe.
 class SessionManager {
 public:

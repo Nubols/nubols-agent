@@ -54,6 +54,14 @@ static bool session_mcp_enabled(const Session& sess, const std::string& name) {
     return !is_mcp_server_excluded_by_default(name, sess.cwd);
 }
 
+std::vector<std::string> enabled_mcp_servers(const Session& session) {
+    std::vector<std::string> names;
+    for (const auto& [name, _] : mcp_catalog(session.cwd))
+        if (session_mcp_enabled(session, name))
+            names.push_back(name);
+    return names;
+}
+
 std::string Session::check_permission(const std::string& tool_name) const {
     if (agent) {
         const auto it = agent->permissions.find(tool_name);
@@ -408,9 +416,7 @@ Session SessionManager::get_or_create(const std::string& chat_name, std::optiona
                               session.loaded_mcps.end());
     for (const auto& mcp_name : session.loaded_mcps)
         ensure_mcp_server(mcp_name, session.cwd);
-    for (const auto& [mcp_name, _] : mcp_catalog(session.cwd)) {
-        if (!session_mcp_enabled(session, mcp_name))
-            continue;
+    for (const auto& mcp_name : enabled_mcp_servers(session)) {
         if (std::find(session.loaded_mcps.begin(), session.loaded_mcps.end(), mcp_name) == session.loaded_mcps.end())
             session.loaded_mcps.push_back(mcp_name);
         ensure_mcp_server(mcp_name, session.cwd);
