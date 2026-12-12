@@ -93,6 +93,7 @@ available in the running runtime.
   "features":{
     "chat_selection":true,
     "chat_streaming":"sse",
+    "composer_queue":true,
     "filename_titles":true,
     "history_transcript":true,
     "revision_checked_sends":true,
@@ -430,6 +431,32 @@ first sends `{"type":"replay_reset","reason":"completed_history_trimmed",
 than present a partial tail as a full answer. Active turns are fully retained;
 existing subscribers pin unread events until delivery or disconnect, so trimming
 does not interrupt their output.
+
+### Pending composer input
+
+With `features.composer_queue`, a client can persist unsent text for a saved
+chat while a turn is running. These operations never schedule a turn.
+Pending input survives a restart and follows a chat rename. Forks start with
+empty input. Deleting a chat removes its pending input and recovery file.
+
+`GET /chat/:name/pending` returns an opaque `revision` and an ordered `items`
+array. Each item has `kind` (`message` or `hook`) and `text`. For a hook the
+text is a display label. No event payload is returned.
+
+`POST /chat/:name/pending` accepts the current `revision` and an `action`.
+It returns the updated snapshot on success.
+
+- `append` adds a nonempty `message`. Shell and slash commands, NUL bytes
+  and event objects are rejected.
+- `restore` removes the newest user message and returns it in `message`,
+  skipping hooks so the composer can restore a draft.
+- `take` removes the first item and returns it in `message` only if it is
+  a user message. A hook at the front stays in place and blocks this action.
+
+A stale revision returns 409 with `pending_conflict`. If no message is
+eligible, the response is 409 with `no_pending_message`. Reload after an
+ambiguous disconnect before deciding whether to submit another action.
+Use the chat queue below for work that should run automatically.
 
 ### Chat queue
 

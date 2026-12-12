@@ -25,6 +25,7 @@
 #include "session/chat_registry.hpp"
 #include "session/chat_search.hpp"
 #include "session/chat_title.hpp"
+#include "session/pending_input.hpp"
 #include "session/session_manager.hpp"
 #include "tools/changes.hpp"
 #include "tools/terminals.hpp"
@@ -39,6 +40,89 @@
 using nebula::http::cancel_chat_turn;
 using nebula::http::cancel_registered_runs;
 using nebula::http::set_cors;
+
+namespace {
+json pending_preview(const json& entry) {
+    if (entry.is_string())
+        return {{"kind", "message"}, {"text", entry}};
+    if (entry.is_object() && entry.contains("event") && entry.at("event").is_object()) {
+        const auto& event = entry.at("event");
+        const auto name = event.value("hook", "");
+        const auto content = event.value("content", "");
+        return {{"kind", "hook"}, {"text", "[hook] " + (name.empty() ? content.substr(0, content.find('\n')) : name)}};
+    }
+    if (entry.is_object() && entry.contains("text") && entry.at("text").is_string())
+        return {{"kind", "message"}, {"text", entry.at("text")}};
+    throw std::runtime_error("Invalid pending input");
+}
+
+void pending_input_route(const httplib::Request& req, httplib::Response& res) {
+    set_cors(res);
+    auto fail = [&](int code, const std::string& reason) {
+        res.status = code;
+        res.set_content(json{{"error", reason}}.dump(), "application/json");
+    };
+    std::string action, revision, message;
+    if (req.method == "POST") {
+        const auto body = json::parse(req.body, nullptr, false);
+        if (!body.is_object() || !body.contains("action") || !body.at("action").is_string() || !body.contains("revision") ||
+            !body.at("revision").is_string())
+            return fail(400, "action and revision required");
+        action = body.at("action");
+        revision = body.at("revision");
+        if (action == "append" && body.size() == 3 && body.contains("message") && body.at("message").is_string()) {
+            message = body.at("message");
+            // Do not allow a network writer to plant a future shell or slash command.
+            if (message.empty() || message.front() == '!' || message.front() == '/' || message.find('\0') != std::string::npos)
+                return fail(400, "expected plain message");
+        } else if ((action != "restore" && action != "take") || body.size() != 2)
+            return fail(400, "invalid pending action");
+    }
+    json items = json::array();
+    json result = json::object();
+    try {
+        const auto snapshot = pending_input_snapshot(req.matches[1], [&](PendingInputSnapshot& state) {
+            for (const auto& entry : state.entries)
+                items.push_back(pending_preview(entry));
+            if (action.empty())
+                return false;
+            if (state.revision != revision) {
+                fail(409, "pending_conflict");
+                return false;
+            }
+            if (action == "append") {
+                state.entries.push_back(message);
+                items.push_back(pending_preview(message));
+                return true;
+            }
+            // Ctrl+Y restores the newest user message, skipping hooks. FIFO
+            // consumption must never skip or remove a runtime event.
+            size_t end = items.size();
+            if (action == "restore")
+                while (end && items[end - 1].at("kind") == "hook")
+                    --end;
+            const size_t index = action == "take" || !end ? 0 : end - 1;
+            if (!end || items[index].at("kind") == "hook") {
+                fail(409, "no_pending_message");
+                return false;
+            }
+            result["message"] = items[index].at("text");
+            state.entries.erase(index);
+            items.erase(index);
+            return true;
+        });
+        if (!snapshot)
+            return fail(404, "chat_not_found");
+        if (res.status == 409)
+            return;
+        result["items"] = std::move(items);
+        result["revision"] = snapshot->revision;
+        res.set_content(result.dump(), "application/json");
+    } catch (const std::exception&) {
+        fail(500, "pending_storage_error");
+    }
+}
+} // namespace
 
 // ── setup_http_api ────────────────────────────────────────────────────────────
 
@@ -198,6 +282,10 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         res.status = 202;
         res.set_content(R"({"ok":true,"status":"cancelling"})", "application/json");
     });
+
+    // A composer's pending input is durable but never schedules a turn.
+    svr.Get(R"(/chat/([^/]+)/pending)", pending_input_route);
+    svr.Post(R"(/chat/([^/]+)/pending)", pending_input_route);
 
     // The chat's queue: the user's messages sent while it was busy and hooks
     // waiting for it, in the order they will run. Changes also stream on

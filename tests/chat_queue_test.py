@@ -107,6 +107,16 @@ with tempfile.TemporaryDirectory(prefix='nubols-queue-') as directory:
             assert snapshot['format'] == 'context' and snapshot['data']['messages'] > 0
             assert turn.is_alive() and asked == ['slow turn'], asked
 
+        # Pending composer operations are synchronous even while this
+        # provider holds the turn. No item joins the automatic work queue.
+        with request('/chat/default/pending') as response:
+            pending = json.load(response)
+        with request('/chat/default/pending', {'revision': pending['revision'], 'action': 'append', 'message': 'draft'}) as response:
+            pending = json.load(response)
+        with request('/chat/default/pending', {'revision': pending['revision'], 'action': 'restore'}) as response:
+            assert json.load(response)['message'] == 'draft'
+        assert turn.is_alive() and asked == ['slow turn']
+
         def queue(text):
             with request('/chat/default/queue', {'message': text}) as response:
                 return json.load(response)['id']
