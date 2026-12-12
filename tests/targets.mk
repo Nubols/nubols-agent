@@ -638,3 +638,10 @@ test: private_runtime_test
 tui_sign_in_test: nubols
 	python3 tests/tui_sign_in_test.py ./nubols
 test: tui_sign_in_test
+
+.PHONY: external_runtime_test
+$(OBJ_DIR)/external_runtime_tui: $(OBJ_DIR)/tests/external_runtime_tui.o $(filter-out $(OBJ_DIR)/main.o,$(NUBOLS_OBJS)) $(SHARED_OBJS)
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(LIBS)
+external_runtime_test: nubols $(OBJ_DIR)/external_runtime_tui
+	python3 tests/external_runtime_test.py ./nubols ./$(OBJ_DIR)/external_runtime_tui
+test: external_runtime_test
