@@ -38,6 +38,7 @@ endif
 # ── Source groups ─────────────────────────────────────────────────────────────
 CORE_SRCS = \
     $(SRC_DIR)/runtime/input_images.cc \
+    $(SRC_DIR)/runtime/pasted_images.cc \
     $(SRC_DIR)/util/allocator.cc \
     $(SRC_DIR)/util/debug_log.cc \
     $(SRC_DIR)/util/json_io.cc \

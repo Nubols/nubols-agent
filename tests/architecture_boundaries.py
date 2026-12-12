@@ -16,7 +16,7 @@ EXTENSIONS = {".h", ".hh", ".hpp", ".hxx", ".c", ".cc", ".cpp", ".cxx"}
 LAYERS = (
     ("util", "platform"),
     ("security", "runtime/paths", "runtime/runtime_info", "runtime/documentation",
-     "runtime/input_images", "runtime/harness_messages", "runtime/primitives"),
+     "runtime/input_images", "runtime/pasted_images", "runtime/harness_messages", "runtime/primitives"),
     ("session",),
     ("auth", "config", "runtime/usage"),
     ("remote",),

@@ -11,9 +11,9 @@
 #include <thread>
 
 using nebula::client::EventParser;
+using nebula::client::route;
 using nebula::client::RuntimeClient;
 using nebula::client::RuntimeError;
-using nebula::client::route;
 using Stream = RuntimeClient::Stream;
 
 static int refused(const std::function<void()>& request) {
@@ -58,13 +58,23 @@ int main() {
         assert(stat(fs::path(socket).parent_path().c_str(), &info) == 0 && (info.st_mode & 0777) == 0700);
 
         RuntimeClient stranger({socket, "", 0, ""}), wrong({socket, "", 0, "wrong"});
-        assert(refused([&] { stranger.get("/chats"); }) == 401);
-        assert(refused([&] { wrong.get("/chats"); }) == 401);
-        assert(refused([&] { stranger.stream("/runs/events")->run([](const auto&) { return true; }); }) == 401);
+        assert(refused([&] {
+                   stranger.get("/chats");
+               }) == 401);
+        assert(refused([&] {
+                   wrong.get("/chats");
+               }) == 401);
+        assert(refused([&] {
+                   stranger.stream("/runs/events")->run([](const auto&) {
+                       return true;
+                   });
+               }) == 401);
 
         const RuntimeClient runtime({socket, "", 0, listener.token()});
         assert(runtime.get("/runtime/capabilities").at("features").is_object());
-        assert(refused([&] { runtime.get("/no/such/route"); }) == 404);
+        assert(refused([&] {
+                   runtime.get("/no/such/route");
+               }) == 404);
 
         // The listener serves this process's own runtime.
         const auto chat = new_transient_chat_id();
@@ -75,7 +85,9 @@ int main() {
 
         // A stream ends when its reader says so, or when another thread does.
         auto stream = runtime.stream("/runs/events");
-        assert(stream->run([](const auto& event) { return event.at("type") != "run_snapshot"; }) == Stream::End::Stopped);
+        assert(stream->run([](const auto& event) {
+            return event.at("type") != "run_snapshot";
+        }) == Stream::End::Stopped);
         stream = runtime.stream("/runs/events");
         std::atomic<bool> open{false};
         std::thread stopper([&] {
@@ -93,12 +105,16 @@ int main() {
         // Stopped before it starts: it never connects.
         stream = runtime.stream("/runs/events");
         stream->stop();
-        assert(stream->run([](const auto&) { return true; }) == Stream::End::Stopped);
+        assert(stream->run([](const auto&) {
+            return true;
+        }) == Stream::End::Stopped);
     }
     assert(!fs::exists(fs::path(socket).parent_path()) && "the socket goes with its listener");
     assert(!fs::exists(home + "/state/http-token") && "a private runtime writes no token file");
     const RuntimeClient gone({socket, "", 0, "x"});
-    assert(refused([&] { gone.get("/chats"); }) == 0);
+    assert(refused([&] {
+               gone.get("/chats");
+           }) == 0);
     fs::remove_all(home);
     std::cout << "PASS: event parsing, private socket, authentication, requests, streams and shutdown\n";
 }

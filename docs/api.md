@@ -990,7 +990,7 @@ models and marks Ollama configured while it serves models.
 ### Firecrawl web tools
 
 The OpenCode Go, OpenRouter and Firecrawl `GET` routes also return `source`, which
-says where the key in use comes from, or is empty when there is none.
+says where the key in use comes from. It is absent when there is none.
 
 `GET /auth/firecrawl` returns `authenticated` (a stored or environment key is
 available) and `stored` (a key was saved through the runtime). `POST

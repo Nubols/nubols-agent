@@ -1,6 +1,6 @@
 #include "tui/input_images.hpp"
 #include "linenoise.h"
-#include "runtime/input_images.hpp"
+#include "runtime/pasted_images.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <cstring>

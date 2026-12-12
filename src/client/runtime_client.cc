@@ -39,7 +39,8 @@ httplib::Headers headers(const Endpoint& endpoint) {
 std::string with_query(const std::string& path, const Query& query) {
     std::string out = path;
     for (const auto& [key, value] : query)
-        out += (out.size() == path.size() ? "?" : "&") + httplib::encode_uri_component(key) + "=" + httplib::encode_uri_component(value);
+        out +=
+            (out.size() == path.size() ? "?" : "&") + httplib::encode_uri_component(key) + "=" + httplib::encode_uri_component(value);
     return out;
 }
 

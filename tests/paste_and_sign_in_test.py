@@ -88,7 +88,7 @@ if sys.argv[1:] == ['auth', 'status', '--json']:
 
         # Where a key comes from
         assert call('GET', '/auth/firecrawl')[1]['source'] == 'from NUBOLS_FIRECRAWL_API_KEY'
-        assert call('GET', '/auth/openrouter')[1]['source'] == ''
+        assert 'source' not in call('GET', '/auth/openrouter')[1]
         assert call('POST', '/auth/openrouter', {'api_key': 'saved'})[0] == 200
         assert call('GET', '/auth/openrouter')[1]['source'] == 'saved with /auth'
 

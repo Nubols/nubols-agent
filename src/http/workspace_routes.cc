@@ -1,7 +1,7 @@
 #include "http/http_server.hpp"
 #include "http/response.hpp"
 #include "http/route_groups.hpp"
-#include "runtime/input_images.hpp"
+#include "runtime/pasted_images.hpp"
 #include "session/session_manager.hpp"
 
 #include <dirent.h>
