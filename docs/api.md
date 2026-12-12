@@ -269,6 +269,17 @@ GET /chat/main?limit=80&before=412         → the 80 before history index 412
 Without `limit` the whole history is returned, as before. An invalid `limit` or
 `before`, or `before` without `limit`, returns 400.
 
+**Failed runs.** A run that stops on an error (a provider error such as a
+used-up quota, or a run budget) saves why, after its last message:
+
+```json
+{"role": "event", "event": "run_error", "error_code": "provider_error",
+ "content": "You exceeded your current quota…", "created_at_ms": 1784649605000}
+```
+
+It is for display only: like the compaction marker, it is never sent to the
+model.
+
 ### `DELETE /chat/:name`
 
 Cancel any active turn, wait for it to finish, then delete the chat file and

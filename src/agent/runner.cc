@@ -347,6 +347,15 @@ TurnResult run_turn(TurnRequest turn) {
             cbs.on_error(error_display(detail, false));
         else if (cbs.on_text)
             cbs.on_text(error_display(detail, true));
+        // A saved run keeps why it stopped (a provider's quota error, a
+        // budget), so every later view of the chat shows it, not only the
+        // live stream. The model never sees this entry.
+        if (turn.checkpoint)
+            messages.push_back({{"role", "event"},
+                                {"event", "run_error"},
+                                {"error_code", code},
+                                {"content", detail},
+                                {"created_at_ms", message_timestamp_ms()}});
         checkpoint();
         return TurnResult{TurnStatus::Failed, code, detail};
     };

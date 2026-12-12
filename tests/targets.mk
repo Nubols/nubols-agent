@@ -580,3 +580,8 @@ chat_terminals_test: nubols
 test: step_text_history_test
 step_text_history_test: nubols
 	python3 tests/step_text_history_test.py ./nubols
+
+.PHONY: run_error_history_test
+test: run_error_history_test
+run_error_history_test: nubols
+	python3 tests/run_error_history_test.py ./nubols
