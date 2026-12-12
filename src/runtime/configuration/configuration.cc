@@ -1,6 +1,7 @@
 #include "runtime/configuration/configuration.hpp"
 #include "agent/context.hpp"
 #include "config/config.hpp"
+#include "config/mcp.hpp"
 #include "platform/sandbox.hpp"
 #include "remote/model_catalog.hpp"
 #include "runtime/configuration/capabilities.hpp"
@@ -469,6 +470,17 @@ void configure_capability_selection(const std::string& chat, const std::string& 
         else
             session.selected_mcps = selected;
     });
+    if (kind != "mcps")
+        return;
+    // Connect the chosen servers now, so the next request already has their tools.
+    const auto session = manager.get_or_create(chat);
+    const auto loaded = enabled_mcp_servers(session);
+    for (const auto& name : loaded)
+        (void)ensure_mcp_server(name, session.cwd);
+    manager.update(chat, [&](Session& live) {
+        live.loaded_mcps = loaded;
+    });
+    save_session_loaded_mcps(chat, loaded);
 }
 
 void configure_session_agent(const std::string& chat, AgentDef agent, const std::string& markdown) {

@@ -91,6 +91,7 @@ available in the running runtime.
   "version":"0.2.5",
   "api_version":"1",
   "features":{
+    "chat_capability_selection":true,
     "chat_selection":true,
     "chat_streaming":"sse",
     "filename_titles":true,
@@ -502,6 +503,23 @@ Pause or resume hooks for a chat.
 ```json
 {"paused": true}
 ```
+
+### `PUT /chat/:name/capabilities`
+
+With `features.chat_capability_selection`, choose which skills and MCP servers
+one saved or unsaved chat uses. Send either list or both:
+
+```json
+{"skills":["review"],"mcps":null}
+```
+
+A list replaces the chat's selection, `[]` turns that kind off, and `null`
+returns to what the chat's agent allows. A missing key is left unchanged.
+Names come from `GET /capabilities?chat=` and `GET /mcps?chat=`; an unknown name
+returns 400 and changes nothing. Selected MCP servers connect before the
+response, and the next model request uses them. Local stdio servers stay off in
+Sandbox mode. The response is the chat's session state, where
+`selected_skills` and `selected_mcps` appear only while a selection is set.
 
 ### `PUT /chat/:name/title`
 

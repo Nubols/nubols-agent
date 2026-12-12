@@ -438,6 +438,11 @@ configuration_documents_route_test: nubols
 	python3 tests/configuration_documents_route_test.py ./nubols
 test: configuration_documents_route_test
 
+.PHONY: chat_capabilities_test
+chat_capabilities_test: nubols
+	python3 tests/chat_capabilities_test.py ./nubols
+test: chat_capabilities_test
+
 .PHONY: cross_process_turn_test
 test: cross_process_turn_test
 cross_process_turn_test: nubols

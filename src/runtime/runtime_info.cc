@@ -40,6 +40,7 @@ json capabilities_json() {
                    {"features",
                     {{"agents", true},
                      {"capability_management", true},
+                     {"chat_capability_selection", true},
                      {"chat_selection", true},
                      {"chat_streaming", "sse"},
                      {"filename_titles", true},

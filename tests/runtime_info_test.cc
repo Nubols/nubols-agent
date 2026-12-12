@@ -28,6 +28,7 @@ int main() {
     const json capabilities = nebula::runtime::capabilities_json();
     require(capabilities.at("api_version") == version.at("api_version"), "capabilities report the same API version");
     const json& features = capabilities.at("features");
+    require(features.at("chat_capability_selection") == true, "chat capability selection is discoverable");
     require(features.at("filename_titles") == true, "filename titles are discoverable");
     require(features.at("history_transcript") == true, "history transcript is discoverable");
     require(features.at("revision_checked_sends") == true, "revision checked sends are discoverable");

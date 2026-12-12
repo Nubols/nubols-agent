@@ -1203,14 +1203,7 @@ void register_builtin_commands() {
                                                                          checked_state(names, sess.selected_mcps));
 
                           sess.selected_mcps = checked_names(names, selected);
-                          sess.loaded_mcps = *sess.selected_mcps;
-                          for (const auto& name : sess.loaded_mcps)
-                              ensure_mcp_server(name);
                           nebula::runtime::configure_capability_selection(chat, "mcps", sess.selected_mcps);
-                          SessionManager::instance().update(chat, [&](Session& live) {
-                              live.loaded_mcps = sess.loaded_mcps;
-                          });
-                          save_session_loaded_mcps(chat, sess.loaded_mcps);
                           return CommandResult::Continue;
                       }});
 
