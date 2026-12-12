@@ -1,9 +1,13 @@
 #pragma once
-#include "json.hpp"
+
 #include <atomic>
 #include <string>
-struct Session;
+
 namespace tui {
-// A user-requested terminal command, separate from agent tool capture.
-nlohmann::json run_terminal_shell(const std::string& command, const Session& session, std::atomic<bool>& stop);
+
+// Runs the user's `!command` in the runtime and shows it on this terminal
+// until it ends. The runtime saves its output in the chat's history. False
+// when it did not run; the reason is on the screen.
+bool run_shell_command(const std::string& chat, const std::string& command, std::atomic<bool>& stop);
+
 } // namespace tui

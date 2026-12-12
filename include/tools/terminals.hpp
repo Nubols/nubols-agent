@@ -127,6 +127,7 @@ public:
         bool exited = false;    // and `data` holds the last of it
     };
     RawRead read_raw(std::size_t from, std::chrono::milliseconds timeout);
+    std::size_t raw_end() const; // the offset after the newest byte
     // While a one-shot command has a reader, or is about to, its output waits
     // for the reader instead of being dropped.
     void attach_reader();

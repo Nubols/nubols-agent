@@ -539,7 +539,8 @@ Pause or resume hooks for a chat.
 ### Terminals and shell commands
 
 `GET /chat/:name/terminals` lists a chat's terminals and
-`POST /chat/:name/terminals/:terminal/stop` stops one. With
+`POST /chat/:name/terminals/:terminal/stop` stops one without telling the agent,
+unless the body has `"notify": true`. With
 `features.terminal_streams`, a client can also open and use them:
 
 - `POST /chat/:name/terminals` with optional `name`, `command`, `rows` and
@@ -551,7 +552,7 @@ Pause or resume hooks for a chat.
   201 with a `terminal` id for the routes below and a `run_id` that
   `POST /runs/:id/cancel` accepts. Returns 409 while the chat is busy.
 - `GET .../terminals/:terminal/stream` is an SSE stream of raw output. It starts
-  with `terminal_start`, then sends `terminal_output` events with base64 `data`
+  with `terminal_start`, whose `size` is the byte count printed so far, then sends `terminal_output` events with base64 `data`
   and the byte `offset` of their first byte, then `terminal_exit` with
   `exit_code` and `[DONE]`. To resume, pass `?offset=` one past the last byte
   received. The runtime keeps about the last 256 KiB; a later first offset means

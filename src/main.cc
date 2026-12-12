@@ -5,10 +5,12 @@
 #include "cli/update.hpp"
 #include "config/agent_md.hpp"
 #include "config/config.hpp"
+#include "http/private_listener.hpp"
 #include "runtime/execution/command_owner.hpp"
 #include "runtime/runtime_info.hpp"
 #include "session/session.hpp"
 #include "tui/app.hpp"
+#include "tui/runtime.hpp"
 #include "tui/terminal_capture.hpp"
 #include "util/allocator.hpp"
 #include "util/debug_log.hpp"
@@ -63,6 +65,13 @@ int main(int argc, char** argv) {
         std::unique_ptr<tui::TerminalCapture> capture;
         if (!cli.server_mode)
             capture = std::make_unique<tui::TerminalCapture>();
+        // The TUI reaches the runtime only through its API, here over a
+        // private connection to this same process.
+        std::unique_ptr<nebula::http::PrivateListener> listener;
+        if (!cli.server_mode) {
+            listener = std::make_unique<nebula::http::PrivateListener>();
+            tui::connect_runtime({listener->socket_path(), "", 0, listener->token()});
+        }
         AppState app;
         bootstrap_app(cli, app);
         // No migration of pre-agent-profile settings: say clearly what is ignored.

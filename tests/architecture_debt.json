@@ -141,11 +141,6 @@
   "src/tui/session_print.cc: include session/session.hpp",
   "src/tui/session_print.cc: include session/session_explain.hpp",
   "src/tui/session_print.cc: include session/session_manager.hpp",
-  "src/tui/shell.cc: include security/security_mode.hpp",
-  "src/tui/shell.cc: include session/session_manager.hpp",
-  "src/tui/shell.cc: include tools/bash.hpp",
-  "src/tui/terminal_attach.cc: include session/session_manager.hpp",
-  "src/tui/terminal_attach.cc: include tools/terminals.hpp",
   "src/tui/transcript.cc: include runtime/execution/event_channel.hpp",
   "src/tui/transcript.cc: include runtime/input_images.hpp",
   "src/tui/transcript.cc: include tools/presentation.hpp"

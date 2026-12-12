@@ -6,6 +6,7 @@
 #include "tui/background_view.hpp"
 #include "tui/input_images.hpp"
 #include "tui/prompt_marker.hpp"
+#include "tui/runtime.hpp"
 #include "tui/shell.hpp"
 
 #include "agent/prompt.hpp"
@@ -468,95 +469,34 @@ static bool handle_tui_turn(AppState& app) {
     return true;
 }
 
-static std::string shell_context_content(const std::string& cmd, const json& result) {
-    std::string out = "I ran this shell command:\n\n```bash\n" + cmd + "\n```\n\n";
-    if (result.value("skipped", false)) {
-        out += "The command was skipped.";
-        return out;
-    }
-    if (result.contains("error") && result["error"].is_string()) {
-        out += "Error:\n\n```\n" + result["error"].get<std::string>() + "\n```";
-        return out;
-    }
-    int exit_code = result.contains("exit_code") && result["exit_code"].is_number_integer() ? result["exit_code"].get<int>() : 0;
-    std::string output = result.value("output", "");
-    std::istringstream in(output);
-    std::string preview;
-    std::string line;
-    int lines = 0;
-    bool truncated = false;
-    while (std::getline(in, line)) {
-        if (lines >= 5) {
-            truncated = true;
-            break;
-        }
-        preview += line + "\n";
-        ++lines;
-    }
-    out += "Exit code: " + std::to_string(exit_code) + "\n\n";
-    out += "First " + std::to_string(lines) + " output line" + (lines == 1 ? "" : "s") + ":\n\n";
-    out += "```\n" + preview;
-    if (truncated)
-        out += "... <output truncated; rerun the command if full output is needed>\n";
-    out += "```";
-    return out;
-}
-
-static json shell_message(const std::string& cmd, const json& result) {
-    json msg = {
-        {"role", "shell"},
-        {"cmd", cmd},
-        {"exit_code", result.contains("exit_code") && result["exit_code"].is_number_integer() ? result["exit_code"].get<int>() : -1},
-        {"output", result.value("output", "")},
-        {"context", shell_context_content(cmd, result)}};
-    if (result.contains("error"))
-        msg["error"] = result["error"];
-    return msg;
-}
-
 static void handle_shell_shortcut(AppState& app, const std::string& cmd) {
     if (cmd.empty()) {
         std::cout << "Usage: !<bash command>\n";
         return;
     }
 
-    const Session shell_session = SessionManager::instance().get_or_create(app.chat_name);
-    RunContext context;
-    context.session_name = app.chat_name;
-    context.security_mode = shell_session.security_mode;
-    context.working_directory = shell_session.cwd;
-    context.workspace_root = shell_session.cwd.empty() ? shell_session.workspace_root : shell_session.cwd;
-    context.usage_purpose = "shell";
-    context.update_context_usage = false;
-    context.use_compaction = false;
-    RunContextScope run_context(std::move(context));
-
     tui::set_conversation_screen(false);
     linenoiseSetIdleCallback(nullptr);
     tui::flush_background_messages(nullptr);
     linenoiseSetContinuousMode(0);
-    json result;
+    bool ran = false;
     try {
-        result = tui::run_terminal_shell(cmd, shell_session, g_stop);
+        ran = tui::run_shell_command(app.chat_name, cmd, g_stop);
     } catch (...) {
         linenoiseSetContinuousMode(1);
         throw;
     }
     linenoiseSetContinuousMode(1);
-    app.composer_gap_ready = result.value("streamed", false);
-    if (result.value("skipped", false))
+    app.composer_gap_ready = ran;
+    if (!ran)
         return;
-
-    if (result.contains("error") && result["error"].is_string()) {
-        std::cout << result["error"].get<std::string>() << "\n";
-    } else if (!result.value("streamed", false)) {
-        std::string output = result.value("output", "");
-        std::cout << output;
-        if (!output.empty() && output.back() != '\n')
-            std::cout << "\n";
-    }
-    app.messages.push_back(shell_message(cmd, result));
-    save_chat_session_state(app);
+    // The runtime added the command to the chat.
+    auto saved = load_chat_snapshot(app.chat_name);
+    if (is_transient_chat(app.chat_name))
+        app.messages.push_back(saved.messages.back());
+    else
+        app.messages = std::move(saved.messages);
+    app.history_revision = std::move(saved.revision);
 }
 
 static void sync_chat_after_command(AppState& app, bool previous_empty) {
@@ -680,6 +620,11 @@ void run_tui(AppState& app) {
 
             if (run_agent && !handle_tui_turn(app))
                 break;
+        } catch (const nebula::client::RuntimeError& error) {
+            g_turn_active.store(false);
+            g_cancel.store(false);
+            app.composer_gap_ready = false;
+            std::cout << "\n" << tui::c(tui::kError) << error.what() << tui::c(tui::kReset) << "\n";
         } catch (const ChatHistoryConflict& error) {
             g_turn_active.store(false);
             g_cancel.store(false);

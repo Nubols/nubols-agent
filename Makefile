@@ -154,6 +154,8 @@ TUI_RUNTIME_SRCS = \
 TUI_CLI_SRCS = \
     $(SRC_DIR)/tui/input_images.cc \
     $(SRC_DIR)/tui/shell.cc \
+    $(SRC_DIR)/tui/runtime.cc \
+    $(SRC_DIR)/tui/remote_terminal.cc \
     $(SRC_DIR)/tui/terminal_attach.cc \
     $(SRC_DIR)/tui/app.cc \
     $(SRC_DIR)/tui/responsive_turn.cc \
