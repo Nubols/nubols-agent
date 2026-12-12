@@ -34,6 +34,7 @@ user-facing steps.
 | `DELETE /auth/chatgpt/:flow_id` | Cancels the pending attempt and releases its loopback listener. |
 | `POST /auth/chatgpt/:flow_id/callback` | Accepts JSON `{"callback_url":"..."}` from the user's browser; returns 202 when accepted or 400 when invalid. |
 | `DELETE /auth/chatgpt` | Removes this runtime's stored sign-in. |
+| `POST /auth/claude` | With `features.sign_in_terminal`: runs `claude auth login` on a terminal. Optional `rows`, `columns` and `term`. Returns 201 with `chat` and `terminal` for the [terminal routes](#terminals-and-shell-commands); its exit event has the new sign-in `status`. |
 | `GET /auth/claude?refresh=1` | Checks the official CLI's current authentication state without returning credentials. |
 
 Remote ChatGPT completion accepts only the pending flow's exact loopback URL
@@ -101,6 +102,8 @@ available in the running runtime.
     "live_turn_events":true,
     "structured_commands":true,
     "session_cwd":true,
+    "pasted_images":true,
+    "sign_in_terminal":true,
     "terminal_streams":true,
     "transient_chats":true,
     "user_subagents":true,
@@ -841,6 +844,10 @@ characters, and symlinked upload directories, are rejected. Maximum 10 MiB
 per request and 25 MiB retained attachment storage per attachment folder; remove old
 files to reclaim space. `DELETE /files/attachment?path=<absolute path>` removes
 an uploaded regular file in a workspace attachment folder, never arbitrary paths.
+With `features.pasted_images`, `POST /files/pasted-image` takes raw PNG bytes (10
+MiB at most) and returns 201 with the same `path` and `size`. It keeps the image in
+the runtime's private state folder instead of the project.
+`DELETE /files/pasted-image?path=<absolute path>` removes one that was not sent.
 The chat client uploads on selection, deletes on removal, and appends
 `Attached files:` followed by absolute paths to the user prompt.
 
@@ -981,6 +988,9 @@ is `available: false` without an error. `GET /models` includes both providers'
 models and marks Ollama configured while it serves models.
 
 ### Firecrawl web tools
+
+The OpenCode Go, OpenRouter and Firecrawl `GET` routes also return `source`, which
+says where the key in use comes from. It is absent when there is none.
 
 `GET /auth/firecrawl` returns `authenticated` (a stored or environment key is
 available) and `stored` (a key was saved through the runtime). `POST

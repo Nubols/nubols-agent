@@ -233,7 +233,8 @@ Browser adapters call authenticated `POST /mcps/<name>/auth` with
 `{"redirect_uri":"https://your-app/callback"}`. The response contains a pending
 `mcp_authorization` event and authorization URL. The adapter receives the browser
 callback and submits `{"state":"...","code":"..."}` to authenticated
-`POST /mcps/auth/callback`; sending `error` cancels that state instead.
+`POST /mcps/auth/callback`; sending `error` cancels that state instead. Add
+`"connect": true` to also connect the server once it is authorized.
 
 ### Session scope and reload
 

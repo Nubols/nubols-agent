@@ -32,18 +32,6 @@ Target find_target(const std::string& chat, const std::string& name) {
     return {terminals::find(chat, name), nullptr};
 }
 
-// Optional "rows" and "columns"; false when they are not usable sizes.
-bool read_size(const json& body, unsigned short& rows, unsigned short& columns) {
-    for (const auto& [key, value] : {std::pair{"rows", &rows}, std::pair{"columns", &columns}}) {
-        if (!body.contains(key))
-            continue;
-        if (!body[key].is_number_integer() || body[key].get<long long>() < 1 || body[key].get<long long>() > 10000)
-            return false;
-        *value = body[key].get<unsigned short>();
-    }
-    return true;
-}
-
 bool optional_string(const json& body, const char* key) {
     return !body.contains(key) || body[key].is_string();
 }
@@ -98,6 +86,17 @@ void stream_terminal(const Target& target, std::size_t offset, const std::shared
 
 } // namespace
 
+bool read_terminal_size(const json& body, unsigned short& rows, unsigned short& columns) {
+    for (const auto& [key, value] : {std::pair{"rows", &rows}, std::pair{"columns", &columns}}) {
+        if (!body.contains(key))
+            continue;
+        if (!body[key].is_number_integer() || body[key].get<long long>() < 1 || body[key].get<long long>() > 10000)
+            return false;
+        *value = body[key].get<unsigned short>();
+    }
+    return true;
+}
+
 void setup_terminal_routes(httplib::Server& svr, const std::shared_ptr<StreamSlots>& stream_slots) {
     // The chat's terminals: GET lists them; changes stream on
     // /chat/:name/events as {"type":"terminals","items":[...]}.
@@ -113,7 +112,7 @@ void setup_terminal_routes(httplib::Server& svr, const std::shared_ptr<StreamSlo
     // TUI, no notice starts a turn; the agent sees the exit when it next reads.
     svr.Post(R"(/chat/([^/]+)/terminals/([^/]+)/stop)", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
-        const auto terminal = terminals::find(req.matches[1], req.matches[2]);
+        const auto terminal = find_target(req.matches[1], req.matches[2]).terminal;
         if (!terminal) {
             res.status = 404;
             res.set_content(R"({"ok":false,"error":"no terminal with that name"})", "application/json");
@@ -135,7 +134,7 @@ void setup_terminal_routes(httplib::Server& svr, const std::shared_ptr<StreamSlo
         const auto body = json::parse(req.body, nullptr, false);
         TerminalSpec spec;
         if (!body.is_object() || !optional_string(body, "name") || !optional_string(body, "command") ||
-            !read_size(body, spec.rows, spec.columns))
+            !read_terminal_size(body, spec.rows, spec.columns))
             return fail(res, 400, "expected name, command, rows and columns");
         if (!chat_open(chat))
             return fail(res, 404, "chat not found");
@@ -167,7 +166,7 @@ void setup_terminal_routes(httplib::Server& svr, const std::shared_ptr<StreamSlo
         const auto body = json::parse(req.body, nullptr, false);
         runtime::ShellRequest request;
         if (!body.is_object() || !body.contains("command") || !body["command"].is_string() || !optional_string(body, "term") ||
-            !read_size(body, request.rows, request.columns))
+            !read_terminal_size(body, request.rows, request.columns))
             return fail(res, 400, "expected command, rows, columns and term");
         request.chat = req.matches[1];
         request.command = body["command"];
@@ -222,7 +221,7 @@ void setup_terminal_routes(httplib::Server& svr, const std::shared_ptr<StreamSlo
         set_cors(res);
         const auto body = json::parse(req.body, nullptr, false);
         unsigned short rows = 0, columns = 0;
-        if (!body.is_object() || !read_size(body, rows, columns) || !rows || !columns)
+        if (!body.is_object() || !read_terminal_size(body, rows, columns) || !rows || !columns)
             return fail(res, 400, "expected rows and columns");
         const auto terminal = find_target(req.matches[1], req.matches[2]).terminal;
         if (!terminal)

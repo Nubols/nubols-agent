@@ -28,6 +28,7 @@ int main() {
     const json capabilities = nebula::runtime::capabilities_json();
     require(capabilities.at("api_version") == version.at("api_version"), "capabilities report the same API version");
     const json& features = capabilities.at("features");
+    require(features.at("pasted_images") == true && features.at("sign_in_terminal") == true, "paste and sign-in are discoverable");
     require(features.at("terminal_streams") == true, "terminal streams are discoverable");
     require(features.at("user_subagents") == true, "user subagents are discoverable");
     require(features.at("composer_queue") == true, "the composer queue is discoverable");

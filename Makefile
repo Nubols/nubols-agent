@@ -38,6 +38,7 @@ endif
 # ── Source groups ─────────────────────────────────────────────────────────────
 CORE_SRCS = \
     $(SRC_DIR)/runtime/input_images.cc \
+    $(SRC_DIR)/runtime/pasted_images.cc \
     $(SRC_DIR)/util/allocator.cc \
     $(SRC_DIR)/util/debug_log.cc \
     $(SRC_DIR)/util/json_io.cc \
@@ -194,6 +195,8 @@ NUBOLS_SRCS = \
     $(SRC_DIR)/http/terminal_routes.cc \
     $(SRC_DIR)/http/auth_routes.cc \
     $(SRC_DIR)/http/chat_turn_routes.cc \
+    $(SRC_DIR)/http/private_listener.cc \
+    $(SRC_DIR)/client/runtime_client.cc \
     $(TUI_CLI_SRCS)
 
 # ── nebulad-only ─────────────────────────────────────────────────────────────

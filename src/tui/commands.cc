@@ -1208,16 +1208,6 @@ void register_builtin_commands() {
                  }
                  return key;
              };
-             // Names where an active key comes from, following docs/environment.md.
-             auto key_source = [](const std::string& stored, const char* env_name, const std::string& active) {
-                 if (!stored.empty())
-                     return std::string("saved with /auth");
-                 const char* env = std::getenv(env_name);
-                 if (env && *env)
-                     return std::string("from ") + env_name;
-                 return active.empty() ? std::string() : std::string("from configuration");
-             };
-
              static std::string chatgpt_flow;
              if (args == "chatgpt") {
                  if (chatgpt_has_credentials() && keep_existing("ChatGPT is already connected."))
@@ -1282,14 +1272,9 @@ void register_builtin_commands() {
                  return CommandResult::Continue;
              }
              if (args == "opencode") {
-                 const auto active = config_get_api_key("opencode-go");
-                 if (!active.empty()) {
-                     auto source = key_source(opencode_api_key(), "NUBOLS_OPENCODE_GO_API_KEY", active);
-                     if (source == "from configuration" && std::getenv("NUBOLS_OPENCODE_GO_KEY_FILE"))
-                         source = "from NUBOLS_OPENCODE_GO_KEY_FILE or configuration";
-                     if (keep_existing("An OpenCode Go key is already configured (" + source + ")."))
-                         return CommandResult::Continue;
-                 }
+                 const auto source = nebula::runtime::saved_key_source("opencode-go");
+                 if (!source.empty() && keep_existing("An OpenCode Go key is already configured (" + source + ")."))
+                     return CommandResult::Continue;
                  const auto key = read_key("OpenCode API key: ");
                  if (!key)
                      return CommandResult::Continue;
@@ -1301,10 +1286,8 @@ void register_builtin_commands() {
                  return CommandResult::Continue;
              }
              if (args == "firecrawl") {
-                 const auto active = firecrawl_api_key();
-                 if (!active.empty() &&
-                     keep_existing("A Firecrawl key is already configured (" +
-                                   key_source(firecrawl_stored_api_key(), "NUBOLS_FIRECRAWL_API_KEY", active) + ")."))
+                 const auto source = nebula::runtime::saved_key_source("firecrawl");
+                 if (!source.empty() && keep_existing("A Firecrawl key is already configured (" + source + ")."))
                      return CommandResult::Continue;
                  std::cout << "Web search and fetch use Firecrawl. Get a free API key at https://firecrawl.dev.\n";
                  const auto key = read_key("Firecrawl API key: ");
@@ -1318,10 +1301,8 @@ void register_builtin_commands() {
                  return CommandResult::Continue;
              }
              if (args == "openrouter") {
-                 const auto active = config_get_api_key("openrouter");
-                 if (!active.empty() &&
-                     keep_existing("An OpenRouter key is already configured (" +
-                                   key_source(stored_api_key("openrouter"), "NUBOLS_OPENROUTER_API_KEY", active) + ")."))
+                 const auto source = nebula::runtime::saved_key_source("openrouter");
+                 if (!source.empty() && keep_existing("An OpenRouter key is already configured (" + source + ")."))
                      return CommandResult::Continue;
                  std::cout << "Create an API key at https://openrouter.ai/settings/keys.\n";
                  const auto key = read_key("OpenRouter API key: ");

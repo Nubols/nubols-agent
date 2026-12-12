@@ -13,6 +13,8 @@ void setup_auth_routes(httplib::Server& server);      // /auth/*
 void setup_chat_turn_routes(httplib::Server& server, const std::shared_ptr<StreamSlots>& stream_slots);
 // The chat's terminals and the user's `!commands`: list, open, stream, type, resize, stop.
 void setup_terminal_routes(httplib::Server& server, const std::shared_ptr<StreamSlots>& stream_slots);
+// Optional "rows" and "columns" of a terminal; false when they are not usable.
+bool read_terminal_size(const nlohmann::json& body, unsigned short& rows, unsigned short& columns);
 // Stop the chat's running turn, whatever started it (a send, a queued message,
 // a hook, a notice), as Ctrl+C does in the TUI / stop every registered run of
 // the chat and answer its pending questions (delete route).

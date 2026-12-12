@@ -1,5 +1,8 @@
 #include "runtime/configuration/configuration.hpp"
 #include "agent/context.hpp"
+#include "auth/api_key_store.hpp"
+#include "auth/firecrawl_auth.hpp"
+#include "auth/opencode_auth.hpp"
 #include "config/config.hpp"
 #include "config/mcp.hpp"
 #include "platform/sandbox.hpp"
@@ -523,6 +526,24 @@ void configure_model_selection(const std::string& chat, const std::string& provi
         current.url = url;
         current.model = model;
     });
+}
+
+std::string saved_key_source(const std::string& id) {
+    const bool firecrawl = id == "firecrawl";
+    const auto active = firecrawl ? firecrawl_api_key() : config_get_api_key(id);
+    if (active.empty())
+        return {};
+    const auto stored = firecrawl ? firecrawl_stored_api_key() : id == "opencode-go" ? opencode_api_key() : stored_api_key(id);
+    if (!stored.empty())
+        return "saved with /auth";
+    const std::string variable = firecrawl             ? "NUBOLS_FIRECRAWL_API_KEY"
+                                 : id == "opencode-go" ? "NUBOLS_OPENCODE_GO_API_KEY"
+                                                       : "NUBOLS_OPENROUTER_API_KEY";
+    if (const char* value = std::getenv(variable.c_str()); value && *value)
+        return "from " + variable;
+    if (id == "opencode-go" && std::getenv("NUBOLS_OPENCODE_GO_KEY_FILE"))
+        return "from NUBOLS_OPENCODE_GO_KEY_FILE or configuration";
+    return "from configuration";
 }
 
 } // namespace nebula::runtime

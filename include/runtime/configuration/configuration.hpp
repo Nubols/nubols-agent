@@ -59,4 +59,7 @@ std::string save_default_model_endpoint(const std::string& model);
 nlohmann::json configuration_values(const std::string& chat, const nlohmann::json& messages);
 nlohmann::json inspect_configuration(const std::string& chat);
 nlohmann::json configure_session(const std::string& chat, const nlohmann::json& changes);
+// Where the key in use for opencode-go, openrouter or firecrawl comes from, in
+// words for the user; "" when there is none.
+std::string saved_key_source(const std::string& id);
 } // namespace nebula::runtime
