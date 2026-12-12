@@ -135,3 +135,25 @@ RunService::SubagentReport RunService::report_subagent(const std::string& child,
     run.finish(result.outcome);
     return result;
 }
+
+RunService::SubagentReport RunService::report_to_parent(const std::string& child, const std::string& note,
+                                                        const json& child_messages) {
+    const auto meta = load_session_meta(child);
+    if (meta.kind != "subagent" || meta.parent_chat.empty())
+        return {{TurnStatus::Failed, "not_a_subagent", "Current chat is not a subagent."}, {}};
+    auto result =
+        report_subagent(child, meta.parent_chat, meta.purpose + (note.empty() ? "" : "\nExtra report note: " + note), child_messages);
+    if (!result.outcome.completed() || result.text.empty())
+        return result;
+    update_chat(meta.parent_chat, [&](json& parent_messages) {
+        parent_messages.push_back({{"role", "assistant"}, {"content", "[subagent report: " + child + "]\n\n" + result.text}});
+    });
+    const auto updated = update_session_meta(child, [&](SessionMeta& current) {
+        current.status = "done";
+        current.summary = result.text;
+        current.terminal = true;
+    });
+    if (updated)
+        SessionManager::instance().set_meta(child, *updated);
+    return result;
+}

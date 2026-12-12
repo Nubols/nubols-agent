@@ -102,6 +102,7 @@ available in the running runtime.
     "structured_commands":true,
     "session_cwd":true,
     "transient_chats":true,
+    "user_subagents":true,
     "workspace_changes":true,
     "workspace_revert":true
   }
@@ -530,6 +531,26 @@ Pause or resume hooks for a chat.
 ```json
 {"paused": true}
 ```
+
+### `POST /chat/:name/subagents`
+
+With `features.user_subagents`, starts a subagent from a saved chat, as the
+TUI's `/subagent` does:
+
+```json
+{"task":"Review the parser","agent":"review"}
+```
+
+`agent` is optional and defaults to the parent's profile. Returns 201 with the
+new `chat`, its `parent` and the `agent` in use. The child runs at once; follow
+it through `GET /chat/:name/events`. Subagents cannot start their own.
+
+### `POST /chat/:name/report`
+
+Writes a subagent's report, adds it to the parent chat and marks the subagent
+done. The body may hold a `note` for the report. The request waits for the model
+and returns `{"chat","parent","report"}`. It returns 400 for a chat that is not
+a subagent, 409 while the subagent is running and 502 when no report was made.
 
 ### `PUT /chat/:name/capabilities`
 

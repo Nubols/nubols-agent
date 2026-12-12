@@ -132,6 +132,30 @@ json build_subagent_initial_messages(const std::string& parent, const std::strin
                                          "Include enough detail to answer the task, without a raw transcript."}}});
 }
 
+UserSubagent create_user_subagent(const std::string& parent, const std::string& task, const std::string& agent_name) {
+    if (task.empty())
+        return {{}, {}, "A task is required."};
+    if (parent.empty() || is_transient_chat(parent) || !chat_exists(parent))
+        return {{}, {}, "Subagents need a named parent chat first."};
+    if (load_session_meta(parent).kind == "subagent")
+        return {{}, {}, "Subagents are limited to one level. Use /parent first."};
+    SessionManager::instance().get_or_create(parent);
+    const auto agent = agent_name.empty() ? inherited_subagent_agent(parent) : load_agent_file(agent_name);
+    if (!agent_name.empty() && !agent)
+        return {{}, {}, "Agent not found: " + agent_name};
+    SessionMeta meta;
+    meta.kind = "subagent";
+    meta.parent_chat = parent;
+    meta.purpose = task;
+    meta.status = "working";
+    const json parent_messages = load_chat(parent);
+    const auto messages = build_subagent_initial_messages(parent, task, &parent_messages);
+    const auto settings = subagent_initial_settings(parent, meta, agent, agent_name.empty());
+    const auto child = create_subagent_chat("sub-" + subagent_slugify(task, "task"), messages, settings);
+    SessionManager::instance().get_or_create(child);
+    return {child, agent ? (agent->name.empty() ? "parent profile" : agent->name) : "default", {}};
+}
+
 bool is_subagent_terminal_state(const std::string& state) {
     return state == "done" || state == "failed" || state == "blocked" || state == "cancelled";
 }

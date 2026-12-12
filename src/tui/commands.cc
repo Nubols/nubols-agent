@@ -809,49 +809,24 @@ void register_builtin_commands() {
                               return CommandResult::Continue;
                           }
 
-                          std::string parent = active_chat();
-                          if (parent.empty() || is_transient_chat(parent)) {
-                              std::cout << "Subagents need a named parent chat first.\n";
+                          const std::string parent = active_chat();
+                          const auto [child, agent, error] = create_user_subagent(parent, task, agent_name);
+                          if (!error.empty()) {
+                              std::cout << error << "\n";
                               return CommandResult::Continue;
                           }
-                          SessionMeta parent_meta = load_session_meta(parent);
-                          if (parent_meta.kind == "subagent") {
-                              std::cout << "Subagents are limited to one level. Use /parent first.\n";
-                              return CommandResult::Continue;
-                          }
-
-                          SessionMeta meta;
-                          meta.kind = "subagent";
-                          meta.parent_chat = parent;
-                          meta.purpose = task;
-                          meta.status = "working";
-
-                          std::optional<AgentDef> agent;
-                          if (!agent_name.empty()) {
-                              agent = load_agent_file(agent_name);
-                              if (!agent) {
-                                  std::cout << "Agent not found: " << agent_name << "\n";
-                                  return CommandResult::Continue;
-                              }
-                          } else {
-                              agent = inherited_subagent_agent(parent);
-                          }
-                          json parent_messages = load_chat(parent);
-                          messages = build_subagent_initial_messages(parent, task, &parent_messages);
-                          const auto settings = subagent_initial_settings(parent, meta, agent, agent_name.empty());
-                          const std::string child = create_subagent_chat("sub-" + subagent_slugify(task, "task"), messages, settings);
                           load_command_history(child, messages, history_revision);
-                          SessionManager::instance().get_or_create(child);
-
                           set_active_chat(child);
 
                           tui::print_field("Subagent", child);
                           tui::print_field("Parent", parent);
-                          tui::print_field("Agent", agent ? (agent->name.empty() ? "parent profile" : agent->name) : "default");
+                          tui::print_field("Agent", agent);
                           tui::print_field("Task", task);
                           std::cout << "Switched to subagent.\n";
                           int port = load_config().value("port", 7777);
-                          print_session_info(child, messages.size(), port, agent, load_hooks());
+                          const auto profile =
+                              agent == "default" ? std::nullopt : SessionManager::instance().get_or_create(child).agent;
+                          print_session_info(child, messages.size(), port, profile, load_hooks());
                           return CommandResult::RunAgent;
                       }});
 
@@ -864,28 +839,11 @@ void register_builtin_commands() {
                               return CommandResult::Continue;
                           }
 
-                          std::string purpose = meta.purpose;
-                          if (!args.empty())
-                              purpose += "\nExtra report note: " + args;
-                          auto result = RunService::report_subagent(child, meta.parent_chat, purpose, messages);
+                          const auto result = RunService::report_to_parent(child, args, messages);
                           if (!result.outcome.completed() || result.text.empty()) {
                               std::cout << "Could not create subagent report.\n";
                               return CommandResult::Continue;
                           }
-
-                          const std::string& report = result.text;
-                          update_chat(meta.parent_chat, [&](json& parent_messages) {
-                              parent_messages.push_back(
-                                  {{"role", "assistant"}, {"content", "[subagent report: " + child + "]\n\n" + report}});
-                          });
-
-                          const auto updated = update_session_meta(child, [&](SessionMeta& current) {
-                              current.status = "done";
-                              current.summary = report;
-                              current.terminal = true;
-                          });
-                          if (updated)
-                              SessionManager::instance().set_meta(child, *updated);
 
                           set_active_chat(meta.parent_chat);
                           load_command_history(meta.parent_chat, messages, history_revision);

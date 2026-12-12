@@ -59,6 +59,7 @@ json capabilities_json() {
                      {"structured_commands", true},
                      {"system_prompt_transparency", true},
                      {"transient_chats", true},
+                     {"user_subagents", true},
                      {"workspace_changes", true},
                      {"workspace_revert", true}}}};
     json metadata = external_metadata_json();
