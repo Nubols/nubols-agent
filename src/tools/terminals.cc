@@ -801,6 +801,11 @@ struct TerminalAccess {
             return false;
         }
         if (pid == 0) {
+            // Command terminals take no input: reading gets end of file, not
+            // what the user types to the runtime.
+            close(STDIN_FILENO);
+            if (open("/dev/null", O_RDONLY) != STDIN_FILENO)
+                _exit(126);
             dup2(output[1], STDOUT_FILENO);
             dup2(output[1], STDERR_FILENO);
             close(output[0]);

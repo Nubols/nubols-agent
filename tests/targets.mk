@@ -525,6 +525,12 @@ terminals_test: $(OBJ_DIR)/tests/terminals_test.o $(SHARED_OBJS)
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/terminals_test $^ $(LIBS)
 	timeout 120 ./$(OBJ_DIR)/terminals_test
 
+.PHONY: command_tty_test
+test: command_tty_test
+command_tty_test: $(OBJ_DIR)/tests/command_tty_test.o $(SHARED_OBJS)
+	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/command_tty_test $^ $(LIBS)
+	timeout 60 ./$(OBJ_DIR)/command_tty_test
+
 .PHONY: tui_terminal_test
 test: tui_terminal_test
 tui_terminal_test: nubols
