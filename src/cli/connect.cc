@@ -221,7 +221,7 @@ Endpoint authenticate(const std::string& address) {
     return {"", "", 0, token, address};
 }
 
-Endpoint cloud_login() {
+Endpoint cloud_login(bool announce_commands) {
     const auto* configured = std::getenv("NUBOLS_CLOUD_URL");
     const std::string origin = configured && *configured ? configured : "https://nubols.com";
     if (origin.compare(0, 8, "https://") != 0)
@@ -288,8 +288,10 @@ Endpoint cloud_login() {
             std::cout << "\r\033[2K";
         const std::string runtime_url = origin + "/api/workspaces/" + workspace + "/runtime";
         save_cloud_session({origin, workspace, token, runtime_url, true});
-        std::cout << white << "Cloud" << gray << " connected, Open a new chat on this runtime with " << white << "/new" << gray
-                  << " or switch to a chat with " << white << "/chats" << reset << "\n";
+        if (announce_commands) {
+            std::cout << white << "Cloud" << gray << " connected, Open a new chat on this runtime with " << white << "/new" << gray
+                      << " or switch to a chat with " << white << "/chats" << reset << "\n";
+        }
         return {"", "", 0, token, runtime_url};
     }
     if (tty)
@@ -479,11 +481,11 @@ struct Terminal {
             }
         }
     }
-    int open_remote(int argc, char** argv);
+    int open_remote(int argc, char** argv, bool background = false);
     int run();
 };
 
-int Terminal::open_remote(int argc, char** argv) {
+int Terminal::open_remote(int argc, char** argv, bool background) {
     Connection entry{"", argc > 2 ? argv[2] : "", ""};
     bool resume = false;
     const bool saved = connection_name(entry.address);
@@ -511,13 +513,15 @@ int Terminal::open_remote(int argc, char** argv) {
         if (auto cached = try_saved_cloud(false)) {
             endpoint = std::move(*cached);
             set_cloud_auto_connect(true);
-            const char* gray = tui::c(tui::kGray);
-            const char* white = tui::c(tui::kWhite);
-            const char* reset = tui::c(tui::kReset);
-            std::cout << white << "Cloud" << gray << " connected, Open a new chat on this runtime with " << white << "/new" << gray
-                      << " or switch to a chat with " << white << "/chats" << reset << "\n";
+            if (background) {
+                const char* gray = tui::c(tui::kGray);
+                const char* white = tui::c(tui::kWhite);
+                const char* reset = tui::c(tui::kReset);
+                std::cout << white << "Cloud" << gray << " connected, Open a new chat on this runtime with " << white << "/new" << gray
+                          << " or switch to a chat with " << white << "/chats" << reset << "\n";
+            }
         } else {
-            endpoint = cloud_login();
+            endpoint = cloud_login(background);
             check_endpoint(endpoint);
         }
         tui::active = "cloud";
@@ -646,7 +650,7 @@ int Terminal::run() {
                 args.reserve(storage.size());
                 for (auto& s : storage)
                     args.push_back(s.data());
-                open_remote(static_cast<int>(args.size()), args.data());
+                open_remote(static_cast<int>(args.size()), args.data(), keep);
             }
             if (keep && tui::runtime_connections.count(previous))
                 tui::active = previous;

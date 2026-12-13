@@ -24,11 +24,37 @@ struct ReusableHandle {
 
 struct HandlePool {
     std::mutex mutex;
+    std::mutex share_locks[CURL_LOCK_DATA_LAST];
+    CURLSH* share = nullptr;
     std::vector<ReusableHandle> idle;
+
+    static void lock_cb(CURL*, curl_lock_data data, curl_lock_access, void* userptr) {
+        auto* self = static_cast<HandlePool*>(userptr);
+        if (data >= 0 && data < CURL_LOCK_DATA_LAST)
+            self->share_locks[data].lock();
+    }
+    static void unlock_cb(CURL*, curl_lock_data data, void* userptr) {
+        auto* self = static_cast<HandlePool*>(userptr);
+        if (data >= 0 && data < CURL_LOCK_DATA_LAST)
+            self->share_locks[data].unlock();
+    }
+
+    HandlePool() {
+        share = curl_share_init();
+        if (share) {
+            curl_share_setopt(share, CURLSHOPT_USERDATA, this);
+            curl_share_setopt(share, CURLSHOPT_LOCKFUNC, &HandlePool::lock_cb);
+            curl_share_setopt(share, CURLSHOPT_UNLOCKFUNC, &HandlePool::unlock_cb);
+            curl_share_setopt(share, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
+            curl_share_setopt(share, CURLSHOPT_SHARE, CURL_LOCK_DATA_SSL_SESSION);
+        }
+    }
     ~HandlePool() {
         std::lock_guard<std::mutex> lock(mutex);
         for (auto& item : idle)
             item.destroy();
+        if (share)
+            curl_share_cleanup(share);
     }
     ReusableHandle acquire() {
         {
@@ -130,6 +156,13 @@ HttpsReply https_request(const Endpoint& endpoint, const std::string& method, co
     set(CURLOPT_URL, url.c_str());
     if (const char* ca = std::getenv("SSL_CERT_FILE"); ca && *ca)
         set(CURLOPT_CAINFO, ca);
+    if (pool().share)
+        set(CURLOPT_SHARE, pool().share);
+    set(CURLOPT_ACCEPT_ENCODING, "");
+    set(CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_2TLS));
+    set(CURLOPT_TCP_KEEPALIVE, 1L);
+    set(CURLOPT_TCP_KEEPIDLE, 30L);
+    set(CURLOPT_TCP_KEEPINTVL, 15L);
     set(CURLOPT_NOSIGNAL, 1L);
     set(CURLOPT_CONNECTTIMEOUT, 10L);
     set(CURLOPT_LOW_SPEED_LIMIT, 1L);
