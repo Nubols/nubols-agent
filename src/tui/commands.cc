@@ -1167,132 +1167,205 @@ void register_builtin_commands() {
                  return value;
              };
              try {
+                 std::string pending_drop;
+                 std::string pending_next;
+                 std::string footer_note;
+                 bool changed_any = false;
+                 auto build_list = [&](std::vector<tui::LiveSelectRow>& rows, std::vector<std::string>& names) {
+                     rows.clear();
+                     names.clear();
+                     const std::string effective_active = pending_next.empty() ? tui::active : pending_next;
+                     auto is_online = [&](const std::string& name) {
+                         return name != pending_drop && tui::runtime_connections.count(name) > 0;
+                     };
+                     auto add = [&](std::string name, std::string title, std::string suffix) {
+                         tui::LiveSelectRow row;
+                         row.title = std::move(title);
+                         row.suffix = std::move(suffix);
+                         const bool current = name == effective_active && is_online(name);
+                         const bool is_connected = is_online(name);
+                         row.status = current ? "Current" : is_connected ? "Connected" : "Offline";
+                         row.status_color = tui::c(current ? tui::kWarn : is_connected ? tui::kSuccess : tui::kGray);
+                         rows.push_back(std::move(row));
+                         names.push_back(std::move(name));
+                     };
+                     if (args.empty() || args == "local")
+                         add("local", "Local", "");
+                     if (args.empty() || args == "cloud")
+                         add("cloud", "Nubols Cloud", "");
+                     for (const auto& entry : nebula::client::connections()) {
+                         if (!args.empty() && args != entry.name)
+                             continue;
+                         const std::string suffix = "  " + entry.address + (entry.workspace.empty() ? "" : "  " + entry.workspace);
+                         add(entry.name, entry.name, suffix);
+                     }
+                     // A live connection may no longer be in the saved list.
+                     for (const auto& [id, peer] : tui::runtime_connections) {
+                         if ((args.empty() || args == id) && std::find(names.begin(), names.end(), id) == names.end())
+                             add(id, id, "  " + peer.address);
+                     }
+                     size_t max_label = 18;
+                     for (const auto& row : rows)
+                         max_label = std::max(max_label, row.title.size() + row.suffix.size());
+                     for (auto& row : rows) {
+                         const size_t used = row.title.size() + row.suffix.size();
+                         if (used < max_label)
+                             row.suffix += std::string(max_label - used, ' ');
+                     }
+                     if (args.empty()) {
+                         tui::LiveSelectRow add_row;
+                         add_row.title = "+ Add connection";
+                         rows.push_back(std::move(add_row));
+                         names.push_back("__add__");
+                     }
+                 };
+
                  std::vector<tui::LiveSelectRow> rows;
                  std::vector<std::string> names;
-                 auto add = [&](std::string name, std::string title, std::string suffix, bool current) {
-                     tui::LiveSelectRow row;
-                     row.title = std::move(title);
-                     row.suffix = std::move(suffix);
-                     const bool is_connected = current || tui::runtime_connections.count(name) > 0;
-                     row.status = current ? "Current" : is_connected ? "Connected" : "Offline";
-                     row.status_color = tui::c(current ? tui::kWarn : is_connected ? tui::kSuccess : tui::kGray);
-                     rows.push_back(std::move(row));
-                     names.push_back(std::move(name));
-                 };
-                 if (args.empty() || args == "local")
-                     add("local", "This computer", "", tui::active == "local");
-                 if (args.empty() || args == "cloud")
-                     add("cloud", "Nubols Cloud", "", tui::active == "cloud");
-                 for (const auto& entry : nebula::client::connections()) {
-                     if (!args.empty() && args != entry.name)
-                         continue;
-                     const std::string suffix = "  " + entry.address + (entry.workspace.empty() ? "" : "  " + entry.workspace);
-                     add(entry.name, entry.name, suffix, tui::active == entry.name);
-                 }
-                 // A live connection may no longer be in the saved list.
-                 for (const auto& [id, peer] : tui::runtime_connections) {
-                     if ((args.empty() || args == id) && std::find(names.begin(), names.end(), id) == names.end())
-                         add(id, id, "  " + peer.address, tui::active == id);
-                 }
+                 build_list(rows, names);
                  if (names.empty()) {
                      std::cout << "No matching connections. Add one with nubols connect user@server or nubols connect https://host.\n";
                      return CommandResult::Continue;
                  }
-                 size_t max_label = 18;
-                 for (const auto& row : rows)
-                     max_label = std::max(max_label, row.title.size() + row.suffix.size());
-                 for (auto& row : rows) {
-                     const size_t used = row.title.size() + row.suffix.size();
-                     if (used < max_label)
-                         row.suffix += std::string(max_label - used, ' ');
-                 }
-                 if (args.empty()) {
-                     tui::LiveSelectRow add_row;
-                     add_row.title = "+ Add connection";
-                     rows.push_back(std::move(add_row));
-                     names.push_back("__add__");
-                 }
-                 char action = '\n';
-                 int index = -1;
+
                  while (true) {
-                     action = '\n';
-                     index = tui::select_rows("Connections", rows, false, {}, &action, {},
-                                              "Enter select · Ctrl+D toggle connection · Esc to exit");
-                     if (index < 0 || names.at(index) != "__add__")
+                     build_list(rows, names);
+                     char action = '\n';
+                     auto footer = [&](int) -> std::string {
+                         return footer_note;
+                     };
+                     const int index = tui::select_rows("Connections", rows, false, {}, &action, {},
+                                                        "Enter select · Ctrl+D toggle connection · Esc to exit", footer);
+                     footer_note.clear();
+                     if (index < 0)
                          break;
-                     if (action == 'd')
-                         continue;
-                     std::vector<tui::LiveSelectRow> add_rows(3);
-                     add_rows[0].title = "Nubols Cloud";
-                     add_rows[0].suffix = "  Sign in with a browser device code";
-                     add_rows[1].title = "SSH";
-                     add_rows[1].suffix = "           Connect to user@server over SSH";
-                     add_rows[2].title = "HTTPS";
-                     add_rows[2].suffix = "         Connect to https://host with a runtime token";
-                     const int kind = tui::select_rows("Add connection", add_rows, false, {}, nullptr, {}, "Enter select · Esc back");
-                     if (kind < 0)
-                         continue;
-                     if (kind == 0) {
-                         tui::print_status("Runtime", "Nubols Cloud", "connecting…");
-                         tui::keep_active = true;
-                         tui::next_connection = "cloud";
-                         return CommandResult::Exit;
-                     }
-                     if (kind == 1) {
-                         const auto target = read_line_prompt("SSH target (user@server): ");
-                         if (!target || target->empty())
+                     const std::string id = names.at(index);
+                     if (id == "__add__") {
+                         if (action == 'd')
                              continue;
-                         const auto ws = read_line_prompt("Workspace path (optional): ");
+                         std::vector<tui::LiveSelectRow> add_rows(3);
+                         add_rows[0].title = "Nubols Cloud";
+                         add_rows[0].suffix = "  Sign in with a browser device code";
+                         add_rows[1].title = "SSH";
+                         add_rows[1].suffix = "           Connect to user@server over SSH";
+                         add_rows[2].title = "HTTPS";
+                         add_rows[2].suffix = "         Connect to https://host with a runtime token";
+                         const int kind = tui::select_rows("Add connection", add_rows, false, {}, nullptr, {}, "Enter select · Esc back");
+                         if (kind < 0)
+                             continue;
+                         if (kind == 0) {
+                             tui::print_status("Runtime", "Nubols Cloud", "connecting…");
+                             tui::keep_active = true;
+                             tui::next_connection = "cloud";
+                             return CommandResult::Exit;
+                         }
+                         if (kind == 1) {
+                             const auto target = read_line_prompt("SSH target (user@server): ");
+                             if (!target || target->empty())
+                                 continue;
+                             const auto ws = read_line_prompt("Workspace path (optional): ");
+                             const auto nm = read_line_prompt("Connection name (optional): ");
+                             tui::keep_active = true;
+                             tui::next_connection = *target;
+                             tui::next_connection_workspace = ws.value_or("");
+                             tui::next_connection_name = nm.value_or("");
+                             tui::print_status("Runtime", nm && !nm->empty() ? *nm : *target, "connecting…");
+                             return CommandResult::Exit;
+                         }
+                         const auto url = read_line_prompt("HTTPS URL (https://host): ");
+                         if (!url || url->empty())
+                             continue;
                          const auto nm = read_line_prompt("Connection name (optional): ");
                          tui::keep_active = true;
-                         tui::next_connection = *target;
-                         tui::next_connection_workspace = ws.value_or("");
+                         tui::next_connection = *url;
                          tui::next_connection_name = nm.value_or("");
-                         tui::print_status("Runtime", nm && !nm->empty() ? *nm : *target, "connecting…");
+                         tui::print_status("Runtime", nm && !nm->empty() ? *nm : *url, "connecting…");
                          return CommandResult::Exit;
                      }
-                     const auto url = read_line_prompt("HTTPS URL (https://host): ");
-                     if (!url || url->empty())
-                         continue;
-                     const auto nm = read_line_prompt("Connection name (optional): ");
-                     tui::keep_active = true;
-                     tui::next_connection = *url;
-                     tui::next_connection_name = nm.value_or("");
-                     tui::print_status("Runtime", nm && !nm->empty() ? *nm : *url, "connecting…");
-                     return CommandResult::Exit;
-                 }
-                 if (index >= 0) {
-                     const auto& id = names.at(index);
+                     const bool is_online = id != pending_drop && tui::runtime_connections.count(id) > 0;
                      if (action == 'd') {
-                         if (id == "local") {
-                             tui::print_status("Runtime", "Local runtime stays connected", "", tui::kGray);
-                             return CommandResult::Continue;
+                         if (is_online) {
+                             // Find another online runtime if disconnecting the active one.
+                             std::string fallback;
+                             for (const auto& [other_id, _] : tui::runtime_connections) {
+                                 if (other_id != id && other_id != pending_drop) {
+                                     fallback = other_id;
+                                     break;
+                                 }
+                             }
+                             if (fallback.empty()) {
+                                 footer_note = "Connect another runtime before disconnecting the last active one.";
+                                 continue;
+                             }
+                             changed_any = true;
+                             if (id == tui::active) {
+                                 pending_drop = id;
+                                 pending_next = fallback;
+                                 footer_note = "Disconnected " + rows.at(index).title + " · switching to " + runtime_display_name(fallback) +
+                                               " on exit.";
+                             } else {
+                                 if (tui::on_disconnect_runtime)
+                                     tui::on_disconnect_runtime(id);
+                                 else
+                                     tui::runtime_connections.erase(id);
+                                 if (pending_next == id)
+                                     pending_next = fallback;
+                                 footer_note = "Disconnected " + rows.at(index).title + ".";
+                             }
+                             continue;
                          }
-                         if (tui::runtime_connections.count(id)) {
-                             tui::disconnect = id;
-                             tui::next_connection = id == tui::active ? "local" : tui::active;
-                             tui::print_status("Runtime", id, "disconnecting", tui::kWarn);
-                             return CommandResult::Exit;
+                         // Offline -> toggle ON.
+                         if (id == pending_drop) {
+                             pending_drop.clear();
+                             pending_next.clear();
+                             footer_note = "Kept " + rows.at(index).title + " connected.";
+                             continue;
+                         }
+                         if (id == "cloud" && tui::on_reconnect_cloud && tui::on_reconnect_cloud()) {
+                             changed_any = true;
+                             footer_note = "Connected Nubols Cloud · use /new or /chats.";
+                             continue;
                          }
                          tui::keep_active = true;
                          tui::next_connection = id;
                          tui::print_status("Runtime", rows.at(index).title, "connecting…");
                          return CommandResult::Exit;
                      }
-                     if (id == tui::active) {
-                         tui::print_status("Runtime", "unchanged", "", tui::kGray);
-                         return CommandResult::Continue;
+                     // Enter key.
+                     if (is_online) {
+                         if (id == (pending_next.empty() ? tui::active : pending_next))
+                             footer_note = rows.at(index).title + " is already current.";
+                         else
+                             footer_note = rows.at(index).title + " is already connected · use /new or /chats.";
+                         continue;
                      }
-                     if (tui::runtime_connections.count(id)) {
-                         tui::print_status("Runtime", rows.at(index).title, "already connected · use /new or /chats", tui::kGray);
-                         return CommandResult::Continue;
+                     if (id == pending_drop) {
+                         pending_drop.clear();
+                         pending_next.clear();
+                         footer_note = "Kept " + rows.at(index).title + " connected.";
+                         continue;
+                     }
+                     if (id == "cloud" && tui::on_reconnect_cloud && tui::on_reconnect_cloud()) {
+                         changed_any = true;
+                         footer_note = "Connected Nubols Cloud · use /new or /chats.";
+                         continue;
                      }
                      tui::print_status("Runtime", rows.at(index).title, "connecting…");
                      tui::keep_active = true;
-                     tui::next_connection = names.at(index);
+                     tui::next_connection = id;
                      return CommandResult::Exit;
                  }
-                 tui::print_status("Runtime", "unchanged", "", tui::kGray);
+                 if (!pending_drop.empty() && !pending_next.empty()) {
+                     tui::disconnect = pending_drop;
+                     tui::next_connection = pending_next;
+                     tui::print_status("Runtime", runtime_display_name(pending_drop),
+                                       "disconnected · switching to " + runtime_display_name(pending_next), tui::kWarn);
+                     return CommandResult::Exit;
+                 }
+                 if (!changed_any)
+                     tui::print_status("Runtime", "unchanged", "", tui::kGray);
+                 else
+                     tui::print_status("Runtime", "connections updated");
              } catch (const std::exception& e) {
                  std::cout << e.what() << "\n";
              }

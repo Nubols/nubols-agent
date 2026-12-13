@@ -23,6 +23,8 @@ inline std::string next_connection_name;
 inline bool new_chat_on_switch = false;
 inline std::string new_chat_cwd;
 inline std::string selected_chat;
+inline std::function<void(const std::string&)> on_disconnect_runtime;
+inline std::function<bool()> on_reconnect_cloud;
 
 void connect_runtime(nebula::client::Endpoint endpoint);
 const nebula::client::RuntimeClient& runtime();

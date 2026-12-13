@@ -138,6 +138,8 @@ async def test(root):
                     os.write(fd, b'/connect localhost\r')
                     await wait('Ctrl+D toggle connection')
                     os.write(fd, b'\x04')
+                    await wait('Disconnected localhost')
+                    os.write(fd, b'\x1b')
                     await wait('\r> ')
                 os.write(fd, b'/exit\r')
                 assert await asyncio.wait_for(proc.wait(), 10) == 0
