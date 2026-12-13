@@ -16,6 +16,9 @@ inline size_t field_columns() {
 inline std::string field_value(const std::string& text) {
     return std::string(c(kWhite)) + text + c(kReset);
 }
+inline std::string colored_field(const std::string& text, const char* color) {
+    return std::string(c(color)) + text + c(kReset);
+}
 inline size_t field_width(const std::string& text) {
     size_t width = 0;
     for (size_t i = 0; i < text.size();) {
@@ -60,5 +63,12 @@ inline void print_fields(const std::string& name, const std::vector<std::string>
 }
 inline void print_field(const std::string& name, const std::string& value) {
     print_fields(name, {field_value(value)});
+}
+inline void print_status(const std::string& label, const std::string& value, const std::string& detail = "",
+                         const char* color = kWhite) {
+    std::vector<std::string> fields = {colored_field(value, color)};
+    if (!detail.empty())
+        fields.push_back(colored_field(detail, kGray));
+    print_fields(label, fields, 0);
 }
 } // namespace tui
