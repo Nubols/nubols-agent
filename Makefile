@@ -149,6 +149,8 @@ TUI_RUNTIME_SRCS = \
     $(SRC_DIR)/tui/background_view.cc \
     $(SRC_DIR)/tui/chat.cc \
     $(SRC_DIR)/tui/runtime.cc \
+    $(SRC_DIR)/client/connections.cc \
+    $(SRC_DIR)/client/https.cc \
     $(SRC_DIR)/client/runtime_client.cc \
     $(SRC_DIR)/tui/terminal_capture.cc \
     $(SRC_DIR)/tui/selector.cc \

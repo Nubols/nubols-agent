@@ -1,11 +1,15 @@
 #include "cli/connect.hpp"
 #include "cli/private_runtime.hpp"
+#include "client/connections.hpp"
+#include "linenoise.h"
 #include "runtime/runtime_info.hpp"
 #include "tui/app.hpp"
 #include "tui/runtime.hpp"
 #include "tui/terminal_capture.hpp"
 
+#include <algorithm>
 #include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <csignal>
 #include <fcntl.h>
@@ -176,30 +180,147 @@ int serve_terminal() {
     return 0;
 }
 
+namespace {
+using namespace nebula::client;
+
+std::string https_host(const std::string& address) {
+    auto host = address.substr(8);
+    auto colon = host.find(':');
+    if (colon != std::string::npos) {
+        unsigned port = 0;
+        auto end = host.data() + host.size();
+        auto parsed = std::from_chars(host.data() + colon + 1, end, port);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || !port || port > 65535)
+            throw std::runtime_error("Invalid HTTPS port");
+        host.resize(colon);
+    }
+    if (host.empty() || host.front() == '-' || host.front() == '.' || host.size() > 253 ||
+        host.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-") != std::string::npos)
+        throw std::runtime_error("Use https://host or https://host:port without credentials, paths or query parameters");
+    return host;
+}
+
+Endpoint authenticate(const std::string& address) {
+    std::cout << "Connecting to " << address << "\n" << std::flush;
+    linenoiseMaskModeEnable();
+    char* input = linenoise("Runtime token: ");
+    linenoiseMaskModeDisable();
+    std::cout << "\n";
+    if (!input || input == linenoiseInterrupted)
+        throw std::runtime_error("Connection cancelled");
+    std::string token(input);
+    linenoiseFree(input);
+    if (token.empty() || std::any_of(token.begin(), token.end(), [](unsigned char c) {
+            return c <= 32 || c >= 127;
+        }))
+        throw std::runtime_error("Invalid runtime token");
+    return {"", "", 0, token, address};
+}
+
+void check_endpoint(const Endpoint& endpoint) {
+    try {
+        const auto info = RuntimeClient(endpoint).get("/runtime/capabilities");
+        if (info.value("name", "") != "nubols" || info.value("api_version", "") != nebula::runtime::kApiVersion)
+            throw std::runtime_error("Incompatible Runtime API. Update Nubols on both machines.");
+    } catch (const RuntimeError& e) {
+        if (e.status == 401 || e.status == 403)
+            throw std::runtime_error("The runtime refused the token");
+        if (e.status != 0)
+            throw std::runtime_error("Runtime check failed (HTTP " + std::to_string(e.status) + ")");
+        throw;
+    }
+}
+} // namespace
+
+int manage_connections(int argc, char** argv) {
+    const std::string action = argc > 2 ? argv[2] : "list";
+    if (action == "list" && argc <= 3) {
+        const auto entries = connections();
+        if (entries.empty())
+            std::cout << "No saved connections. Use nubols connect user@server or nubols connect https://host.\n";
+        for (const auto& item : entries) {
+            std::cout << item.name << "  " << item.address;
+            if (!item.workspace.empty())
+                std::cout << "  " << json(item.workspace).dump();
+            std::cout << "\n";
+        }
+    } else if (action == "rename" && argc == 5)
+        rename_connection(argv[3], argv[4]);
+    else if (action == "remove" && argc == 4)
+        remove_connection(argv[3]);
+    else
+        throw std::runtime_error("Usage: nubols connections [list | rename old new | remove name]");
+    return 0;
+}
+
 int connect_terminal(int argc, char** argv) {
-    const std::string target = argc > 2 ? argv[2] : "";
-    const auto at = target.find('@');
-    bool valid = at != std::string::npos && at > 0 && at + 1 < target.size() && target.size() <= 255 && target.front() != '-' &&
-                 target[at + 1] != '-' && target.rfind('@') == at &&
-                 target.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@._-") == std::string::npos;
-    std::string workspace;
+    Connection entry{"", argc > 2 ? argv[2] : "", ""};
     bool resume = false;
+    const bool saved = connection_name(entry.address);
+    if (saved) {
+        auto found = find_connection(entry.address);
+        if (!found)
+            throw std::runtime_error("Unknown connection. Run nubols connections to list saved names.");
+        entry = *found;
+    }
     for (int i = 3; i < argc; ++i) {
-        const std::string arg = argv[i];
+        std::string arg = argv[i];
         if (arg == "--continue")
             resume = true;
         else if (arg == "--workspace" && i + 1 < argc)
-            workspace = argv[++i];
+            entry.workspace = argv[++i];
+        else if (arg == "--name" && !saved && i + 1 < argc)
+            entry.name = argv[++i];
         else
-            valid = false;
+            throw std::runtime_error("Invalid connect options. Use --name NAME, --continue or --workspace PATH for SSH.");
     }
-    if (!valid || !isatty(STDIN_FILENO)) {
-        std::cerr << "Usage in a terminal: nubols connect user@server [--workspace path] [--continue]\n";
+    const auto& target = entry.address;
+    const bool https = target.compare(0, 8, "https://") == 0;
+    const auto at = target.find('@');
+    const bool ssh =
+        at != std::string::npos && at > 0 && at + 1 < target.size() && target.size() <= 255 && target.front() != '-' &&
+        target[at + 1] != '-' && target.rfind('@') == at &&
+        target.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@._-") == std::string::npos;
+    if ((!https && !ssh) || !isatty(STDIN_FILENO)) {
+        std::cerr
+            << "Usage in a terminal: nubols connect <user@server|https://host|name> [--workspace path] [--continue] [--name name]\n";
         return 2;
     }
+    if (https && !entry.workspace.empty())
+        throw std::runtime_error("Use /cwd after connecting to an HTTPS runtime");
+    const auto host = https ? https_host(target) : target.substr(at + 1);
+    if (entry.name.empty())
+        entry.name = host;
+    if (!connection_name(entry.name))
+        throw std::runtime_error("Choose a connection name with --name (letters, digits, dot, dash or underscore)");
+    if (std::any_of(entry.workspace.begin(), entry.workspace.end(), [](unsigned char c) {
+            return c < 32 || c == 127;
+        }))
+        throw std::runtime_error("Invalid workspace path");
+    bool remember = !saved;
+    if (!saved) {
+        if (auto previous = find_connection(entry.name)) {
+            if (previous->address != target || previous->workspace != entry.workspace)
+                throw std::runtime_error("Connection name already used. Choose another with --name.");
+            remember = false;
+        }
+    }
     signal(SIGPIPE, SIG_IGN);
-    Tunnel tunnel;
-    auto ready = tunnel.start(target, workspace);
+    std::optional<Tunnel> tunnel;
+    PrivateRuntime::Ready ready;
+    if (https)
+        ready.endpoint = authenticate(target);
+    else
+        ready = tunnel.emplace().start(target, entry.workspace);
+    check_endpoint(ready.endpoint);
+    if (remember) {
+        try {
+            save_connection(entry);
+            std::cout << "Saved connection " << entry.name << ".\n";
+        } catch (const std::exception& error) {
+            std::cerr << "Could not remember this connection: " << error.what() << "\n";
+        }
+    }
     tui::TerminalCapture capture;
     tui::connect_runtime(ready.endpoint);
     return tui::run({"", "", resume, ready.warning, target});

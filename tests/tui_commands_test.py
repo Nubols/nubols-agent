@@ -18,7 +18,7 @@ import threading
 import time
 from nubols_home import write_config
 
-ORDER = 'auth chats new context usage compact models effort security config cwd terminal skills mcps commands rules agent subagent report rename delete safe unsafe exit'.split()
+ORDER = 'auth chats new context usage compact models effort security config cwd terminal skills mcps commands rules agent subagent report rename delete safe unsafe connect exit'.split()
 ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 binary = str(Path(sys.argv[1]).resolve())
 class ModelCatalog(http.server.BaseHTTPRequestHandler):

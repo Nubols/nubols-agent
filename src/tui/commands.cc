@@ -1,5 +1,7 @@
 #include "tui/commands.hpp"
 #include "client/callback_listener.hpp"
+#include "client/connections.hpp"
+#include "tui/app.hpp"
 #include "tui/background_view.hpp"
 #include "tui/chat.hpp"
 #include "tui/colors.hpp"
@@ -83,8 +85,9 @@ void register_command(const Command& cmd) {
 
 static std::vector<std::string> help_order() {
     return {
-        "auth",   "chats", "new",      "context", "usage", "compact",  "models", "effort", "security", "config", "cwd",    "terminal",
-        "skills", "mcps",  "commands", "rules",   "agent", "subagent", "report", "rename", "delete",   "safe",   "unsafe", "exit",
+        "auth",   "chats",  "new",      "context", "usage",  "compact",  "models", "effort", "security",
+        "config", "cwd",    "terminal", "skills",  "mcps",   "commands", "rules",  "agent",  "subagent",
+        "report", "rename", "delete",   "safe",    "unsafe", "connect",  "exit",
     };
 }
 
@@ -827,6 +830,34 @@ void register_builtin_commands() {
                           return run_session_command("/commands", view);
                       }});
 
+    register_command(
+        {"connect", "Switch to this computer or a saved connection", [](ChatView&, const std::string& args) {
+             try {
+                 std::vector<std::string> labels, names;
+                 if (!tui::remote_prompt.empty() && (args.empty() || args == "local")) {
+                     labels.emplace_back("This computer");
+                     names.emplace_back("local");
+                 }
+                 for (const auto& entry : nebula::client::connections()) {
+                     if (!args.empty() && args != entry.name)
+                         continue;
+                     names.push_back(entry.name);
+                     labels.push_back(entry.name + "  " + entry.address + "  " + entry.workspace);
+                 }
+                 if (names.empty()) {
+                     std::cout << "No matching connections. Add one with nubols connect user@server or nubols connect https://host.\n";
+                     return CommandResult::Continue;
+                 }
+                 const auto index = tui::select("Switch runtime and leave this chat? [Esc to stay]", labels);
+                 if (index >= 0) {
+                     tui::next_connection = names.at(index);
+                     return CommandResult::Exit;
+                 }
+             } catch (const std::exception& e) {
+                 std::cout << e.what() << "\n";
+             }
+             return CommandResult::Continue;
+         }});
     register_command({"exit", "Exit Nubols [Ctrl+C]", [](ChatView&, const std::string&) {
                           return CommandResult::Exit;
                       }});
