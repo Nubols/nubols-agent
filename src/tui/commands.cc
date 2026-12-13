@@ -833,23 +833,40 @@ void register_builtin_commands() {
     register_command(
         {"connect", "Switch to this computer or a saved connection", [](ChatView&, const std::string& args) {
              try {
-                 std::vector<std::string> labels, names;
-                 if (!tui::remote_prompt.empty() && (args.empty() || args == "local")) {
-                     labels.emplace_back("This computer");
-                     names.emplace_back("local");
-                 }
+                 std::vector<tui::LiveSelectRow> rows;
+                 std::vector<std::string> names;
+                 auto add = [&](std::string name, std::string title, std::string suffix, bool current) {
+                     tui::LiveSelectRow row;
+                     row.title = std::move(title);
+                     row.suffix = std::move(suffix);
+                     if (current) {
+                         row.status = "[Current]";
+                         row.status_color = tui::c(tui::kWarn);
+                     }
+                     rows.push_back(std::move(row));
+                     names.push_back(std::move(name));
+                 };
+                 if (args.empty() || args == "local")
+                     add("local", "This computer", "", tui::remote_prompt.empty());
+                 if (args.empty() || args == "cloud")
+                     add("cloud", "Nubols Cloud", "", tui::remote_prompt == "cloud");
                  for (const auto& entry : nebula::client::connections()) {
                      if (!args.empty() && args != entry.name)
                          continue;
-                     names.push_back(entry.name);
-                     labels.push_back(entry.name + "  " + entry.address + "  " + entry.workspace);
+                     const std::string suffix = "  " + entry.address + (entry.workspace.empty() ? "" : "  " + entry.workspace);
+                     add(entry.name, entry.name, suffix, !tui::remote_prompt.empty() && tui::remote_prompt == entry.address);
                  }
+                 if (!tui::remote_prompt.empty() && (args.empty() || args == "disconnect"))
+                     add("local", "Disconnect", "  close " + tui::remote_prompt + " and return to this computer", false);
                  if (names.empty()) {
                      std::cout << "No matching connections. Add one with nubols connect user@server or nubols connect https://host.\n";
                      return CommandResult::Continue;
                  }
-                 const auto index = tui::select("Switch runtime and leave this chat? [Esc to stay]", labels);
+                 const auto index = tui::select_rows("Switch runtime and leave this chat? [Esc to stay]", rows,
+                                                     /*print_selection=*/false);
                  if (index >= 0) {
+                     if (names.at(index) == "local" && tui::remote_prompt.empty())
+                         return CommandResult::Continue;
                      tui::next_connection = names.at(index);
                      return CommandResult::Exit;
                  }

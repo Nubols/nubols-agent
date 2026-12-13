@@ -21,7 +21,28 @@ async def test(root):
         port = sock.getsockname()[1]
 
     async def proxy(reader, writer):
+        first = await reader.readline()
+        if first.startswith(b'POST /api/workspaces/device/'):
+            headers = await reader.readuntil(b'\r\n\r\n')
+            body = json.loads(await reader.readexactly(int(re.search(rb'content-length: *(\d+)', headers.lower())[1])))
+            assert b'authorization:' not in headers.lower()
+            if b'/start ' in first and body == {'client': 'terminal'}:
+                result = {'device_code': 'private-poll', 'user_code': 'ABCD-EFGH'}
+            elif b'/token ' in first and body == {'device_code': 'private-poll'}:
+                result = {'workspace_id': 'example', 'access_token': 'nubols_device_' + token}
+            else:
+                raise AssertionError('unexpected sign-in request')
+            writer.write(b'HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n' + json.dumps(result).encode())
+            await writer.drain()
+            writer.close()
+            return
         upstream, out = await asyncio.open_connection('127.0.0.1', port)
+        if b'/api/workspaces/example/runtime/' in first:
+            headers = await reader.readuntil(b'\r\n\r\n')
+            assert b'Bearer nubols_device_' + token.encode() in headers
+            out.write(first.replace(b'/api/workspaces/example/runtime/', b'/') + headers.replace(b'Bearer nubols_device_', b'Bearer '))
+        else:
+            out.write(first)
         async def copy(src, dest):
             try:
                 while data := await src.read(65536):
@@ -79,16 +100,19 @@ async def test(root):
             try:
                 if switch:
                     await wait('> ')
-                    os.write(fd, b'/connect\r')
+                    os.write(fd, b'/connect localhost\r')
                     await wait('Switch runtime')
                     os.write(fd, b'\r')
-                await wait('Runtime token: ')
-                os.write(fd, secret.encode() + b'\r')
+                if destination == 'cloud':
+                    await wait('ABCD-EFGH')
+                else:
+                    await wait('Runtime token: ')
+                    os.write(fd, secret.encode() + b'\r')
                 if not trusted or secret != token:
                     assert await asyncio.wait_for(proc.wait(), 10) == 1
                     assert not (local / '.config').exists()
                     return
-                await wait(address + ':' + str(remote) + ' > ')
+                await wait(('cloud' if destination == 'cloud' else address) + ':' + str(remote) + ' > ')
                 os.write(fd, b'hello\r')
                 await wait('HTTPS_ANSWER')
                 await asyncio.sleep(.4)
@@ -116,6 +140,8 @@ async def test(root):
             assert saved.stat().st_mode & 0o077 == 0
             await connect('localhost', token)
             await connect('localhost', token, switch=True)
+            env['NUBOLS_CLOUD_URL'] = address
+            await connect('cloud', token)
             assert all(token.encode() not in path.read_bytes() for path in local.rglob('*') if path.is_file())
         finally:
             server.terminate()
