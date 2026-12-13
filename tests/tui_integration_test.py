@@ -328,11 +328,11 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         until(lambda: visible('> approval-draft'), pump)
         assert "printf *" not in json.loads((state / 'config.json').read_text()).get('safe_commands', []), 'turn approval does not persist safe rules'
         send(b'\x15')
-        until(lambda: 'Running · ' in output() and visible('  LIVE_START'), pump)
+        until(lambda: 'Running ' in output() and visible('  LIVE_START'), pump)
         assert 'Awaiting permission' in output(), 'tool status distinguishes approval from execution'
         until(lambda: visible('  ROW6'), pump)
         assert not visible('  ROW1') and visible('  ROW3'), 'live Bash preview retains only the latest four rows'
-        until(lambda: 'Running · 1s' in output(), pump)
+        until(lambda: visible('Running 1s'), pump)
         assert 'TURN_DONE' not in output(), 'shell output streams before command completion'
         send('draft-π')
         until(lambda: visible('QUEUE_DONE'), pump); until(idle, pump)

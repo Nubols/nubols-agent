@@ -1,6 +1,7 @@
 #include "tui/background_view.hpp"
 #include "tui/chat.hpp"
 #include "tui/colors.hpp"
+#include "tui/fields.hpp"
 #include "tui/commands.hpp"
 #include "tui/display_lock.hpp"
 #include "tui/interrupt.hpp"
@@ -47,11 +48,109 @@ std::string capture_output(const std::function<void()>& render) {
 }
 void silent_editor_output(const char*, size_t) {}
 int page_direction = 0, wheel_direction = 0;
+struct LiveMouseEvent {
+    int button = 0;
+    int x = 0;
+    int y = 0;
+    bool pressed = false;
+};
+std::deque<LiveMouseEvent> mouse_events;
 void live_page(int direction) {
     page_direction = direction;
 }
 void live_wheel(int direction) {
     wheel_direction = direction;
+}
+void live_mouse(int button, int x, int y, int pressed) {
+    mouse_events.push_back({button, x, y, pressed != 0});
+}
+
+std::string base64_encode(const std::string& input) {
+    static constexpr char kAlphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(((input.size() + 2) / 3) * 4);
+    for (size_t i = 0; i < input.size(); i += 3) {
+        const unsigned int b0 = static_cast<unsigned char>(input[i]);
+        const bool has1 = i + 1 < input.size();
+        const bool has2 = i + 2 < input.size();
+        const unsigned int b1 = has1 ? static_cast<unsigned char>(input[i + 1]) : 0;
+        const unsigned int b2 = has2 ? static_cast<unsigned char>(input[i + 2]) : 0;
+        const unsigned int triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push_back(kAlphabet[(triple >> 18) & 0x3F]);
+        out.push_back(kAlphabet[(triple >> 12) & 0x3F]);
+        out.push_back(has1 ? kAlphabet[(triple >> 6) & 0x3F] : '=');
+        out.push_back(has2 ? kAlphabet[triple & 0x3F] : '=');
+    }
+    return out;
+}
+
+size_t utf8_char_len(const std::string& s, size_t i) {
+    const unsigned char ch = static_cast<unsigned char>(s[i]);
+    const size_t len = ch < 128 ? 1 : ch < 224 ? 2 : ch < 240 ? 3 : 4;
+    return std::min(len, s.size() - i);
+}
+
+std::string strip_ansi_slice(const std::string& row, size_t col_start, size_t col_end) {
+    std::string out;
+    size_t col = 0;
+    for (size_t i = 0; i < row.size();) {
+        if (row[i] == '\033' && i + 1 < row.size() && row[i + 1] == '[') {
+            i += 2;
+            while (i < row.size() && (static_cast<unsigned char>(row[i]) < 0x40 || static_cast<unsigned char>(row[i]) > 0x7E))
+                ++i;
+            if (i < row.size())
+                ++i;
+            continue;
+        }
+        const size_t len = utf8_char_len(row, i);
+        const size_t w = std::max<size_t>(1, linenoiseDisplayWidth(row.data() + i, len));
+        if (col + w > col_start && col < col_end)
+            out.append(row, i, len);
+        col += w;
+        i += len;
+    }
+    while (!out.empty() && out.back() == ' ')
+        out.pop_back();
+    return out;
+}
+
+std::string highlight_ansi_row(const std::string& row, size_t col_start, size_t col_end) {
+    if (col_start >= col_end)
+        return row;
+    std::string out;
+    out.reserve(row.size() + 24);
+    size_t col = 0;
+    bool in_sel = false;
+    for (size_t i = 0; i < row.size();) {
+        if (row[i] == '\033' && i + 1 < row.size() && row[i + 1] == '[') {
+            const size_t start = i;
+            i += 2;
+            while (i < row.size() && (static_cast<unsigned char>(row[i]) < 0x40 || static_cast<unsigned char>(row[i]) > 0x7E))
+                ++i;
+            if (i < row.size())
+                ++i;
+            out.append(row, start, i - start);
+            if (in_sel)
+                out += c(kSelectionBg);
+            continue;
+        }
+        const size_t len = utf8_char_len(row, i);
+        const size_t w = std::max<size_t>(1, linenoiseDisplayWidth(row.data() + i, len));
+        const bool want = col + w > col_start && col < col_end;
+        if (want && !in_sel) {
+            out += c(kSelectionBg);
+            in_sel = true;
+        } else if (!want && in_sel) {
+            out += "\033[49m";
+            in_sel = false;
+        }
+        out.append(row, i, len);
+        col += w;
+        i += len;
+    }
+    if (in_sel)
+        out += "\033[49m";
+    return out;
 }
 
 void write_screen(const std::string& output) {
@@ -76,20 +175,22 @@ struct LiveScreenScope {
     LiveScreenScope() {
         linenoiseSetOutputCallback(silent_editor_output);
         page_direction = wheel_direction = 0;
+        mouse_events.clear();
         linenoiseSetPageCallback(live_page);
         linenoiseSetWheelCallback(live_wheel);
+        linenoiseSetMouseCallback(live_mouse);
         enter();
     }
     void enter() {
         pause_terminal_capture(true);
         if (!active)
             write_screen(std::string("\033[?2026h") + (persistent_screen ? "" : "\033[?1049h") +
-                         "\033[?1000h\033[?1006h\033[?7l\033[?25l");
+                         "\033[?1000h\033[?1002h\033[?1006h\033[?7l\033[?25l");
         active = true;
     }
     void leave(bool keep_synchronized = false) {
         if (active)
-            write_screen("\033[?2026h\033[?1000l\033[?1006l\033[0m\033[?7h\033[?25h" +
+            write_screen("\033[?2026h\033[?1002l\033[?1000l\033[?1006l\033[0m\033[?7h\033[?25h" +
                          std::string(persistent_screen ? "" : "\033[?1049l") + std::string(keep_synchronized ? "" : "\033[?2026l"));
         active = false;
         pause_terminal_capture(false);
@@ -98,6 +199,7 @@ struct LiveScreenScope {
         leave();
         linenoiseSetPageCallback(nullptr);
         linenoiseSetWheelCallback(nullptr);
+        linenoiseSetMouseCallback(nullptr);
         linenoiseSetOutputCallback(nullptr);
     }
 };
@@ -282,7 +384,7 @@ char* read_conversation_input() {
 // What a running tool is doing, for its status line. A terminal call that
 // waits says what it waits for, instead of looking like a running command.
 static std::string running_tool_status(const std::string& name, const json& args, long long seconds) {
-    const std::string elapsed = " · " + std::to_string(seconds) + "s";
+    const std::string elapsed = " " + format_duration(seconds);
     if (name == "terminal" && args.is_object()) {
         const std::string action = args.value("action", "");
         const std::string terminal = args.value("name", "");
@@ -555,6 +657,16 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
     };
     std::string input_hint;
     auto hint_until = std::chrono::steady_clock::time_point{};
+    struct LiveSelection {
+        bool dragging = false;
+        bool active = false;
+        size_t anchor_row = 0;
+        size_t anchor_col = 0;
+        size_t focus_row = 0;
+        size_t focus_col = 0;
+    } selection;
+    size_t painted_begin = 0;
+    std::vector<std::string> painted_rows;
     auto dimensions = [] {
         winsize size{};
         ioctl(STDOUT_FILENO, TIOCGWINSZ, &size);
@@ -735,6 +847,24 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
                 rows.push_back(footer[i - footer_row]);
             else
                 rows.push_back(input[input_start + i - input_row]);
+        }
+        painted_begin = begin;
+        painted_rows = rows;
+        if (selection.active) {
+            size_t r0 = selection.anchor_row, c0 = selection.anchor_col;
+            size_t r1 = selection.focus_row, c1 = selection.focus_col;
+            if (r0 > r1 || (r0 == r1 && c0 > c1)) {
+                std::swap(r0, r1);
+                std::swap(c0, c1);
+            }
+            for (size_t i = 0; i < rows.size(); ++i) {
+                const size_t doc_row = begin + i;
+                if (doc_row < r0 || doc_row > r1)
+                    continue;
+                const size_t s0 = doc_row == r0 ? c0 : 0;
+                const size_t s1 = doc_row == r1 ? c1 + 1 : width + 1;
+                rows[i] = highlight_ansi_row(rows[i], s0, s1);
+            }
         }
         const size_t cursor_row = input_row + draft_row - input_start;
         const bool visible = begin <= cursor_row && cursor_row < end;
@@ -923,7 +1053,7 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
             linenoiseEditStop(&editor);
             // The shared picker owns input while approval is focused. Disable
             // mouse reporting so wheel coordinates cannot select a numbered row.
-            write_screen("\033[?1000l\033[?1006l");
+            write_screen("\033[?1002l\033[?1000l\033[?1006l");
             const auto [columns, height] = dimensions();
             const size_t width = std::max(2, columns - 1);
             const size_t total = prepare_body(width);
@@ -960,7 +1090,7 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
             response_width = 0;
             if (choice >= 0)
                 answer_run(*approval, choice);
-            write_screen("\033[?1000h\033[?1006h");
+            write_screen("\033[?1000h\033[?1002h\033[?1006h");
             linenoiseSetInitialText(saved_draft.c_str());
             linenoiseEditStart(&editor, STDIN_FILENO, STDOUT_FILENO, buffer, sizeof(buffer), prompt.c_str());
             editor.pos = std::min(position, editor.len);
@@ -1092,6 +1222,59 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
         if (external_editor)
             screen.enter();
         dirty = true;
+        if (!mouse_events.empty()) {
+            while (!mouse_events.empty()) {
+                const auto ev = mouse_events.front();
+                mouse_events.pop_front();
+                const size_t doc_row = painted_begin + (ev.y > 0 ? size_t(ev.y - 1) : 0);
+                const size_t doc_col = ev.x > 0 ? size_t(ev.x - 1) : 0;
+                const bool is_motion = (ev.button & 32) != 0;
+                const bool is_left = (ev.button & 3) == 0;
+                if (ev.pressed && !is_motion && is_left) {
+                    selection.dragging = true;
+                    selection.active = false;
+                    selection.anchor_row = selection.focus_row = doc_row;
+                    selection.anchor_col = selection.focus_col = doc_col;
+                } else if (ev.pressed && is_motion && is_left && selection.dragging) {
+                    selection.focus_row = doc_row;
+                    selection.focus_col = doc_col;
+                    selection.active = (selection.focus_row != selection.anchor_row || selection.focus_col != selection.anchor_col);
+                } else if (!ev.pressed && selection.dragging) {
+                    selection.dragging = false;
+                    if (selection.active) {
+                        size_t r0 = selection.anchor_row, c0 = selection.anchor_col;
+                        size_t r1 = selection.focus_row, c1 = selection.focus_col;
+                        if (r0 > r1 || (r0 == r1 && c0 > c1)) {
+                            std::swap(r0, r1);
+                            std::swap(c0, c1);
+                        }
+                        const auto [cols, _h] = dimensions();
+                        const size_t w = std::max(2, cols - 1);
+                        std::string copied;
+                        for (size_t r = r0; r <= r1; ++r) {
+                            std::string raw_row;
+                            if (r >= painted_begin && r < painted_begin + painted_rows.size())
+                                raw_row = painted_rows[r - painted_begin];
+                            else if (r < context_rows.size())
+                                raw_row = context_rows[r];
+                            else if (r < context_rows.size() + response_rows.size())
+                                raw_row = response_rows[r - context_rows.size()];
+                            const size_t s0 = r == r0 ? c0 : 0;
+                            const size_t s1 = r == r1 ? c1 + 1 : w + 1;
+                            if (r > r0)
+                                copied += '\n';
+                            copied += strip_ansi_slice(raw_row, s0, s1);
+                        }
+                        if (!copied.empty()) {
+                            write_screen("\033]52;c;" + base64_encode(copied) + "\033\\");
+                            input_hint = "Copied to clipboard";
+                            hint_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+                        }
+                    }
+                }
+            }
+            dirty = true;
+        }
         if (page_direction || wheel_direction) {
             const int direction = page_direction ? page_direction : wheel_direction;
             if (direction < 0)
@@ -1104,8 +1287,11 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
             viewport.move(direction, page_direction ? size_t(std::max(1, height / 2)) : size_t(3));
             page_direction = wheel_direction = 0;
         } else {
-            if (editor.len != previous_len || editor.pos != previous_pos)
+            if (editor.len != previous_len || editor.pos != previous_pos) {
                 viewport.follow();
+                selection.active = false;
+                selection.dragging = false;
+            }
             last_typing = std::chrono::steady_clock::now();
         }
         if (line == linenoiseEditMore)

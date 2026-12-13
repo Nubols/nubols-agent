@@ -101,6 +101,8 @@ typedef void(linenoisePageCallback)(int direction);
 void linenoiseSetPageCallback(linenoisePageCallback* callback);
 typedef void(linenoiseWheelCallback)(int direction);
 void linenoiseSetWheelCallback(linenoiseWheelCallback* callback);
+typedef void(linenoiseMouseCallback)(int button, int x, int y, int pressed);
+void linenoiseSetMouseCallback(linenoiseMouseCallback* callback);
 size_t linenoiseDisplayWidth(const char* text, size_t length);
 void linenoiseSetInitialText(const char* text);
 void linenoiseSetInitialPaste(int active);
