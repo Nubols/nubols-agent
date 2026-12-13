@@ -645,3 +645,8 @@ $(OBJ_DIR)/external_runtime_tui: $(OBJ_DIR)/tests/external_runtime_tui.o $(filte
 external_runtime_test: nubols $(OBJ_DIR)/external_runtime_tui
 	python3 tests/external_runtime_test.py ./nubols ./$(OBJ_DIR)/external_runtime_tui
 test: external_runtime_test
+
+.PHONY: ssh_connect_test
+ssh_connect_test: nubols
+	python3 tests/ssh_connect_test.py ./nubols
+test: ssh_connect_test

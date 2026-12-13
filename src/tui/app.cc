@@ -43,6 +43,7 @@ struct PendingTitle {
 };
 
 struct AppState {
+    std::string remote;
     std::string chat_name;
     tui::ChatView view;
     std::string agent; // the open chat's profile, "" for the default
@@ -380,6 +381,13 @@ static void open_first_chat(AppState& app, const tui::Options& options) {
 static bool step(AppState& app) {
     apply_ready_chat_titles(app);
     const auto info = tui::chat_info(app.chat_name, "session");
+    if (!app.remote.empty()) {
+        auto cwd = info.at("cwd").get<std::string>();
+        for (auto& ch : cwd)
+            if (static_cast<unsigned char>(ch) < 32 || ch == 127)
+                ch = '?';
+        tui::remote_prompt = app.remote + ":" + cwd + " ";
+    }
     tui::set_conversation_screen(info.at("conversation_screen"));
     // Any running chat (including a child) uses the same live composer.
     if (const auto run = tui::running(app.chat_name)) {
@@ -475,6 +483,7 @@ int tui::run(const Options& options) {
         }
     } unfollow;
     AppState app;
+    app.remote = options.remote;
     register_builtin_commands();
     open_first_chat(app, options);
     setup_line_editor();
@@ -501,6 +510,11 @@ int tui::run(const Options& options) {
     linenoiseSetContinuousMode(0);
     if (runtime_lost()) {
         set_conversation_screen(false);
+        if (!options.remote.empty()) {
+            std::cout << "\nConnection to " << options.remote << " lost. Reconnect with nubols connect " << options.remote
+                      << " --continue.\n";
+            return 1;
+        }
         std::cout << "\n"
                   << c(kError) << "Nubols stopped unexpectedly." << c(kReset)
                   << " Your chats are saved up to the last step; run nubols --continue to go on.\n";

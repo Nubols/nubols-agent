@@ -1,5 +1,6 @@
 #include "cli/batch.hpp"
 #include "cli/batch_output.hpp"
+#include "cli/connect.hpp"
 #include "cli/doctor.hpp"
 #include "cli/options.hpp"
 #include "cli/private_runtime.hpp"
@@ -24,6 +25,14 @@ int main(int argc, char** argv) {
     if (argc >= 2 && std::string(argv[1]) == "update")
         return run_update(argc, argv);
     nebula::configure_allocator();
+    if (argc >= 2 && (std::string(argv[1]) == "connect" || std::string(argv[1]) == "--ssh-runtime")) {
+        try {
+            return std::string(argv[1]) == "connect" ? connect_terminal(argc, argv) : serve_terminal();
+        } catch (const std::exception& error) {
+            std::cerr << "nubols: " << error.what() << "\n";
+            return 1;
+        }
+    }
     CliOptions cli = parse_cli_options(argc, argv);
     if (cli.help) {
         print_cli_help(std::cout, argv[0]);

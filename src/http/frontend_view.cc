@@ -175,7 +175,7 @@ json frontend_chat_json(const std::string& chat, const std::string& profile, boo
             {"security_mode_title", capitalized(explanation.security_mode)},
             {"sandbox_supported", nebula::platform::sandbox_supported()},
             {"provider_configured", !model.empty() || any_provider_configured()},
-            {"cwd", explanation.cwd},
+            {"cwd", !saved && session && !session->cwd.empty() ? session->cwd : explanation.cwd},
             {"hide_thinking", config.value("hide_thinking", false)},
             {"conversation_screen", setting("conversation_screen", session ? session->conversation_screen : std::nullopt)},
             {"scroll_chat_on_turn_end", setting("scroll_chat_on_turn_end", session ? session->scroll_chat_on_turn_end : std::nullopt)},

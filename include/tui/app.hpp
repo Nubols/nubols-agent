@@ -9,6 +9,7 @@ struct Options {
     std::string security_mode; // "" for the agent's own
     bool continue_chat = false;
     std::string warning; // shown once at the start
+    std::string remote = {};
 };
 
 // Shows the runtime connect_runtime chose until the user leaves. Returns the

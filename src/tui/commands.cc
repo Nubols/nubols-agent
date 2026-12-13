@@ -6,6 +6,7 @@
 #include "tui/context_view.hpp"
 #include "tui/fields.hpp"
 #include "tui/interrupt.hpp"
+#include "tui/prompt_marker.hpp"
 #include "tui/runtime.hpp"
 #include "tui/selector.hpp"
 #include "tui/session_print.hpp"
@@ -1067,6 +1068,13 @@ void register_builtin_commands() {
                      // The runtime reports the result here when the browser returns.
                      const auto login = tui::runtime().post("/auth/chatgpt", {{"notify", true}});
                      chatgpt_flow = login.at("flow_id");
+                     // The callback listens on the runtime machine. Never pass
+                     // a remote URL to the terminal host's shell.
+                     if (!tui::remote_prompt.empty()) {
+                         std::cout << "Open this link on the runtime machine to finish sign-in:\n"
+                                   << login.at("authorization_url").get<std::string>() << "\nTo cancel, run /auth chatgpt cancel.\n";
+                         return CommandResult::Continue;
+                     }
                      open_browser(login.at("authorization_url"));
                      std::cout << "Finish sign-in in your browser. To cancel, run /auth chatgpt cancel.\n";
                  } catch (const RuntimeError& error) {

@@ -192,6 +192,7 @@ NUBOLS_SRCS = \
     $(SRC_DIR)/cli/batch_output.cc \
     $(SRC_DIR)/cli/doctor.cc \
     $(SRC_DIR)/cli/runtime_host.cc \
+    $(SRC_DIR)/cli/connect.cc \
     $(SRC_DIR)/cli/private_runtime.cc \
     $(SRC_DIR)/client/callback_listener.cc \
     $(SRC_DIR)/cli/update.cc \

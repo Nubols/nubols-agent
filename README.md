@@ -132,6 +132,25 @@ macOS is experimental; native Windows is unsupported.
 
 Ready-to-run container images are planned. Not yet available.
 
+### Connect over SSH
+
+With matching builds of Nubols on both machines, run:
+
+```sh
+nubols connect user@server --workspace /home/user/project
+nubols connect user@server --workspace /home/user/project --continue
+```
+
+OpenSSH handles login and host verification. Use an SSH host alias for a custom
+port. The server needs Unix socket forwarding enabled and `nubols` on its
+non-interactive PATH or in `~/.local/bin` or `~/.nubols/bin`. Use the install
+command above on the server if needed. No public runtime port is required.
+
+The prompt shows the server and current folder. Without `--workspace` the
+starting folder is the SSH login directory. Chats, provider settings, files
+and `!` commands belong to the server. Exiting closes this private runtime.
+Use one connection per state directory at a time.
+
 ## Engineering you can inspect
 
 - **[Fault and soak validation](docs/reliability.md):** provider/MCP disconnects, storage faults, cancellation, concurrent writes and interrupted-turn restart.
