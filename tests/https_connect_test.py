@@ -119,6 +119,23 @@ async def test(root):
                 os.write(fd, b'hello\r')
                 await wait('HTTPS_ANSWER')
                 await asyncio.sleep(.4)
+                if switch:
+                    os.write(fd, b'/chats\r')
+                    await wait('Sessions - All chats')
+                    os.write(fd, b'local]')
+                    await wait('❯ [local]')
+                    os.write(fd, b'\r')
+                    await wait('local > ')
+                    os.write(fd, b'/chats\r')
+                    await wait('Sessions - All chats')
+                    os.write(fd, b'localhost]')
+                    await wait('❯ [localhost]')
+                    os.write(fd, b'\r')
+                    await wait('localhost > ')
+                    os.write(fd, b'/connect localhost\r')
+                    await wait('disconnect selected')
+                    os.write(fd, b'\x04')
+                    await wait('local > ')
                 os.write(fd, b'/exit\r')
                 assert await asyncio.wait_for(proc.wait(), 10) == 0
             finally:

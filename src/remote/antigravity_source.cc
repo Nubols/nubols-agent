@@ -692,7 +692,7 @@ json build_prompt_blocks(const json& request, bool include_history) {
 
 class AntigravityEventSource final : public EventSource {
 public:
-    AntigravityEventSource(const json& request, std::string model, std::atomic<bool>* stop_flag)
+    AntigravityEventSource(const json& request, const std::string& model, std::atomic<bool>* stop_flag)
         : request_(request)
         , model_(bare_model(model))
         , stop_flag_(stop_flag) {}
@@ -731,7 +731,8 @@ private:
         chat_key_ = current_run_session_name();
         if (chat_key_.empty())
             chat_key_ = "__default__";
-        std::string cwd = (ctx && !ctx->working_directory.empty()) ? ctx->working_directory : nebula::runtime::workspace_root().string();
+        std::string cwd =
+            (ctx && !ctx->working_directory.empty()) ? ctx->working_directory : nebula::runtime::workspace_root().string();
         std::string effort = request_.value("reasoning_effort", "");
         security_mode_ = ctx ? ctx->security_mode : SecurityMode::Default;
         const auto session = SessionManager::instance().get(chat_key_);
@@ -748,8 +749,8 @@ private:
 
         warm_ = get_warm_session(chat_key_);
         lock_ = std::unique_lock<std::mutex>(warm_->turn_mutex);
-        const bool need_process = !warm_->proc || warm_->proc->ended() || warm_->executable != exe ||
-                                  warm_->security_mode != security_mode_;
+        const bool need_process =
+            !warm_->proc || warm_->proc->ended() || warm_->executable != exe || warm_->security_mode != security_mode_;
         if (need_process) {
             warm_->session_id.clear();
             warm_->current_model.clear();
@@ -838,11 +839,10 @@ private:
         }
         const json prompt_blocks = build_prompt_blocks(request_, fresh_session);
         prompt_id_ = warm_->proc->next_id();
-        if (!warm_->proc->send(
-                {{"jsonrpc", "2.0"},
-                 {"id", prompt_id_},
-                 {"method", "session/prompt"},
-                 {"params", {{"sessionId", warm_->session_id}, {"prompt", prompt_blocks}}}})) {
+        if (!warm_->proc->send({{"jsonrpc", "2.0"},
+                                {"id", prompt_id_},
+                                {"method", "session/prompt"},
+                                {"params", {{"sessionId", warm_->session_id}, {"prompt", prompt_blocks}}}})) {
             drop_warm_session(chat_key_);
             pending_.push_back(Event::error_event("Antigravity ACP connection closed."));
             return false;
@@ -852,7 +852,7 @@ private:
     }
 
     void handle_permission(const json& msg, bool force_cancel = false) {
-        const json id = msg.at("id");
+        const json& id = msg.at("id");
         const auto& params = msg.value("params", json::object());
         struct PermOption {
             std::string id;

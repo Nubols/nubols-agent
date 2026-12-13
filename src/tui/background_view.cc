@@ -330,4 +330,12 @@ void show_background_event(const json& event) {
         background_runs.erase(found);
     }
 }
+// Called only after joining the event feed.
+void clear_background_view() {
+    pending_messages.clear();
+    g_pending_hook_renders.clear();
+    foreground_events.clear();
+    renamed_chats.clear();
+    background_runs.clear();
+}
 } // namespace tui

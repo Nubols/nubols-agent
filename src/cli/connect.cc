@@ -305,7 +305,26 @@ int manage_connections(int argc, char** argv) {
     return 0;
 }
 
-int connect_terminal(int argc, char** argv) {
+namespace {
+struct Terminal {
+    std::unique_ptr<PrivateRuntime> local;
+    std::map<std::string, std::unique_ptr<Tunnel>> tunnels;
+    tui::Options start;
+    void open_local(const CliOptions& cli) {
+        local = std::make_unique<PrivateRuntime>(cli);
+        auto ready = local->wait_until_ready();
+        if (!ready)
+            throw std::runtime_error("Cannot start local runtime");
+        (void)!chdir(ready->workspace.c_str());
+        tui::active = "local";
+        tui::connect_runtime(ready->endpoint);
+        start = {cli.agent_name, cli.security_mode, cli.continue_chat, ready->warning};
+    }
+    int open_remote(int argc, char** argv);
+    int run();
+};
+
+int Terminal::open_remote(int argc, char** argv) {
     Connection entry{"", argc > 2 ? argv[2] : "", ""};
     bool resume = false;
     const bool saved = connection_name(entry.address);
@@ -331,9 +350,11 @@ int connect_terminal(int argc, char** argv) {
             throw std::runtime_error("Usage: nubols connect cloud [--continue]");
         auto endpoint = cloud_login();
         check_endpoint(endpoint);
-        tui::TerminalCapture capture;
+        tui::active = "cloud";
         tui::connect_runtime(std::move(endpoint));
-        return tui::run({"", "", resume, "", "cloud"});
+        tui::runtime_connections.at(tui::active).address = "cloud";
+        start = {"", "", resume, "", "cloud"};
+        return 0;
     }
     const auto& target = entry.address;
     const bool https = target.compare(0, 8, "https://") == 0;
@@ -367,12 +388,14 @@ int connect_terminal(int argc, char** argv) {
         }
     }
     signal(SIGPIPE, SIG_IGN);
-    std::optional<Tunnel> tunnel;
+    std::unique_ptr<Tunnel> tunnel;
     PrivateRuntime::Ready ready;
     if (https)
         ready.endpoint = authenticate(target);
-    else
-        ready = tunnel.emplace().start(target, entry.workspace);
+    else {
+        tunnel = std::make_unique<Tunnel>();
+        ready = tunnel->start(target, entry.workspace);
+    }
     check_endpoint(ready.endpoint);
     if (remember) {
         try {
@@ -382,7 +405,58 @@ int connect_terminal(int argc, char** argv) {
             std::cerr << "Could not remember this connection: " << error.what() << "\n";
         }
     }
-    tui::TerminalCapture capture;
+    tui::active = entry.name;
+    if (tunnel)
+        tunnels.emplace(entry.name, std::move(tunnel));
     tui::connect_runtime(ready.endpoint);
-    return tui::run({"", "", resume, ready.warning, target});
+    tui::runtime_connections.at(entry.name).address = target;
+    start = {"", "", resume, ready.warning, target};
+    return 0;
+}
+
+int Terminal::run() {
+    for (;;) {
+        {
+            tui::TerminalCapture capture;
+            const int result = tui::run(start);
+            if (result || tui::next_connection.empty())
+                return result;
+        }
+        auto next = std::exchange(tui::next_connection, {});
+        auto drop = std::exchange(tui::disconnect, {});
+        start = {};
+        try {
+            if (tui::runtime_connections.count(next)) {
+                tui::active = next;
+            } else if (next == "local") {
+                open_local({});
+            } else {
+                char* args[] = {nullptr, nullptr, next.data()};
+                open_remote(3, args);
+            }
+            if (!drop.empty()) {
+                tui::runtime_connections.erase(drop);
+                tunnels.erase(drop);
+            }
+        } catch (const std::exception& e) {
+            std::cerr << "nubols: " << e.what() << "\n";
+        }
+        auto& current = tui::runtime_connections.at(tui::active);
+        start.remote = current.address;
+        if (!tui::selected_chat.empty())
+            current.chat = std::exchange(tui::selected_chat, {});
+    }
+}
+} // namespace
+
+int local_terminal(const CliOptions& cli) {
+    Terminal terminal;
+    terminal.open_local(cli);
+    return terminal.run();
+}
+
+int connect_terminal(int argc, char** argv) {
+    Terminal terminal;
+    const int result = terminal.open_remote(argc, argv);
+    return result ? result : terminal.run();
 }

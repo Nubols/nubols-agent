@@ -57,38 +57,42 @@ static std::map<std::string, std::string> user_commands(bool fresh = false) {
     };
     static Cache& cache = *new Cache();
     const auto current = open_chat();
+    const auto key = tui::active + "/" + current;
     const auto now = std::chrono::steady_clock::now();
     if (!fresh) {
         std::map<std::string, std::string> cached;
         bool start_refresh = false;
         {
             std::lock_guard<std::mutex> lock(cache.mutex);
-            if (cache.chat == current)
+            if (cache.chat == key)
                 cached = cache.commands;
-            if (!cache.refreshing && (cache.chat != current || now - cache.read_at >= std::chrono::seconds(10))) {
+            if (!cache.refreshing && (cache.chat != key || now - cache.read_at >= std::chrono::seconds(10))) {
                 cache.refreshing = true;
                 start_refresh = true;
             }
         }
         if (start_refresh && !current.empty()) {
-            std::thread([current] {
-                std::map<std::string, std::string> found;
-                bool ok = false;
-                try {
-                    const auto listed = tui::runtime().get(route({"frontend", "chats", current, "commands"}));
-                    for (const auto& command : listed.at("commands"))
-                        found[command.at("name")] = command.at("description");
-                    ok = true;
-                } catch (const std::exception&) {
-                }
-                std::lock_guard<std::mutex> lock(cache.mutex);
-                if (ok) {
-                    cache.chat = current;
-                    cache.commands = std::move(found);
-                    cache.read_at = std::chrono::steady_clock::now();
-                }
-                cache.refreshing = false;
-            }).detach();
+            tui::command_lookup =
+                std::async(std::launch::async, [current, key, client = tui::runtime_connections.at(tui::active).client] {
+                    std::map<std::string, std::string> found;
+                    bool ok = false;
+                    try {
+                        const auto listed = client->get(route({"frontend", "chats", current, "commands"}), {}, [] {
+                            return tui::closing.load();
+                        });
+                        for (const auto& command : listed.at("commands"))
+                            found[command.at("name")] = command.at("description");
+                        ok = true;
+                    } catch (const std::exception&) {
+                    }
+                    std::lock_guard<std::mutex> lock(cache.mutex);
+                    if (ok) {
+                        cache.chat = key;
+                        cache.commands = std::move(found);
+                        cache.read_at = std::chrono::steady_clock::now();
+                    }
+                    cache.refreshing = false;
+                });
         } else if (start_refresh) {
             std::lock_guard<std::mutex> lock(cache.mutex);
             cache.refreshing = false;
@@ -100,7 +104,7 @@ static std::map<std::string, std::string> user_commands(bool fresh = false) {
     for (const auto& command : listed.at("commands"))
         found[command.at("name")] = command.at("description");
     std::lock_guard<std::mutex> lock(cache.mutex);
-    cache.chat = current;
+    cache.chat = key;
     cache.commands = found;
     cache.read_at = std::chrono::steady_clock::now();
     return found;
@@ -348,6 +352,8 @@ static std::vector<tui::LiveSelectRow> chat_picker_rows(const std::vector<json>&
         if (chat.value("depth", 0) > 0)
             row.prefix = std::string("  ") + (chat.value("last_child", true) ? "└ " : "├ ");
         row.title = chat.value("title", "");
+        if (chat.contains("_runtime") && tui::runtime_connections.size() > 1)
+            row.title = "[" + chat.at("_runtime").get<std::string>() + "] " + row.title;
         if (chat.value("kind", "") == "subagent")
             row.title_color = tui::c(tui::kGray);
         if (chat.value("has_hooks", false)) {
@@ -403,15 +409,69 @@ static bool save_key(const std::string& path, const std::string& key) {
 }
 
 static std::optional<json> pick_chat(ChatPickerOptions& options) {
+    struct PeerLists {
+        std::atomic<bool> stop{false};
+        std::map<std::string, std::future<json>> pending;
+        std::map<std::string, json> rows;
+        void clear() {
+            stop = true;
+            pending.clear();
+            rows.clear();
+            stop = false;
+        }
+        ~PeerLists() {
+            clear();
+        }
+    } peers;
     auto fetch = [&] {
-        nebula::client::Query query = {{"view", "selection"}, {"details", "false"}, {"current", open_chat()}};
+        nebula::client::Query query = {{"view", "selection"}, {"details", "false"}};
         if (!options.all)
             query.emplace_back("scope", "project");
         if (options.saved_only)
             query.emplace_back("saved", "true");
         if (options.recent_first)
             query.emplace_back("order", "recent");
-        return tui::runtime().get("/chats", query);
+        query.emplace_back("current", open_chat());
+        auto result = tui::runtime().get("/chats", query);
+        auto& chats = result.at("chats");
+        for (auto& chat : chats)
+            chat["_runtime"] = tui::active;
+        // Only refresh the foreground runtime on each animation tick. Never send
+        // another runtime's current chat or the transcript query to a peer.
+        if (!options.saved_only) {
+            for (const auto& [id, peer] : tui::runtime_connections) {
+                if (id == tui::active)
+                    continue;
+                if (!peers.rows.count(id)) {
+                    auto& task = peers.pending[id];
+                    if (!task.valid()) {
+                        query.back().second = peer.chat;
+                        task = std::async(std::launch::async, [client = peer.client, query, &peers] {
+                            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+                            try {
+                                return client
+                                    ->get("/chats", query,
+                                          [&] {
+                                              return peers.stop.load() || std::chrono::steady_clock::now() >= deadline;
+                                          })
+                                    .at("chats");
+                            } catch (const std::exception&) {
+                                return json(nullptr);
+                            }
+                        });
+                    }
+                    if (task.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+                        continue;
+                    peers.rows[id] = task.get();
+                }
+                for (auto chat : peers.rows.at(id)) {
+                    chat["_runtime"] = id;
+                    chat["active"] = false;
+                    chats.push_back(std::move(chat));
+                }
+            }
+        }
+        return result;
     };
     auto selection = fetch();
     const std::string project = selection.at("runtime_project");
@@ -425,6 +485,14 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
         entries = selection.at("chats").get<std::vector<json>>();
         selection = nullptr;
         auto rows = chat_picker_rows(entries);
+        for (const auto& [id, task] : peers.pending) {
+            if (!task.valid() && !peers.rows.at(id).is_null())
+                continue;
+            tui::LiveSelectRow status;
+            status.title = "[" + id + "] " + (task.valid() ? "Loading…" : "Unavailable");
+            status.selectable = false;
+            rows.push_back(status);
+        }
         for (size_t i = 0; i < entries.size(); ++i) {
             if (!entries[i].value("saved", false))
                 continue;
@@ -467,12 +535,13 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
             }
         }
         for (size_t i = 0; i < shown.size() && i < entries.size(); ++i)
-            if (searched_names.count(entries[i].value("name", "")))
+            if (entries[i].at("_runtime") == tui::active && searched_names.count(entries[i].value("name", "")))
                 matches.push_back(static_cast<int>(i));
         // Label-only hits (including unsaved chats) need the same family
         // context as transcript hits returned by search_chats.
         auto family = [](const json& entry) {
-            return entry.at("parent_chat").is_string() ? entry.at("parent_chat").get<std::string>() : entry.value("name", "");
+            return entry.at("_runtime").get<std::string>() + "/" +
+                   (entry.at("parent_chat").is_string() ? entry.at("parent_chat").get<std::string>() : entry.value("name", ""));
         };
         std::set<std::string> families;
         for (int index : matches) {
@@ -492,6 +561,7 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
     const auto result = tui::live_select_rows(
         prompt(), load, 120, 0, true,
         [&] {
+            peers.clear();
             options.all = !options.all;
             return prompt();
         },
@@ -500,13 +570,15 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
             if (index < 0 || index >= int(entries.size()))
                 return;
             const auto chosen = entries[size_t(index)];
+            const auto id = chosen.at("_runtime").get<std::string>();
+            const auto& owner = *tui::runtime_connections.at(id).client;
+            peers.rows.erase(id);
             const auto run = chosen.value("run", json());
             try {
                 if (action == 's' && !chosen.value("transient", false) && chosen.value("has_hooks", false))
-                    tui::runtime().put(route({"chat", chosen.at("name"), "hooks"}),
-                                       {{"paused", !chosen.value("hooks_paused", false)}});
+                    owner.put(route({"chat", chosen.at("name"), "hooks"}), {{"paused", !chosen.value("hooks_paused", false)}});
                 else if (action == 'x' && run.is_object() && run.value("cancellable", false))
-                    tui::runtime().post(route({"runs", run.at("id"), "cancel"}));
+                    owner.post(route({"runs", run.at("id"), "cancel"}));
             } catch (const RuntimeError&) {
                 // It ended or was deleted meanwhile; the next refresh shows it.
             }
@@ -710,6 +782,11 @@ void register_builtin_commands() {
                               return CommandResult::Continue;
                           }
                           const std::string chosen = picked->at("name");
+                          if (picked->at("_runtime") != tui::active) {
+                              tui::next_connection = picked->at("_runtime");
+                              tui::selected_chat = chosen;
+                              return CommandResult::Exit;
+                          }
                           const bool same_chat = picked->value("active", false);
                           view.load(chosen);
 
@@ -864,16 +941,14 @@ void register_builtin_commands() {
     register_command(
         {"connect", "Switch to this computer or a saved connection", [](ChatView&, const std::string& args) {
              try {
-                 const bool remote = !tui::remote_prompt.empty();
-                 auto is_current = [&](const std::string& target) {
-                     return remote && tui::remote_prompt.rfind(target + ":", 0) == 0;
-                 };
                  std::vector<tui::LiveSelectRow> rows;
                  std::vector<std::string> names;
                  auto add = [&](std::string name, std::string title, std::string suffix, bool current) {
                      tui::LiveSelectRow row;
                      row.title = std::move(title);
                      row.suffix = std::move(suffix);
+                     if (!current && tui::runtime_connections.count(name))
+                         row.status = "[Connected]";
                      if (current) {
                          row.status = "[Current]";
                          row.status_color = tui::c(tui::kWarn);
@@ -882,30 +957,40 @@ void register_builtin_commands() {
                      names.push_back(std::move(name));
                  };
                  if (args.empty() || args == "local")
-                     add("local", "This computer", "", !remote);
+                     add("local", "This computer", "", tui::active == "local");
                  if (args.empty() || args == "cloud")
-                     add("cloud", "Nubols Cloud", "", is_current("cloud"));
+                     add("cloud", "Nubols Cloud", "", tui::active == "cloud");
                  for (const auto& entry : nebula::client::connections()) {
                      if (!args.empty() && args != entry.name)
                          continue;
                      const std::string suffix = "  " + entry.address + (entry.workspace.empty() ? "" : "  " + entry.workspace);
-                     add(entry.name, entry.name, suffix, is_current(entry.address));
+                     add(entry.name, entry.name, suffix, tui::active == entry.name);
+                 }
+                 // A live connection may no longer be in the saved list.
+                 for (const auto& [id, peer] : tui::runtime_connections) {
+                     if ((args.empty() || args == id) && std::find(names.begin(), names.end(), id) == names.end())
+                         add(id, id, "  " + peer.address, tui::active == id);
                  }
                  if (names.empty()) {
                      std::cout << "No matching connections. Add one with nubols connect user@server or nubols connect https://host.\n";
                      return CommandResult::Continue;
                  }
                  char action = '\n';
-                 const std::string prompt = remote ? "Switch runtime and leave this chat? [Esc to stay · Ctrl+D to disconnect]"
-                                                   : "Switch runtime and leave this chat? [Esc to stay]";
-                 const auto index = tui::select_rows(prompt, rows, /*print_selection=*/false, {}, remote ? &action : nullptr);
-                 if (remote && action == 'd') {
-                     tui::print_status("Runtime", "This computer", "disconnected", tui::kWarn);
-                     tui::next_connection = "local";
-                     return CommandResult::Exit;
-                 }
+                 const auto index = tui::select_rows("Switch runtime [Enter select · Ctrl+D disconnect selected · Esc stay]", rows,
+                                                     false, {}, &action);
                  if (index >= 0) {
-                     if (names.at(index) == "local" && !remote) {
+                     const auto& id = names.at(index);
+                     if (action == 'd') {
+                         if (id == "local" || !tui::runtime_connections.count(id)) {
+                             tui::print_status("Runtime", "Select a connected remote", "", tui::kGray);
+                             return CommandResult::Continue;
+                         }
+                         tui::disconnect = id;
+                         tui::next_connection = id == tui::active ? "local" : tui::active;
+                         tui::print_status("Runtime", id, "disconnecting", tui::kWarn);
+                         return CommandResult::Exit;
+                     }
+                     if (id == tui::active) {
                          tui::print_status("Runtime", "unchanged", "", tui::kGray);
                          return CommandResult::Continue;
                      }

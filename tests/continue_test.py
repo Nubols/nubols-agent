@@ -90,7 +90,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-continue-") as temp:
         assert b"\x1b[?25h" not in toggle_output and b"\x1b[?7h" not in toggle_output, "Q keeps the picker mounted"
         assert b"A\x1b[J" not in toggle_output, "Q paints before clearing the unused tail"
         assert "outside" in app.text() and "directory unknown" in app.text()
-        app.send("\x11");time.sleep(.2);app.send("\r");app.wait("ANSWER_recent-local")
+        app.send("\x11");time.sleep(.2);app.send("\r");app.wait("ANSWER_recent-local");app.wait("· Chosen-Model · Low")
         assert "Chat recent local" in app.text() and "· Chosen-Model · Low" in app.text(), app.text()
         assert "Agent Default" not in app.text() and "Security Default" not in app.text()
         app.send("/cwd\r");app.wait("Directory "+str(nested))

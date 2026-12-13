@@ -92,7 +92,9 @@ with tempfile.TemporaryDirectory(prefix='nubols-terminal-') as directory:
             time.sleep(.01)
         raise AssertionError((what, bytes(raw[-3000:])))
     def send(text): os.write(master, text.encode() if isinstance(text, str) else text)
-    idle = lambda: raw.endswith(b'\x1b[2C')
+    def plain(data):
+        return re.sub(rb'\x1b\[[0-9;]*m', b'', data)
+    idle = lambda: raw.endswith(b'\x1b[8C')
     try:
         wait(lambda: b'Tip:' in raw and idle(), 'startup')
         send('open a calculator\r')
@@ -194,7 +196,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-terminal-') as directory:
         begin = len(raw); send('slow turn\r')
         time.sleep(1); send('queued message\r')
         time.sleep(0.5); trigger.write_text('2')
-        wait(lambda: b'[hook] watch-trigger' in raw[begin:], 'the queue shows the waiting hook')
+        wait(lambda: b'2 [hook] watch-trigger' in plain(raw[begin:]), 'the queue shows the waiting hook')
         wait(lambda: b'FILE_HOOK_OK' in raw[raw.find(b'SLOW_DONE', begin) if b'SLOW_DONE' in raw[begin:] else len(raw):]
              and idle(), 'queued message and hook run after the turn')
         tail = asked[asked.index('slow turn'):]
@@ -206,14 +208,14 @@ with tempfile.TemporaryDirectory(prefix='nubols-terminal-') as directory:
         # tool row stays above the steered message.
         begin = len(raw); send('steer bash\r')
         wait(lambda: b'Running' in raw[begin:], 'the command runs')
-        send('steer now\r'); wait(lambda: b'1 queued' in raw[begin:], 'the message queues')
+        send('steer now\r'); wait(lambda: b'1 steer now' in plain(raw[begin:]), 'the message queues')
         mark = len(raw); send(b'\x13')
         wait(lambda: b'STEER_TAKEN' in raw[mark:] and idle(), 'the turn takes the steered message')
         # Until it shows in the transcript the message keeps its queue row, so
         # the screen does not drop and rise again around it.
-        first = bytes(raw[mark:]).split(b'\x1b[?2026h')[1]
+        first = plain(raw[mark:]).split(b'\x1b[?2026h')[1]
         assert b'Running in terminal' in first or b'sending: steer now' in first, ('the queue row is held', first[-600:])
-        after = bytes(raw[mark:])
+        after = plain(raw[mark:])
         assert b"Running in terminal" in after, after[-2000:]
         echoed = re.search(rb'(?<!sending: )steer now', after).start()
         assert after.find(b"Running in terminal") < echoed < after.find(b'STEER_TAKEN'), \

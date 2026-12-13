@@ -217,42 +217,42 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         no_terminal = subprocess.run([binary, '--workspace', directory, '--nubols-dir', str(state)],
                                      input=b'', capture_output=True, env=env, timeout=5)
         assert no_terminal.returncode == 2 and b'use --serve' in no_terminal.stderr, 'redirected stdin cannot enable HTTP implicitly'
-        assert '\x1b[0K> ' in output(), 'idle composer uses the normal terminal prompt'
+        assert '\x1b[0Klocal > ' in output(), 'idle composer uses the normal terminal prompt'
         assert '\x1b[38;5;244mTip: \x1b[97m' in output(), 'startup tip has a gray label and white text'
         assert 'During runs: Enter queues' not in output(), 'startup uses the rotating tip'
         send('SHORT\r')
         until(lambda: output().count('Thinking') >= 2, pump)
         thinking_lines = terminal_lines(output())
-        assert 'Thinking' in thinking_lines[thinking_lines.index('> SHORT') + 1], 'thinking appears directly below the submitted prompt'
-        assert thinking_lines[23] == '>', 'empty active composer stays on the bottom row'
+        assert 'Thinking' in thinking_lines[thinking_lines.index('local > SHORT') + 1], 'thinking appears directly below the submitted prompt'
+        assert thinking_lines[23] == 'local >', 'empty active composer stays on the bottom row'
         until(lambda: any(line == 'Visible' for line in terminal_lines(output())), pump)
         assert not idle(), 'partial tokens appear before the provider finishes'
         lines = terminal_lines(output())
-        prompt_row = next(i for i in range(len(lines) - 1, -1, -1) if lines[i] == '>' or lines[i].startswith('> '))
+        prompt_row = next(i for i in range(len(lines) - 1, -1, -1) if lines[i] == 'local >' or lines[i].startswith('local > '))
         assert prompt_row == 23, 'active composer remains attached to the bottom during partial output'
         assert 'Mock-Model · Medium' in lines[prompt_row - 1], 'prompt header sits directly above the active composer'
         assert lines[prompt_row - 2] == '', 'one blank row above the prompt header'
-        user_row = lines.index('> SHORT')
+        user_row = lines.index('local > SHORT')
         assert lines[user_row + 1].startswith('Visible'), 'the streamed answer follows the user message directly'
         send('\x1b[200~kept-draft\nsecond-draft\x1b[201~')
-        until(lambda: '> kept-draft' in terminal_lines(output()) and 'second-draft' in terminal_lines(output()), pump)
+        until(lambda: 'local > kept-draft' in terminal_lines(output()) and 'second-draft' in terminal_lines(output()), pump)
         assert '\x1b[38;5;153mkept-draft' in output(), 'active draft has the same light-blue color as user messages'
         draft_start = len(output())
         stream_finish.set()
         until(lambda: visible('Visible answer without newline'), pump)
         until(idle, pump)
         lines = terminal_lines(output())
-        assert '> kept-draft' in lines and 'second-draft' in lines, 'multiline draft remains visible after completion'
+        assert 'local > kept-draft' in lines and 'second-draft' in lines, 'multiline draft remains visible after completion'
         frame_output = output()[:draft_start]
         for frame in output()[draft_start:].split('\x1b[?2026l')[:-1]:
             frame_output += frame + '\x1b[?2026l'
-            assert '> kept-draft' in terminal_lines(frame_output) and 'second-draft' in terminal_lines(frame_output), 'every completed redraw retains the composer'
+            assert 'local > kept-draft' in terminal_lines(frame_output) and 'second-draft' in terminal_lines(frame_output), 'every completed redraw retains the composer'
         send(b'\x15')
         assert 'Visible answer without newline' in lines, 'composer must not erase a streamed answer'
         assert not any(line.startswith('  During runs:') for line in lines), 'help begins at the left margin'
         # Reflow a preceding line while editing below explicit newlines.
-        # At 100 columns, the prompt plus 98 characters lands on the margin.
-        for first_length in (97, 98, 99, 198):
+        # At 100 columns, the prompt plus 92 characters lands on the margin.
+        for first_length in (91, 92, 93, 192):
             send('\x1b[200~' + 'x' * first_length + '\nsecond\nthird\x1b[201~')
             until(lambda: visible('third'), pump)
             edit_start = len(transcript)
@@ -270,7 +270,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         assert not any('Thinking' in line for line in terminal_lines(output())[-2:]), 'available text is not hidden by the spinner'
         until(lambda: visible(burst), pump); until(idle, pump)
         lines = terminal_lines(output())
-        assert lines[lines.index('> BURST') - 1] == '', ('sent input keeps the blank row above the user message', lines[lines.index('> BURST') - 3:lines.index('> BURST') + 2])
+        assert lines[lines.index('local > BURST') - 1] == '', ('sent input keeps the blank row above the user message', lines[lines.index('local > BURST') - 3:lines.index('local > BURST') + 2])
         send('WRAP\r')
         until(lambda: visible(' END'), pump); until(idle, pump)
         assert 'a' * 95 + 'π' * 10 + ' END' in ''.join(terminal_lines(output())), 'streaming preserves Unicode through terminal wrapping'
@@ -436,7 +436,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         original_queue = json.loads(pending_file.read_text())
         send('blocked-draft\x19')
         until(lambda: visible('Send or clear your draft before unqueuing.'), pump)
-        assert any(line.startswith('> blocked-draft  Send or clear') for line in terminal_lines(output())), 'blocked unqueue hint is beside the text'
+        assert any(line.startswith('local > blocked-draft  Send or clear') for line in terminal_lines(output())), 'blocked unqueue hint is beside the text'
         assert json.loads(pending_file.read_text()) == original_queue, 'blocked unqueue preserves queue and draft'
         until(lambda: not visible('Send or clear your draft before unqueuing.'), pump, timeout=4)
         send(b'\x15\x19')

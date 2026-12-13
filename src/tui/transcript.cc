@@ -547,9 +547,7 @@ void render_event_output(const std::string& text) {
 void render_tool_call_pending(const std::string& name, const json& args, const std::string& status) {
     render_tool_header(name, args, status.empty() ? 0 : linenoiseDisplayWidth(status.data(), status.size()) + 3);
     if (!status.empty()) {
-        const char* status_color = status == "Awaiting permission" ? kWarn
-                                   : status == "Cancelling"        ? kStop
-                                                                   : kBlue;
+        const char* status_color = status == "Awaiting permission" ? kWarn : status == "Cancelling" ? kStop : kBlue;
         std::cout << c(kGray) << " · " << c(status_color) << status << c(kReset);
     }
     std::cout << std::flush;

@@ -4,18 +4,12 @@
 #include <unistd.h>
 
 namespace tui {
-namespace {
-std::unique_ptr<nebula::client::RuntimeClient> connected;
-} // namespace
-
 void connect_runtime(nebula::client::Endpoint endpoint) {
-    connected = std::make_unique<nebula::client::RuntimeClient>(std::move(endpoint));
+    runtime_connections[active].client = std::make_shared<nebula::client::RuntimeClient>(std::move(endpoint));
 }
 
 const nebula::client::RuntimeClient& runtime() {
-    if (!connected)
-        throw std::logic_error("The TUI has no runtime connection");
-    return *connected;
+    return *runtime_connections.at(active).client;
 }
 
 std::optional<nlohmann::json> wait_for_chat(const std::string& method, const std::string& path, const nlohmann::json& body,

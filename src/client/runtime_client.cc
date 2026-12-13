@@ -162,8 +162,8 @@ RuntimeClient::RuntimeClient(Endpoint endpoint)
     : impl_(std::make_unique<Impl>(Impl{std::move(endpoint)})) {}
 RuntimeClient::~RuntimeClient() = default;
 
-json RuntimeClient::get(const std::string& path, const Query& query) const {
-    return impl_->send("GET", with_query(path, query), "", "");
+json RuntimeClient::get(const std::string& path, const Query& query, const std::function<bool()>& stopped) const {
+    return impl_->send("GET", with_query(path, query), "", "", stopped);
 }
 json RuntimeClient::post(const std::string& path, const json& body) const {
     return impl_->send("POST", path, body.dump(-1, ' ', false, json::error_handler_t::replace), "application/json");

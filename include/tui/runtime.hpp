@@ -3,11 +3,22 @@
 #include "client/runtime_client.hpp"
 
 #include <functional>
+#include <map>
 #include <optional>
 
 namespace tui {
 
-// The runtime this TUI shows. main connects it once, before the TUI starts.
+// Only the UI thread changes connections, after joining the current feed.
+struct Connection {
+    std::shared_ptr<nebula::client::RuntimeClient> client;
+    std::string address;
+    std::string chat;
+};
+inline std::map<std::string, Connection> runtime_connections;
+inline std::string active = "local";
+inline std::string disconnect;
+inline std::string selected_chat;
+
 void connect_runtime(nebula::client::Endpoint endpoint);
 const nebula::client::RuntimeClient& runtime();
 

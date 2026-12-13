@@ -4,6 +4,7 @@
 #include <string>
 struct linenoiseState;
 namespace tui {
+void clear_background_view();
 // Hook and notice events for the chat open in the TUI wait here; the TUI runs
 // each as its own turn, like a typed message.
 std::optional<nlohmann::json> take_foreground_event(const std::string& chat);
