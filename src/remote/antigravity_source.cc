@@ -3,8 +3,11 @@
 #include "config/mcp.hpp"
 #include "platform/process.hpp"
 #include "runtime/execution/run_context.hpp"
+#include "runtime/execution/run_registry.hpp"
+#include "runtime/input_images.hpp"
 #include "runtime/paths.hpp"
 #include "runtime/runtime_info.hpp"
+#include "security/security_mode.hpp"
 #include "session/session_manager.hpp"
 
 #include <algorithm>
@@ -84,7 +87,7 @@ public:
         stop();
     }
 
-    bool start(const std::string& executable, const std::string& cwd) {
+    bool start(const std::string& executable, SecurityMode security_mode) {
         int to_child[2]{-1, -1}, from_child[2]{-1, -1};
         if (pipe(to_child) != 0)
             return false;
@@ -113,10 +116,10 @@ public:
         posix_spawnattr_setpgroup(&attr, 0);
 
         std::vector<std::string> args = {executable, "acp", "--stdio"};
-        if (!cwd.empty()) {
-            args.push_back("--add-dir");
-            args.push_back(cwd);
-        }
+        if (security_mode == SecurityMode::Sandbox)
+            args.push_back("--sandbox");
+        else if (security_mode == SecurityMode::Full)
+            args.push_back("--dangerously-skip-permissions");
         std::vector<char*> argv;
         argv.reserve(args.size() + 1);
         for (auto& arg : args)
@@ -453,16 +456,56 @@ std::string resolve_acp_model_id(const std::string& model, const std::string& ef
     return model;
 }
 
+bool init_supports_system_prompt_append(const json& init) {
+    if (!init.is_object() || !init.contains("agentCapabilities") || !init["agentCapabilities"].is_object())
+        return false;
+    const auto& caps = init["agentCapabilities"];
+    return caps.contains("_meta") && caps["_meta"].is_object() && caps["_meta"].contains("antigravity") &&
+           caps["_meta"]["antigravity"].is_object() && caps["_meta"]["antigravity"].contains("systemPrompt") &&
+           caps["_meta"]["antigravity"]["systemPrompt"].is_object() &&
+           caps["_meta"]["antigravity"]["systemPrompt"].value("append", false);
+}
+
+struct StandbyProcess {
+    std::unique_ptr<AcpProcess> proc;
+    std::string executable;
+    SecurityMode security_mode = SecurityMode::Default;
+    bool supports_system_prompt_append = false;
+};
+
+std::mutex standby_mutex;
+StandbyProcess standby_process;
+
+void stash_standby_process(StandbyProcess candidate) {
+    const std::lock_guard lock(standby_mutex);
+    standby_process = std::move(candidate);
+}
+
+std::optional<StandbyProcess> take_standby_process(const std::string& exe, SecurityMode mode) {
+    const std::lock_guard lock(standby_mutex);
+    if (!standby_process.proc || standby_process.proc->ended() || standby_process.executable != exe ||
+        standby_process.security_mode != mode)
+        return std::nullopt;
+    StandbyProcess out = std::move(standby_process);
+    standby_process = {};
+    return out;
+}
+
+void clear_standby_process() {
+    const std::lock_guard lock(standby_mutex);
+    standby_process = {};
+}
+
 CachedStatus probe_status() {
     const std::string exe = executable_path();
     if (exe.empty())
         return {{{"status", "missing"}, {"authenticated", false}}, {}, {}, std::chrono::steady_clock::now() + 30s};
-    AcpProcess proc;
+    auto proc = std::make_unique<AcpProcess>();
     const std::string cwd = nebula::runtime::workspace_root();
-    if (!proc.start(exe, cwd))
+    if (!proc->start(exe, SecurityMode::Default))
         return {{{"status", "error"}, {"authenticated", false}}, {}, {}, {}};
     json err;
-    const auto init = rpc_call(proc, "initialize",
+    const auto init = rpc_call(*proc, "initialize",
                                {{"protocolVersion", 1},
                                 {"clientCapabilities", json::object()},
                                 {"clientInfo", {{"name", "nubols"}, {"version", nebula::runtime::kVersion}}}},
@@ -470,13 +513,16 @@ CachedStatus probe_status() {
     if (!init)
         return {{{"status", is_auth_error(err) ? "signed_out" : "error"}, {"authenticated", false}}, {}, {}, {}};
     err = nullptr;
-    const auto session = rpc_call(proc, "session/new", {{"cwd", cwd}, {"mcpServers", json::array()}}, kStartupLimit, nullptr, &err);
+    const auto session = rpc_call(*proc, "session/new", {{"cwd", cwd}, {"mcpServers", json::array()}}, kStartupLimit, nullptr, &err);
     if (!session) {
         if (is_auth_error(err))
             return {{{"status", "signed_out"}, {"authenticated", false}}, {}, {}, {}};
         return {{{"status", "error"}, {"authenticated", false}}, {}, {}, {}};
     }
     auto parsed = parse_acp_models(*session);
+    // Keep the initialized process warm so the first chat turn skips the ~1.7s
+    // language-server cold start and only pays a ~35ms session/new.
+    stash_standby_process(StandbyProcess{std::move(proc), exe, SecurityMode::Default, init_supports_system_prompt_append(*init)});
     return {{{"status", "connected"}, {"authenticated", true}, {"executable", exe}},
             std::move(parsed.models),
             std::move(parsed.variants),
@@ -486,6 +532,8 @@ CachedStatus probe_status() {
 struct WarmSession {
     std::unique_ptr<AcpProcess> proc;
     std::string executable;
+    SecurityMode security_mode = SecurityMode::Default;
+    bool supports_system_prompt_append = false;
     std::string cwd;
     std::string mcp_fingerprint;
     std::string session_id;
@@ -540,19 +588,17 @@ json build_acp_mcp_servers(const std::string& cwd, const std::optional<Session>&
 std::mutex sessions_mutex;
 std::map<std::string, std::shared_ptr<WarmSession>> warm_sessions;
 
-std::shared_ptr<WarmSession> get_warm_session(const std::string& key, const std::string& exe, const std::string& cwd,
-                                              const std::string& mcp_fingerprint) {
+std::shared_ptr<WarmSession> get_warm_session(const std::string& key) {
     const std::lock_guard lock(sessions_mutex);
     const auto now = std::chrono::steady_clock::now();
     for (auto it = warm_sessions.begin(); it != warm_sessions.end();) {
-        if (it->first != key && (now - it->second->last_used > kIdleSession || it->second->proc->ended()))
+        if (it->first != key && (now - it->second->last_used > kIdleSession || !it->second->proc || it->second->proc->ended()))
             it = warm_sessions.erase(it);
         else
             ++it;
     }
     auto it = warm_sessions.find(key);
-    if (it != warm_sessions.end() && it->second->executable == exe && it->second->cwd == cwd &&
-        it->second->mcp_fingerprint == mcp_fingerprint && !it->second->proc->ended()) {
+    if (it != warm_sessions.end()) {
         it->second->last_used = now;
         return it->second;
     }
@@ -564,10 +610,6 @@ std::shared_ptr<WarmSession> get_warm_session(const std::string& key, const std:
         warm_sessions.erase(oldest);
     }
     auto entry = std::make_shared<WarmSession>();
-    entry->proc = std::make_unique<AcpProcess>();
-    entry->executable = exe;
-    entry->cwd = cwd;
-    entry->mcp_fingerprint = mcp_fingerprint;
     entry->last_used = now;
     warm_sessions[key] = entry;
     return entry;
@@ -578,9 +620,22 @@ void drop_warm_session(const std::string& key) {
     warm_sessions.erase(key);
 }
 
-std::string latest_user_prompt(const json& request, bool include_history) {
+void clear_warm_sessions() {
+    const std::lock_guard lock(sessions_mutex);
+    warm_sessions.clear();
+}
+
+void append_prompt_images(json& blocks, const std::string& text) {
+    for (const auto& image : nebula::runtime::input_images(text)) {
+        blocks.push_back({{"type", "text"}, {"text", image.label}});
+        blocks.push_back({{"type", "image"}, {"data", image.base64}, {"mimeType", image.media_type}});
+    }
+}
+
+json build_prompt_blocks(const json& request, bool include_history) {
+    json blocks = json::array();
     if (!request.contains("messages") || !request["messages"].is_array())
-        return {};
+        return blocks;
     const auto& messages = request["messages"];
     auto extract_text = [](const json& msg) -> std::string {
         if (!msg.contains("content"))
@@ -597,12 +652,16 @@ std::string latest_user_prompt(const json& request, bool include_history) {
         return {};
     };
     if (!include_history) {
-        for (auto it = messages.rbegin(); it != messages.rend(); ++it)
-            if (it->is_object() && it->value("role", "") == "user")
-                return extract_text(*it);
-        return {};
+        for (auto it = messages.rbegin(); it != messages.rend(); ++it) {
+            if (it->is_object() && it->value("role", "") == "user") {
+                const std::string text = extract_text(*it);
+                blocks.push_back({{"type", "text"}, {"text", text}});
+                append_prompt_images(blocks, text);
+                return blocks;
+            }
+        }
+        return blocks;
     }
-    std::string combined;
     size_t count = 0;
     for (const auto& msg : messages) {
         if (!msg.is_object())
@@ -613,11 +672,14 @@ std::string latest_user_prompt(const json& request, bool include_history) {
         const std::string text = extract_text(msg);
         if (text.empty())
             continue;
-        if (++count > 1)
-            combined += "\n\n";
-        combined += (role == "user" ? "User: " : "Assistant: ") + text;
+        std::string chunk = (count++ > 0 ? "\n\n" : "") + std::string(role == "user" ? "User: " : "Assistant: ") + text;
+        blocks.push_back({{"type", "text"}, {"text", std::move(chunk)}});
+        if (role == "user")
+            append_prompt_images(blocks, text);
     }
-    return combined;
+    if (blocks.empty())
+        blocks.push_back({{"type", "text"}, {"text", ""}});
+    return blocks;
 }
 
 class AntigravityEventSource final : public EventSource {
@@ -657,59 +719,76 @@ private:
             pending_.push_back(Event::error_event("Antigravity CLI (agy) not found on PATH. Run /auth antigravity."));
             return false;
         }
+        const auto* ctx = current_run_context();
         chat_key_ = current_run_session_name();
         if (chat_key_.empty())
             chat_key_ = "__default__";
-        std::string cwd = nebula::runtime::workspace_root();
+        std::string cwd = (ctx && !ctx->working_directory.empty()) ? ctx->working_directory : nebula::runtime::workspace_root().string();
         std::string effort = request_.value("reasoning_effort", "");
+        security_mode_ = ctx ? ctx->security_mode : SecurityMode::Default;
         const auto session = SessionManager::instance().get(chat_key_);
         if (session) {
-            if (!session->cwd.empty())
+            if ((!ctx || ctx->working_directory.empty()) && !session->cwd.empty())
                 cwd = session->cwd;
             if (effort.empty())
                 effort = session->effective_reasoning_effort();
+            if (!ctx)
+                security_mode_ = session->security_mode;
         }
         const json mcp_servers = build_acp_mcp_servers(cwd, session);
         const std::string mcp_fingerprint = mcp_servers.dump();
 
-        warm_ = get_warm_session(chat_key_, exe, cwd, mcp_fingerprint);
+        warm_ = get_warm_session(chat_key_);
         lock_ = std::unique_lock<std::mutex>(warm_->turn_mutex);
-        bool fresh_session = false;
-        if (warm_->session_id.empty()) {
-            fresh_session = true;
-            if (!warm_->proc->start(exe, cwd)) {
-                drop_warm_session(chat_key_);
-                pending_.push_back(Event::error_event("Could not start agy acp process."));
-                return false;
-            }
-            json err;
-            const auto init = rpc_call(*warm_->proc, "initialize",
-                                       {{"protocolVersion", 1},
-                                        {"clientCapabilities", json::object()},
-                                        {"clientInfo", {{"name", "nubols"}, {"version", nebula::runtime::kVersion}}}},
-                                       kStartupLimit, stop_flag_, &err);
-            if (!init) {
-                drop_warm_session(chat_key_);
-                pending_.push_back(Event::error_event(is_auth_error(err) ? "Sign in with /auth antigravity first."
-                                                                         : "Antigravity ACP initialize failed."));
-                return false;
-            }
-            err = nullptr;
-            json session_params = {{"cwd", cwd}, {"mcpServers", mcp_servers}};
-            if (init->contains("agentCapabilities") && (*init)["agentCapabilities"].is_object()) {
-                const auto& caps = (*init)["agentCapabilities"];
-                if (caps.contains("_meta") && caps["_meta"].is_object() && caps["_meta"].contains("antigravity") &&
-                    caps["_meta"]["antigravity"].is_object() && caps["_meta"]["antigravity"].contains("systemPrompt") &&
-                    caps["_meta"]["antigravity"]["systemPrompt"].is_object() &&
-                    caps["_meta"]["antigravity"]["systemPrompt"].value("append", false)) {
-                    session_params["_meta"] = {
-                        {"antigravity",
-                         {{"systemPrompt",
-                           {{"append",
-                             "You are running inside Nubols over ACP. Ask clarifying questions directly in plain text instead of "
-                             "calling ask_question. Do not call update_steps or swarm, as this host does not render checklist or "
-                             "swarm UIs."}}}}}};
+        const bool need_process = !warm_->proc || warm_->proc->ended() || warm_->executable != exe ||
+                                  warm_->security_mode != security_mode_;
+        if (need_process) {
+            warm_->session_id.clear();
+            warm_->current_model.clear();
+            warm_->thinking_config_id.clear();
+            warm_->variants.clear();
+            if (auto standby = take_standby_process(exe, security_mode_)) {
+                warm_->proc = std::move(standby->proc);
+                warm_->executable = exe;
+                warm_->security_mode = security_mode_;
+                warm_->supports_system_prompt_append = standby->supports_system_prompt_append;
+            } else {
+                warm_->proc = std::make_unique<AcpProcess>();
+                if (!warm_->proc->start(exe, security_mode_)) {
+                    drop_warm_session(chat_key_);
+                    pending_.push_back(Event::error_event("Could not start agy acp process."));
+                    return false;
                 }
+                json err;
+                const auto init = rpc_call(*warm_->proc, "initialize",
+                                           {{"protocolVersion", 1},
+                                            {"clientCapabilities", json::object()},
+                                            {"clientInfo", {{"name", "nubols"}, {"version", nebula::runtime::kVersion}}}},
+                                           kStartupLimit, stop_flag_, &err);
+                if (!init) {
+                    drop_warm_session(chat_key_);
+                    pending_.push_back(Event::error_event(is_auth_error(err) ? "Sign in with /auth antigravity first."
+                                                                             : "Antigravity ACP initialize failed."));
+                    return false;
+                }
+                warm_->executable = exe;
+                warm_->security_mode = security_mode_;
+                warm_->supports_system_prompt_append = init_supports_system_prompt_append(*init);
+            }
+        }
+        bool fresh_session = false;
+        if (warm_->session_id.empty() || warm_->cwd != cwd || warm_->mcp_fingerprint != mcp_fingerprint) {
+            fresh_session = true;
+            json err;
+            json session_params = {{"cwd", cwd}, {"mcpServers", mcp_servers}};
+            if (warm_->supports_system_prompt_append) {
+                session_params["_meta"] = {
+                    {"antigravity",
+                     {{"systemPrompt",
+                       {{"append",
+                         "You are running inside Nubols over ACP. Ask clarifying questions directly in plain text instead of "
+                         "calling ask_question. Do not call update_steps or swarm, as this host does not render checklist or "
+                         "swarm UIs."}}}}}};
             }
             const auto created = rpc_call(*warm_->proc, "session/new", session_params, kStartupLimit, stop_flag_, &err);
             if (!created || !created->contains("sessionId") || !(*created)["sessionId"].is_string()) {
@@ -718,8 +797,12 @@ private:
                                                                          : "Antigravity ACP session/new failed."));
                 return false;
             }
+            warm_->cwd = cwd;
+            warm_->mcp_fingerprint = mcp_fingerprint;
             warm_->session_id = (*created)["sessionId"].get<std::string>();
             warm_->variants = parse_acp_models(*created).variants;
+            warm_->current_model.clear();
+            warm_->thinking_config_id.clear();
             if (created->contains("models") && (*created)["models"].is_object())
                 warm_->current_model = (*created)["models"].value("currentModelId", "");
             if (created->contains("configOptions") && (*created)["configOptions"].is_array()) {
@@ -745,14 +828,13 @@ private:
             rpc_call(*warm_->proc, "session/set_config_option",
                      {{"sessionId", warm_->session_id}, {"configId", warm_->thinking_config_id}, {"value", effort}}, 15s, stop_flag_);
         }
-        const std::string prompt_text = latest_user_prompt(request_, fresh_session);
+        const json prompt_blocks = build_prompt_blocks(request_, fresh_session);
         prompt_id_ = warm_->proc->next_id();
         if (!warm_->proc->send(
                 {{"jsonrpc", "2.0"},
                  {"id", prompt_id_},
                  {"method", "session/prompt"},
-                 {"params",
-                  {{"sessionId", warm_->session_id}, {"prompt", json::array({{{"type", "text"}, {"text", prompt_text}}})}}}})) {
+                 {"params", {{"sessionId", warm_->session_id}, {"prompt", prompt_blocks}}}})) {
             drop_warm_session(chat_key_);
             pending_.push_back(Event::error_event("Antigravity ACP connection closed."));
             return false;
@@ -761,33 +843,97 @@ private:
         return true;
     }
 
-    void handle_permission(const json& msg) {
+    void handle_permission(const json& msg, bool force_cancel = false) {
         const json id = msg.at("id");
         const auto& params = msg.value("params", json::object());
-        std::string chosen;
+        struct PermOption {
+            std::string id;
+            std::string kind;
+            std::string label;
+        };
+        std::vector<PermOption> options;
+        std::string allow_once_id;
+        std::string first_allow_id;
+        std::string first_reject_id;
         if (params.contains("options") && params["options"].is_array()) {
-            const bool reject = stop_flag_ && stop_flag_->load();
             for (const auto& opt : params["options"]) {
                 if (!opt.is_object())
                     continue;
-                const std::string kind = opt.value("kind", "");
                 const std::string opt_id = opt.value("optionId", "");
                 if (opt_id.empty())
                     continue;
-                if (reject && kind.rfind("reject", 0) == 0) {
-                    chosen = opt_id;
-                    break;
+                const std::string kind = opt.value("kind", "");
+                const std::string name = opt.value("name", "");
+                options.push_back({opt_id, kind, name.empty() ? (kind.empty() ? opt_id : kind) : name});
+                if (kind == "allow_once" && allow_once_id.empty())
+                    allow_once_id = opt_id;
+                if (kind.rfind("allow", 0) == 0 && first_allow_id.empty())
+                    first_allow_id = opt_id;
+                if (kind.rfind("reject", 0) == 0 && first_reject_id.empty())
+                    first_reject_id = opt_id;
+            }
+        }
+        const auto* ctx = current_run_context();
+        std::string chosen;
+        if (force_cancel || (stop_flag_ && stop_flag_->load())) {
+            chosen = first_reject_id;
+        } else if (security_mode_ == SecurityMode::Full || (ctx && ctx->auto_accept && ctx->auto_accept->load())) {
+            chosen = !allow_once_id.empty() ? allow_once_id : first_allow_id;
+        } else if (const auto& input_fn = current_run_input_fn(); input_fn && !options.empty()) {
+            std::string prompt = "Allow Antigravity action";
+            if (params.contains("toolCall") && params["toolCall"].is_object()) {
+                const auto& tc = params["toolCall"];
+                const std::string title = tc.value("title", "");
+                if (!title.empty())
+                    prompt = "Allow Antigravity tool: " + title;
+                if (tc.contains("rawInput") && tc["rawInput"].is_object() && !tc["rawInput"].empty()) {
+                    const auto& raw = tc["rawInput"];
+                    if (raw.contains("CommandLine") && raw["CommandLine"].is_string())
+                        prompt += "\nCommand: " + raw["CommandLine"].get<std::string>();
+                    else if (raw.contains("command") && raw["command"].is_string())
+                        prompt += "\nCommand: " + raw["command"].get<std::string>();
+                    else
+                        prompt += "\nArguments: " + raw.dump();
                 }
-                if (!reject && kind == "allow_once") {
-                    chosen = opt_id;
-                    break;
-                }
-                if (chosen.empty() && !reject && kind.rfind("allow", 0) == 0)
-                    chosen = opt_id;
+            }
+            std::vector<std::string> labels;
+            labels.reserve(options.size() + 1);
+            for (const auto& opt : options)
+                labels.push_back(opt.label);
+            const bool offer_allow_all = ctx && ctx->auto_accept && (!allow_once_id.empty() || !first_allow_id.empty());
+            if (offer_allow_all)
+                labels.push_back("Yes, allow all for this turn");
+            const int choice = input_fn(prompt, labels);
+            if (ctx && !ctx->run_id.empty())
+                RunRegistry::instance().set_status(ctx->run_id, "running");
+            if (choice >= 0 && static_cast<size_t>(choice) < options.size()) {
+                chosen = options[static_cast<size_t>(choice)].id;
+            } else if (offer_allow_all && static_cast<size_t>(choice) == options.size()) {
+                ctx->auto_accept->store(true);
+                chosen = !allow_once_id.empty() ? allow_once_id : first_allow_id;
             }
         }
         json outcome = chosen.empty() ? json{{"outcome", "cancelled"}} : json{{"outcome", "selected"}, {"optionId", chosen}};
         warm_->proc->send({{"jsonrpc", "2.0"}, {"id", id}, {"result", {{"outcome", outcome}}}});
+    }
+
+    void drain_cancelled_turn() {
+        const auto deadline = std::chrono::steady_clock::now() + 2s;
+        while (std::chrono::steady_clock::now() < deadline) {
+            const auto msg = warm_->proc->next(100ms);
+            if (!msg) {
+                if (warm_->proc->ended()) {
+                    drop_warm_session(chat_key_);
+                    return;
+                }
+                continue;
+            }
+            if (msg->contains("id") && (*msg)["id"] == prompt_id_)
+                return;
+            if (msg->value("method", "") == "session/request_permission" && msg->contains("id"))
+                handle_permission(*msg, true);
+        }
+        drop_warm_session(chat_key_);
     }
 
     std::optional<Event> pump() {
@@ -802,6 +948,7 @@ private:
                     cancelled_ = true;
                     warm_->proc->send(
                         {{"jsonrpc", "2.0"}, {"method", "session/cancel"}, {"params", {{"sessionId", warm_->session_id}}}});
+                    drain_cancelled_turn();
                 }
                 finished_ = true;
                 return Event::done_event();
@@ -918,6 +1065,7 @@ private:
     json request_;
     std::string model_;
     std::atomic<bool>* stop_flag_ = nullptr;
+    SecurityMode security_mode_ = SecurityMode::Default;
     std::string chat_key_;
     std::shared_ptr<WarmSession> warm_;
     std::unique_lock<std::mutex> lock_;
@@ -936,8 +1084,12 @@ std::string antigravity_executable() {
 }
 
 void antigravity_forget_status() {
-    const std::lock_guard lock(status_mutex);
-    cached_status = {};
+    {
+        const std::lock_guard lock(status_mutex);
+        cached_status = {};
+    }
+    clear_standby_process();
+    clear_warm_sessions();
 }
 
 nlohmann::json antigravity_status() {

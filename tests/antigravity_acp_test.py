@@ -31,6 +31,10 @@ def send(obj):
 
 auth_file = os.environ["FAKE_AGY_AUTH_FILE"]
 current_model = "gemini-3-pro"
+current_cwd = ""
+flags = [a for a in sys.argv[1:] if a in ("--sandbox", "--dangerously-skip-permissions")]
+pid = os.getpid()
+perm_req_id = 1000
 
 for raw in sys.stdin:
     raw = raw.strip()
@@ -50,6 +54,7 @@ for raw in sys.stdin:
             send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "Authentication required"}})
             continue
         mcp_names = [s.get("name", "") for s in params.get("mcpServers", [])]
+        current_cwd = params.get("cwd", "")
         os.environ["FAKE_AGY_LAST_MCPS"] = ",".join(mcp_names)
         send({"jsonrpc": "2.0", "id": req_id, "result": {
             "sessionId": "acp-sess-1",
@@ -75,8 +80,23 @@ for raw in sys.stdin:
     elif method == "session/set_config_option":
         send({"jsonrpc": "2.0", "id": req_id, "result": {}})
     elif method == "session/prompt":
-        prompt_text = params.get("prompt", [{}])[0].get("text", "")
+        prompt_text = " ".join(p.get("text", "") for p in params.get("prompt", []) if p.get("type") == "text")
         mcps = os.environ.get("FAKE_AGY_LAST_MCPS", "")
+        perm_outcome = "none"
+        if prompt_text.rstrip().endswith("ask-perm"):
+            perm_req_id += 1
+            send({"jsonrpc": "2.0", "id": perm_req_id, "method": "session/request_permission", "params": {
+                "sessionId": "acp-sess-1",
+                "toolCall": {"toolCallId": "tc-p", "title": "ls", "rawInput": {"CommandLine": "ls"}},
+                "options": [
+                    {"optionId": "opt-allow", "kind": "allow_once", "name": "Allow once"},
+                    {"optionId": "opt-reject", "kind": "reject_once", "name": "Reject once"},
+                ],
+            }})
+            resp_line = sys.stdin.readline()
+            resp = json.loads(resp_line)
+            outcome = resp.get("result", {}).get("outcome", {})
+            perm_outcome = outcome.get("optionId", outcome.get("outcome", "unknown"))
         send({"jsonrpc": "2.0", "method": "session/update", "params": {
             "sessionId": "acp-sess-1",
             "update": {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "thinking-step"}},
@@ -91,7 +111,7 @@ for raw in sys.stdin:
         }})
         send({"jsonrpc": "2.0", "method": "session/update", "params": {
             "sessionId": "acp-sess-1",
-            "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"AGY_REPLY({current_model};mcps={mcps}): {prompt_text}"}},
+            "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"AGY_REPLY({current_model};mcps={mcps};flags={','.join(flags)};cwd={current_cwd};pid={pid};perm={perm_outcome}): {prompt_text}"}},
         }})
         send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
 """
@@ -200,10 +220,67 @@ with tempfile.TemporaryDirectory(prefix="nubols-agy-") as tmp:
         assert status == 200, (status, body)
         status, body = request(port, token, "POST", "/chat/agy-chat", {"message": "hello-acp"})
         assert status == 200, (status, body)
-        assert "AGY_REPLY(gemini-4-neon-high;mcps=demo-mcp):" in body and "hello-acp" in body, body
+        assert "AGY_REPLY(gemini-4-neon-high;mcps=demo-mcp;flags=;" in body and "hello-acp" in body, body
         assert "thinking-step" in body, body
         assert '"type":"tool_call"' in body and '"type":"tool_result"' in body, body
-        print("PASS: Antigravity ACP auth, model discovery, and streaming turn")
+        import re
+        m1 = re.search(r"pid=(\d+)", body)
+        assert m1, body
+        pid1 = m1.group(1)
+
+        # 5. Changing /cwd mid-chat reuses the same warm agy process and creates a fresh ACP session in the new cwd
+        subdir = work / "subproj"
+        subdir.mkdir()
+        status, body = request(port, token, "PUT", "/chat/agy-chat/cwd", {"path": str(subdir)})
+        assert status == 200, (status, body)
+        status, body = request(port, token, "POST", "/chat/agy-chat", {"message": "after-cwd"})
+        assert status == 200, (status, body)
+        assert f"cwd={subdir};pid={pid1};" in body and "after-cwd" in body, body
+        assert "hello-acp" in body, f"expected history rehydration after cwd change: {body}"
+
+        # 6. Default mode bridges session/request_permission through POST /chat/:name/input
+        import threading
+        perm_result = {}
+        def run_perm_turn():
+            perm_result["res"] = request(port, token, "POST", "/chat/agy-chat", {"message": "ask-perm"})
+        t = threading.Thread(target=run_perm_turn)
+        t.start()
+        deadline = time.time() + 10
+        answered = False
+        while time.time() < deadline:
+            st, rbody = request(port, token, "GET", "/runs")
+            if st == 200:
+                runs = json.loads(rbody)
+                items = runs.get("runs", runs) if isinstance(runs, dict) else runs
+                for r in items:
+                    if r.get("chat") == "agy-chat" and r.get("status") == "needs_input":
+                        ast, abody = request(port, token, "POST", "/chat/agy-chat/input", {"id": r["id"], "choice": 0})
+                        assert ast == 200, (ast, abody)
+                        answered = True
+                        break
+            if answered:
+                break
+            time.sleep(0.05)
+        t.join(timeout=10)
+        assert answered, "expected needs_input permission prompt in default mode"
+        st, body = perm_result["res"]
+        assert st == 200 and "perm=opt-allow" in body, (st, body)
+
+        # 7. Sandbox mode restarts agy with --sandbox
+        status, body = request(port, token, "PUT", "/chat/agy-chat/security-mode", {"mode": "sandbox"})
+        assert status == 200, (status, body)
+        status, body = request(port, token, "POST", "/chat/agy-chat", {"message": "in-sandbox"})
+        assert status == 200, (status, body)
+        assert "flags=--sandbox;" in body and "in-sandbox" in body, body
+
+        # 8. Full mode restarts agy with --dangerously-skip-permissions and auto-approves permissions
+        status, body = request(port, token, "PUT", "/chat/agy-chat/security-mode", {"mode": "full"})
+        assert status == 200, (status, body)
+        status, body = request(port, token, "POST", "/chat/agy-chat", {"message": "ask-perm"})
+        assert status == 200, (status, body)
+        assert "flags=--dangerously-skip-permissions;" in body and "perm=opt-allow" in body, body
+
+        print("PASS: Antigravity ACP auth, model discovery, cwd, security modes, and permission bridging")
     finally:
         server.terminate()
         try:
