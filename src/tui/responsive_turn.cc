@@ -646,7 +646,8 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
     size_t body_capacity = 0, body_total = 0, tail_rows = 1, transient_rows = 0;
     std::vector<std::string> context_rows;
     size_t context_width = 0, response_width = 0;
-    std::vector<std::string> response_rows;
+    const std::vector<std::string>* response_rows = nullptr;
+    size_t response_count = 0;
     auto load_history = [&] {
         if (history_loaded)
             return;
@@ -721,17 +722,18 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
             context_width = width;
         }
         if (response_width != width) {
-            response_rows = document.rows(width);
-            if (!response_rows.empty() &&
-                (document.trailing_empty() || (response_rows.size() == 1 && response_rows.front() == "\033[0m")))
-                response_rows.pop_back();
+            response_rows = &document.rows_view(width);
+            response_count = response_rows->size();
+            if (response_count > 0 &&
+                (document.trailing_empty() || (response_count == 1 && response_rows->front() == "\033[0m")))
+                --response_count;
             response_width = width;
         }
-        return context_rows.size() + response_rows.size();
+        return context_rows.size() + response_count;
     };
     auto append_body = [&](std::vector<std::string>& rows, size_t begin, size_t end) {
         for (size_t i = begin; i < end; ++i)
-            rows.push_back(i < context_rows.size() ? context_rows[i] : response_rows[i - context_rows.size()]);
+            rows.push_back(i < context_rows.size() ? context_rows[i] : (*response_rows)[i - context_rows.size()]);
     };
     // Every row is addressed explicitly. Autowrap stays disabled for the entire
     // live screen, so a resize cannot create soft-wrapped transcript fragments.
@@ -1257,8 +1259,8 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
                                 raw_row = painted_rows[r - painted_begin];
                             else if (r < context_rows.size())
                                 raw_row = context_rows[r];
-                            else if (r < context_rows.size() + response_rows.size())
-                                raw_row = response_rows[r - context_rows.size()];
+                            else if (response_rows && r < context_rows.size() + response_count)
+                                raw_row = (*response_rows)[r - context_rows.size()];
                             const size_t s0 = r == r0 ? c0 : 0;
                             const size_t s1 = r == r1 ? c1 + 1 : w + 1;
                             if (r > r0)

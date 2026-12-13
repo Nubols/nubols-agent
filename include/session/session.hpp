@@ -115,6 +115,18 @@ struct SessionLocation {
     bool known = false;
     bool available = false;
 };
+struct SessionSummary {
+    bool hooks_paused = false;
+    long long pinned_at_ms = 0;
+    std::string agent;
+    std::string agent_md;
+    SessionMeta meta;
+    std::string raw_cwd;
+    std::string workspace_root;
+    std::string project_root;
+};
+SessionSummary load_session_summary(const std::string& chat_name);
+std::string resolve_session_cwd_string(const std::string& raw_cwd, const std::string& workspace_root);
 std::string discover_project_root(const std::string& cwd);
 SessionLocation session_location(const std::string& name);
 void ensure_session_location(const std::string& name);

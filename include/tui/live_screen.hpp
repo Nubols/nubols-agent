@@ -25,8 +25,14 @@ class LiveDocument {
     std::string style_, pending_;
     uint16_t style_id_ = 0;
 
-    static std::string encode(uint32_t code) {
-        std::string s;
+    // Lines before lines_.back() are immutable once a newline terminates them,
+    // so wrap-caching finalized lines keeps streaming redraws O(1) per chunk.
+    mutable size_t cached_width_ = 0;
+    mutable size_t cached_final_lines_ = 0;
+    mutable size_t cached_final_rows_ = 0;
+    mutable std::vector<std::string> cached_rows_;
+
+    static void append_utf8(std::string& s, uint32_t code) {
         if (code < 128)
             s += char(code);
         else if (code < 2048) {
@@ -42,7 +48,6 @@ class LiveDocument {
             s += char(0x80 | ((code >> 6) & 63));
             s += char(0x80 | (code & 63));
         }
-        return s;
     }
     void put(uint32_t code, size_t width) {
         auto& line = lines_.back();
@@ -148,30 +153,48 @@ public:
     }
 
     // Explicit wrapping, with no terminal autowrap or cursor rewinds involved.
-    std::vector<std::string> rows(size_t width) const {
+    const std::vector<std::string>& rows_view(size_t width) const {
         width = std::max(size_t(2), width);
-        std::vector<std::string> result;
-        for (const auto& line : lines_) {
+        if (cached_width_ != width) {
+            cached_rows_.clear();
+            cached_final_lines_ = 0;
+            cached_final_rows_ = 0;
+            cached_width_ = width;
+        } else {
+            cached_rows_.resize(cached_final_rows_);
+        }
+        for (size_t l = cached_final_lines_; l < lines_.size(); ++l) {
+            const auto& line = lines_[l];
             std::string row;
             size_t column = 0;
             int style = -1;
             for (const auto& cell : line) {
                 if (cell.width && column + cell.width > width) {
-                    result.push_back(row + "\033[0m");
+                    row += "\033[0m";
+                    cached_rows_.push_back(std::move(row));
                     row.clear();
                     column = 0;
                     style = -1;
                 }
                 if (style != cell.style) {
-                    row += "\033[0m" + styles_[cell.style];
+                    row += "\033[0m";
+                    row += styles_[cell.style];
                     style = cell.style;
                 }
-                row += encode(cell.code);
+                append_utf8(row, cell.code);
                 column += cell.width;
             }
-            result.push_back(row + "\033[0m");
+            row += "\033[0m";
+            cached_rows_.push_back(std::move(row));
+            if (l + 1 < lines_.size()) {
+                cached_final_lines_ = l + 1;
+                cached_final_rows_ = cached_rows_.size();
+            }
         }
-        return result;
+        return cached_rows_;
+    }
+    std::vector<std::string> rows(size_t width) const {
+        return rows_view(width);
     }
     std::pair<size_t, size_t> cursor(size_t width) const {
         width = std::max(size_t(2), width);
@@ -209,10 +232,11 @@ public:
         for (size_t l = 0; l < count; ++l) {
             for (const auto& cell : lines_[l]) {
                 if (style != cell.style) {
-                    output += "\033[0m" + styles_[cell.style];
+                    output += "\033[0m";
+                    output += styles_[cell.style];
                     style = cell.style;
                 }
-                output += encode(cell.code);
+                append_utf8(output, cell.code);
             }
             if (l + 1 < count) {
                 output += "\033[0m\r\n";

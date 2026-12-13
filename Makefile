@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := all
 CXX      ?= g++
 CC       ?= gcc
-CXXFLAGS = -std=c++17 -Wall -Wextra -Werror -I$(INC_DIR) -MMD -MP -O2
+CXXFLAGS = -std=c++17 -Wall -Wextra -Werror -DCPPHTTPLIB_ZLIB_SUPPORT -I$(INC_DIR) -MMD -MP -O2
 CFLAGS   = -I$(INC_DIR) -O2
 
 # Optional profiling targets are defined after the normal source/build rules.
@@ -10,7 +10,7 @@ SRC_DIR = src
 OBJ_DIR = obj
 INC_DIR = include
 
-LIBS = -lcurl -lcrypto -lpthread
+LIBS = -lcurl -lcrypto -lz -lpthread
 
 # Operating-system code lives only in src/platform/<os>/ behind the headers in
 # include/platform/. A new OS adds a folder and a branch here.
