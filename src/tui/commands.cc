@@ -280,13 +280,6 @@ static std::string hook_listening_frame() {
     return frames[static_cast<size_t>((ms / 650) % frames.size())];
 }
 
-static std::string compact_chat_title(const std::string& title) {
-    constexpr size_t kMaxTitle = 36;
-    if (title.size() <= kMaxTitle)
-        return title;
-    return title.substr(0, kMaxTitle - 3) + "…";
-}
-
 static bool run_needs_input(const json& run) {
     return run.value("status", "") == "needs_input" || !run.value("input_prompt", "").empty() ||
            !run.value("input_options", json::array()).empty();
@@ -320,7 +313,7 @@ static std::vector<tui::LiveSelectRow> chat_picker_rows(const std::vector<json>&
         const bool active = chat.value("active", false);
         if (chat.value("depth", 0) > 0)
             row.prefix = std::string("  ") + (chat.value("last_child", true) ? "└ " : "├ ");
-        row.title = compact_chat_title(chat.value("title", ""));
+        row.title = chat.value("title", "");
         if (chat.value("kind", "") == "subagent")
             row.title_color = tui::c(tui::kGray);
         if (chat.value("has_hooks", false)) {

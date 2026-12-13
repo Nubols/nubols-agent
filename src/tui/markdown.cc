@@ -865,8 +865,7 @@ void StreamMarkdown::process(char c) {
         if (c == ')') {
             if (!link_label.empty() && is_link_scheme(link_url)) {
                 if (isatty(STDOUT_FILENO) && !std::getenv("NO_COLOR"))
-                    std::cout << "\033]8;;" << link_url << "\033\\" << kUnderline << link_label << kReset << "\033]8;;\033\\"
-                              << line_style() << std::flush;
+                    std::cout << kUnderline << link_label << kReset << line_style() << std::flush;
                 else
                     std::cout << link_label << std::flush;
             } else {
