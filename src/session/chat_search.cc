@@ -104,6 +104,14 @@ json search_chats(const std::string& query, int limit, int offset) {
         else
             ++it;
     }
+    const auto workspace = nebula_workspace_root();
+    std::map<std::pair<std::string, std::string>, std::string> resolved_cwds;
+    auto resolve_cached_cwd = [&](const SessionSummary& s) -> const std::string& {
+        auto [it, added] = resolved_cwds.try_emplace({s.raw_cwd, s.workspace_root});
+        if (added)
+            it->second = resolve_session_cwd_string(s.raw_cwd, s.workspace_root);
+        return it->second;
+    };
     for (const auto& name : names) {
         if (is_transient_chat(name))
             continue;
@@ -120,7 +128,8 @@ json search_chats(const std::string& query, int limit, int offset) {
         auto existing = index.find(name);
         // Parent workspace metadata can change independently: refresh metadata
         // every query, while decoding the large transcript only when changed.
-        const SessionMeta meta = load_session_meta(name);
+        const SessionSummary summary = load_session_summary(name);
+        const SessionMeta& meta = summary.meta;
         Document& doc = index[name];
         if (existing == index.end() || doc.transcript_time != time || doc.size != size) {
             doc.messages.clear();
@@ -137,21 +146,20 @@ json search_chats(const std::string& query, int limit, int offset) {
             doc.transcript_time = time;
             doc.size = size;
         }
-        const auto cwd = load_session_cwd(meta.parent_chat.empty() ? name : meta.parent_chat);
-        const auto workspace = nebula_workspace_root();
+        const auto& cwd = meta.parent_chat.empty() ? resolve_cached_cwd(summary)
+                                                   : resolve_cached_cwd(load_session_summary(meta.parent_chat));
         std::string project = cwd == workspace ? "Workspace" : fs::path(cwd).filename().string();
         if (project.empty())
             project = "Workspace";
         const std::string title = display_chat_title(meta.display_name.empty() ? name : meta.display_name);
         const auto system_time = std::chrono::time_point_cast<std::chrono::milliseconds>(time - fs::file_time_type::clock::now() +
                                                                                          std::chrono::system_clock::now());
-        auto [agent, _] = load_session_agent(name);
         doc.entry = {{"name", name},
                      {"display_name", title},
                      {"project", project},
                      {"cwd", cwd},
                      {"workspace_root", workspace},
-                     {"agent", agent},
+                     {"agent", summary.agent},
                      {"kind", meta.kind},
                      {"parent_chat", meta.parent_chat},
                      {"terminal", meta.terminal},

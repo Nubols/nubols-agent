@@ -86,8 +86,8 @@ Connection connection(const std::atomic<bool>* stop_flag = nullptr) {
     return {executable, "connected", billing, identity};
 }
 
-// /models and status probes reuse a recent successful check. Turns still check
-// fresh, and a failed check is never reused so a new sign-in shows immediately.
+// /models and status probes reuse a recent check (30s when connected, 5s
+// otherwise). Turns still check fresh, and /auth claude clears the cache.
 std::mutex recent_mutex;
 std::chrono::steady_clock::time_point recent_expires;
 
@@ -99,7 +99,7 @@ Connection recent_connection() {
     if (std::chrono::steady_clock::now() < expires)
         return last;
     last = connection();
-    expires = last.status == "connected" ? std::chrono::steady_clock::now() + 30s : std::chrono::steady_clock::time_point{};
+    expires = std::chrono::steady_clock::now() + (last.status == "connected" ? 30s : 5s);
     return last;
 }
 

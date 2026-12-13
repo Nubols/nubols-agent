@@ -185,8 +185,8 @@ std::vector<std::string> list_chats() {
 bool chat_exists(const std::string& name) {
     if (is_transient_chat(name))
         return false;
-    std::ifstream f(chat_path(name));
-    return f.is_open();
+    std::error_code ec;
+    return fs::is_regular_file(chat_path(name), ec);
 }
 
 json durable_chat_messages(const json& messages) {
@@ -1134,18 +1134,22 @@ void ensure_session_location(const std::string& name) {
     });
 }
 
-std::string load_session_cwd(const std::string& chat_name) {
-    const auto sp = load_session_doc(chat_name);
-    const json& session = *sp;
-    std::string stored = session.value("cwd", ".");
-    if (fs::path(stored).is_relative() && session.contains("workspace_root"))
-        stored = (fs::path(session.value("workspace_root", "")) / stored).string();
+std::string resolve_session_cwd_string(const std::string& raw_cwd, const std::string& workspace_root) {
+    std::string stored = raw_cwd.empty() ? "." : raw_cwd;
+    if (fs::path(stored).is_relative() && !workspace_root.empty())
+        stored = (fs::path(workspace_root) / stored).string();
     std::string resolved;
     std::string relative;
     std::string error;
     if (resolve_cwd(stored, resolved, relative, error))
         return resolved;
     return nebula_workspace_root();
+}
+
+std::string load_session_cwd(const std::string& chat_name) {
+    const auto sp = load_session_doc(chat_name);
+    const json& session = *sp;
+    return resolve_session_cwd_string(session.value("cwd", "."), session.value("workspace_root", ""));
 }
 
 long long load_session_cwd_updated_at_ms(const std::string& chat_name) {
@@ -1701,6 +1705,32 @@ SessionMeta load_session_meta(const std::string& chat_name) {
         return it == transient_meta_states().end() ? SessionMeta{} : it->second;
     }
     return meta_from_document(*load_session_doc(chat_name));
+}
+
+SessionSummary load_session_summary(const std::string& chat_name) {
+    SessionSummary out;
+    if (is_transient_chat(chat_name)) {
+        std::lock_guard<std::mutex> lock(transient_state_mutex());
+        if (const auto it = transient_usage_states().find(chat_name); it != transient_usage_states().end()) {
+            out.hooks_paused = it->second.value("hooks_paused", false);
+            out.pinned_at_ms = it->second.value("pinned_at_ms", 0LL);
+        }
+        if (const auto it = transient_meta_states().find(chat_name); it != transient_meta_states().end())
+            out.meta = it->second;
+        out.raw_cwd = ".";
+        return out;
+    }
+    const auto sp = load_session_doc(chat_name);
+    const json& doc = *sp;
+    out.hooks_paused = doc.value("hooks_paused", false);
+    out.pinned_at_ms = doc.value("pinned_at_ms", 0LL);
+    out.agent = doc.value("agent", "");
+    out.agent_md = doc.value("agent_md", "");
+    out.meta = meta_from_document(doc);
+    out.raw_cwd = doc.value("cwd", ".");
+    out.workspace_root = doc.value("workspace_root", "");
+    out.project_root = doc.value("project_root", "");
+    return out;
 }
 std::optional<SessionMeta> update_session_meta(const std::string& chat_name, const std::function<void(SessionMeta&)>& mutate) {
     if (is_transient_chat(chat_name)) {
