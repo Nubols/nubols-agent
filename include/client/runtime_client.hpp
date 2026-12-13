@@ -20,6 +20,7 @@ struct Endpoint {
     std::string host;
     int port = 0;
     std::string token;
+    std::string https_base = {};
 };
 
 // The runtime refused a request, or did not answer (status 0).

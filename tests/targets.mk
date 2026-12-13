@@ -650,3 +650,8 @@ test: external_runtime_test
 ssh_connect_test: nubols
 	python3 tests/ssh_connect_test.py ./nubols
 test: ssh_connect_test
+
+.PHONY: https_connect_test
+https_connect_test: nubols
+	python3 tests/https_connect_test.py ./nubols
+test: https_connect_test

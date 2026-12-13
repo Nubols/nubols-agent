@@ -83,8 +83,16 @@ else:
 
     check('-oProxyCommand=x@box', 2)
     check('tester@box', 1, missing=True)
-    check('tester@box', 0)
     assert not list(local.iterdir())
+    check('tester@box', 0)
+    assert not (local / '.nubols').exists()
+    def manage(*args):
+        return subprocess.check_output([binary, 'connections', *args], env=env, cwd=local, text=True)
+    assert 'box  tester@box' in manage()
+    manage('rename', 'box', 'work')
+    assert 'work  tester@box' in manage('list')
+    manage('remove', 'work')
+    assert 'No saved connections' in manage()
     for path in (root / 'paths').read_text().splitlines():
         assert not Path(path).parent.exists()
     print('PASS: SSH selection, manual installation, remote shell, changed folder and cleanup')

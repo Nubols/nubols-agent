@@ -2460,6 +2460,8 @@ char* linenoise(const char* prompt) {
          * limit to the line size, so we call a function to handle that. */
         return linenoiseNoTTY();
     } else if (isUnsupportedTerm()) {
+        if (maskmode)
+            return NULL; /* Never fall back to echoed input for a secret. */
         size_t len;
 
         printf("%s", prompt);

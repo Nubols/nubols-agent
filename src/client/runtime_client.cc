@@ -1,5 +1,6 @@
 #include "client/runtime_client.hpp"
 
+#include "client/https.hpp"
 #include "httplib.h"
 
 #include <atomic>
@@ -101,6 +102,17 @@ struct RuntimeClient::Impl {
 
     json send(const std::string& method, const std::string& path, const std::string& body, const std::string& type,
               const std::function<bool()>& stopped = {}) const {
+        if (!endpoint.https_base.empty()) {
+            auto reply = https_request(endpoint, method, path, body, type, stopped);
+            if (reply.status < 200 || reply.status >= 300)
+                refuse(reply.status, reply.body);
+            if (reply.body.empty())
+                return {};
+            auto parsed = json::parse(reply.body, nullptr, false);
+            if (parsed.is_discarded())
+                throw RuntimeError(reply.status, "The runtime sent an unreadable answer");
+            return parsed;
+        }
         httplib::Request request;
         request.method = method;
         request.path = path;
@@ -178,6 +190,7 @@ json RuntimeClient::upload(const std::string& path, const std::string& bytes, co
 struct RuntimeClient::Stream::Impl {
     std::unique_ptr<httplib::Client> client;
     httplib::Request request;
+    Endpoint endpoint;
     std::atomic<bool> stopped{false};
 };
 
@@ -187,7 +200,8 @@ RuntimeClient::Stream::~Stream() = default;
 
 void RuntimeClient::Stream::stop() {
     impl_->stopped = true;
-    impl_->client->stop();
+    if (impl_->client)
+        impl_->client->stop();
 }
 
 RuntimeClient::Stream::End RuntimeClient::Stream::run(const OnEvent& on_event) {
@@ -220,6 +234,28 @@ RuntimeClient::Stream::End RuntimeClient::Stream::run(const OnEvent& on_event) {
             return !left && !impl_->stopped.load();
         });
     };
+    if (!impl_->client) {
+        try {
+            status = 200;
+            const auto reply = https_request(
+                impl_->endpoint, request.method, request.path, request.body, request.get_header_value("Content-Type"),
+                [&] {
+                    return impl_->stopped.load();
+                },
+                [&](const char* data, size_t size) {
+                    return request.content_receiver(data, size, 0, 0);
+                });
+            if (reply.status < 200 || reply.status >= 300)
+                refuse(reply.status, reply.body);
+        } catch (const RuntimeError&) {
+            if (impl_->stopped)
+                return End::Stopped;
+            throw;
+        }
+        if (done)
+            return End::Done;
+        return left || impl_->stopped ? End::Stopped : End::Lost;
+    }
     const auto response = impl_->client->send(request);
     if (status != 0 && (status < 200 || status >= 300))
         refuse(status, refusal);
@@ -234,7 +270,10 @@ RuntimeClient::Stream::End RuntimeClient::Stream::run(const OnEvent& on_event) {
 
 std::shared_ptr<RuntimeClient::Stream> RuntimeClient::stream(const std::string& path, const Query& query) const {
     auto impl = std::make_unique<Stream::Impl>();
-    impl->client = connection(impl_->endpoint);
+    if (impl_->endpoint.https_base.empty())
+        impl->client = connection(impl_->endpoint);
+    else
+        impl->endpoint = impl_->endpoint;
     impl->request.method = "GET";
     impl->request.path = with_query(path, query);
     impl->request.headers = headers(impl_->endpoint);

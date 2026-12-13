@@ -151,6 +151,31 @@ starting folder is the SSH login directory. Chats, provider settings, files
 and `!` commands belong to the server. Exiting closes this private runtime.
 Use one connection per state directory at a time.
 
+### HTTPS and saved connections
+
+Point the client at a trusted HTTPS reverse proxy for an authenticated runtime.
+It must forward the Runtime API and stream responses without buffering.
+Use an origin without a path. The client checks the certificate and hostname,
+uses the system trust store or `SSL_CERT_FILE`, and does not follow redirects.
+
+```sh
+nubols connect https://agent.example.org --name work
+nubols connections
+nubols connect work --continue
+nubols connections rename work office
+nubols connections remove office
+```
+
+Enter the runtime bearer token at the masked prompt each time. Do not include
+it in the command. A successful SSH or HTTPS connection saves its address and
+any SSH workspace under `~/.config/nubols/connections`. The default name is
+the hostname. Use `--name` for another user or project on the same host.
+Removing a connection leaves the remote chats untouched.
+
+Use `/connect` in the TUI to choose a saved connection or return to this
+computer. Confirming a switch closes the previous session before connecting.
+If the new connection fails, start Nubols again to return.
+
 ## Engineering you can inspect
 
 - **[Fault and soak validation](docs/reliability.md):** provider/MCP disconnects, storage faults, cancellation, concurrent writes and interrupted-turn restart.

@@ -12,6 +12,9 @@ struct Options {
     std::string remote = {};
 };
 
+// A selection from /connect, consumed after the current runtime closes.
+inline std::string next_connection;
+
 // Shows the runtime connect_runtime chose until the user leaves. Returns the
 // process's exit code.
 int run(const Options& options);
