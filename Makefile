@@ -1,8 +1,8 @@
 .DEFAULT_GOAL := all
 CXX      ?= g++
 CC       ?= gcc
-CXXFLAGS = -std=c++17 -Wall -Wextra -Werror -DCPPHTTPLIB_ZLIB_SUPPORT -I$(INC_DIR) -MMD -MP -O2
-CFLAGS   = -I$(INC_DIR) -O2
+CXXFLAGS = -std=c++17 -Wall -Wextra -Werror -DCPPHTTPLIB_ZLIB_SUPPORT -I$(INC_DIR) -MMD -MP -O2 -ffunction-sections -fdata-sections
+CFLAGS   = -I$(INC_DIR) -O2 -ffunction-sections -fdata-sections
 
 # Optional profiling targets are defined after the normal source/build rules.
 
@@ -16,8 +16,10 @@ LIBS = -lcurl -lcrypto -lz -lpthread
 # include/platform/. A new OS adds a folder and a branch here.
 ifeq ($(shell uname -s),Darwin)
     PLATFORM := darwin
+    LDFLAGS += -Wl,-dead_strip
 else
     PLATFORM := linux
+    LDFLAGS += -Wl,--gc-sections
 endif
 # posix/ is shared by Linux and macOS; portable/ builds everywhere.
 PLATFORM_SRCS = $(wildcard $(SRC_DIR)/platform/$(PLATFORM)/*.cc) $(wildcard $(SRC_DIR)/platform/posix/*.cc) \
@@ -232,10 +234,10 @@ ALL_OBJS = $(SHARED_OBJS) $(NUBOLS_OBJS) $(NEBULAD_OBJS)
 all: nubols nubolsd
 
 nubols: $(NUBOLS_OBJS) $(SHARED_OBJS)
-	$(CXX) $(CXXFLAGS) -o $@ $^ $(LIBS)
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ $^ $(LIBS)
 
 nubolsd: $(NEBULAD_OBJS) $(SHARED_OBJS)
-	$(CXX) $(CXXFLAGS) -o $@ $^ $(LIBS)
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ $^ $(LIBS)
 
 $(OBJ_DIR)/%.o: $(SRC_DIR)/%.cc
 	@mkdir -p $(dir $@)

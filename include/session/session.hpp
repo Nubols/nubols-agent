@@ -124,6 +124,14 @@ struct SessionSummary {
     std::string raw_cwd;
     std::string workspace_root;
     std::string project_root;
+    std::string provider;
+    std::string url;
+    std::string model;
+    std::string reasoning_effort;
+    SecurityMode security_mode = SecurityMode::Default;
+    long long cwd_updated_at_ms = 0;
+    std::optional<std::vector<std::string>> selected_skills;
+    std::optional<std::vector<std::string>> selected_mcps;
 };
 SessionSummary load_session_summary(const std::string& chat_name);
 std::string resolve_session_cwd_string(const std::string& raw_cwd, const std::string& workspace_root);

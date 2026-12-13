@@ -19,12 +19,18 @@ void configure_allocator() {
         policy = "environment";
         return;
     }
-    // Hundreds of short-lived agent threads otherwise leave many independent
-    // arenas behind. Eight balances retained memory and allocation contention.
-    if (mallopt(M_ARENA_MAX, 8)) {
-        configured_limit = 8;
+    // Keep per-thread glibc arenas tight so worker threads don't each retain
+    // multi-megabyte heaps in RSS. Explicit env settings still take precedence.
+    if (mallopt(M_ARENA_MAX, 2)) {
+        configured_limit = 2;
         policy = "nebula_default";
     }
+#endif
+}
+
+void trim_process_memory() {
+#ifdef __GLIBC__
+    malloc_trim(0);
 #endif
 }
 

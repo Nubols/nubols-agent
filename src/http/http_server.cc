@@ -130,7 +130,9 @@ void pending_input_route(const httplib::Request& req, httplib::Response& res) {
 
 void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     install_http_security(svr, security);
-    nebula::http::install_admission(svr);
+    // Start with 4 idle worker threads and scale dynamically up to the pool
+    // maximum under concurrency, shrinking back after 3s idle.
+    nebula::http::install_admission(svr, 4);
     const size_t http_maximum = CPPHTTPLIB_THREAD_POOL_MAX_COUNT;
     const size_t stream_capacity = http_maximum > 4 ? http_maximum - 4 : 1;
     auto stream_slots = std::make_shared<nebula::http::StreamSlots>(stream_capacity);

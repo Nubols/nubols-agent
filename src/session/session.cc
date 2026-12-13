@@ -1730,6 +1730,23 @@ SessionSummary load_session_summary(const std::string& chat_name) {
     out.raw_cwd = doc.value("cwd", ".");
     out.workspace_root = doc.value("workspace_root", "");
     out.project_root = doc.value("project_root", "");
+    out.provider = doc.value("provider", "");
+    out.url = doc.value("url", "");
+    out.model = doc.value("model", "");
+    out.reasoning_effort = doc.value("reasoning_effort", "");
+    out.security_mode = parse_security_mode(doc.value("security_mode", "default")).value_or(SecurityMode::Default);
+    out.cwd_updated_at_ms = doc.value("cwd_updated_at_ms", 0LL);
+    auto read_filter = [&](const char* key) -> std::optional<std::vector<std::string>> {
+        if (!doc.contains(key) || !doc[key].is_array())
+            return std::nullopt;
+        std::vector<std::string> items;
+        for (const auto& item : doc[key])
+            if (item.is_string())
+                items.push_back(item.get<std::string>());
+        return items;
+    };
+    out.selected_skills = read_filter("skills");
+    out.selected_mcps = read_filter("mcps");
     return out;
 }
 std::optional<SessionMeta> update_session_meta(const std::string& chat_name, const std::function<void(SessionMeta&)>& mutate) {
