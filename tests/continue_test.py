@@ -85,7 +85,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-continue-") as temp:
         toggle_hooks(app,"recent-local",True,"\x13")
         toggle_hooks(app,"recent-local",False,"\x13")
         before_toggle = len(app.raw)
-        app.send("\x11");app.wait("Continue - All chats\n")
+        app.send("\x11");app.wait("Continue All chats · Runtime Local (1/1)\n")
         toggle_output = bytes(app.raw[before_toggle:])
         assert b"\x1b[?25h" not in toggle_output and b"\x1b[?7h" not in toggle_output, "Q keeps the picker mounted"
         assert b"A\x1b[J" not in toggle_output, "Q paints before clearing the unused tail"
@@ -98,7 +98,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-continue-") as temp:
         deadline=time.monotonic()+5
         while time.monotonic()<deadline:
             app.text()
-            if b"Sessions - All chats" in app.raw[begin:]: break
+            if "Sessions All chats · Runtime Local (1/1)" in re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", app.raw[begin:].decode(errors="replace")): break
             time.sleep(.01)
         else: raise AssertionError("Chat picker did not open")
         # /chats is searchable, so its actions use Ctrl+S and Ctrl+X.
@@ -130,7 +130,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-continue-") as temp:
         assert b"child one" in app.raw[begin:] and b"child two" in app.raw[begin:]
         app.send("\x03");time.sleep(.1)
         # Change chat twice. The second visit must use the chat's own model.
-        for query, chat_label, prompt_label in [("old local", "Chat old local  ·  Security Sandbox", "· reviewer · Mock-Model · Medium"),
+        for query, chat_label, prompt_label in [("old local", "Chat old local", "· reviewer · Mock-Model · Medium"),
                                                 ("recent local", "Chat recent local", "· Chosen-Model · Low")]:
             app.raw.clear()
             app.send("/chats " + query + "\r")
@@ -164,6 +164,10 @@ with tempfile.TemporaryDirectory(prefix="nubols-continue-") as temp:
     try:
         app.wait("directory missing");app.send("\r");app.wait("Cannot open chat: saved directory is missing")
         assert json.loads((state / "chats/gone.session").read_text())["cwd"]==str(isolated / "gone")
+        deadline = time.monotonic() + 5
+        while app.text().count("Esc new chat") < 2:
+            assert time.monotonic() < deadline, app.text()
+            time.sleep(.01)
         app.send("\x03");app.wait("Tip:")
     finally:app.close()
     assert "--continue" in subprocess.check_output([binary,"--help"],text=True)
