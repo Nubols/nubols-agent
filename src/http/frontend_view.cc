@@ -132,7 +132,7 @@ json frontend_chat_json(const std::string& chat, const std::string& profile, boo
     context.working_directory = load_session_cwd(chat);
     RunContextScope scope(std::move(context));
     const auto config = load_config();
-    const auto explanation = explain_session(chat);
+    const auto explanation = explain_session(chat, /*include_tools=*/false);
     const bool saved = !chat.empty() && !is_transient_chat(chat);
     const auto session = chat.empty() ? std::nullopt : SessionManager::instance().get(chat);
 

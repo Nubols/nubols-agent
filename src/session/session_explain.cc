@@ -75,7 +75,7 @@ Session persisted_session_snapshot(const std::string& chat_name) {
 
 } // namespace
 
-SessionExplanation explain_session(const std::string& chat_name) {
+SessionExplanation explain_session(const std::string& chat_name, bool include_tools) {
     SessionExplanation out;
     out.chat = chat_name;
 
@@ -144,7 +144,8 @@ SessionExplanation explain_session(const std::string& chat_name) {
     out.status = sess->meta.status;
     out.terminal = sess->meta.terminal;
     out.hooks_paused = !load_config().value("hooks_enabled", true) || (!chat_name.empty() && load_session_hooks_paused(chat_name));
-    out.tools_count = sess->effective_tools_json().size();
+    if (include_tools)
+        out.tools_count = sess->effective_tools_json().size();
     return out;
 }
 

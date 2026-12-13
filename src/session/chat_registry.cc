@@ -43,14 +43,19 @@ static std::optional<AgentDef> load_entry_agent(const ChatEntry& entry) {
     return std::nullopt;
 }
 
-static bool entry_has_hooks(const ChatEntry& entry) {
+static bool entry_has_hooks(const ChatEntry& entry, std::map<std::string, bool>& default_hooks_by_cwd) {
     auto agent = load_entry_agent(entry);
     if (agent && agent->hooks)
         return !agent->hooks->empty();
-    const auto config = load_hooks(load_session_cwd(entry.name));
-    return std::any_of(config.hooks.begin(), config.hooks.end(), [](const Hook& hook) {
-        return hook.default_session;
-    });
+    const std::string cwd = load_session_cwd(entry.name);
+    auto [it, added] = default_hooks_by_cwd.try_emplace(cwd, false);
+    if (added) {
+        const auto config = load_hooks(cwd);
+        it->second = std::any_of(config.hooks.begin(), config.hooks.end(), [](const Hook& hook) {
+            return hook.default_session;
+        });
+    }
+    return it->second;
 }
 
 static void fill_meta(ChatEntry& entry) {
@@ -72,7 +77,8 @@ static void fill_meta(ChatEntry& entry) {
     entry.depth = entry.parent_chat.empty() ? 0 : 1;
 }
 
-static void append_saved_chat_entries(std::vector<ChatEntry>& out, std::set<std::string>& seen, const std::string& active) {
+static void append_saved_chat_entries(std::vector<ChatEntry>& out, std::set<std::string>& seen, const std::string& active,
+                                      std::map<std::string, bool>& default_hooks_by_cwd) {
     for (const auto& name : list_chats()) {
         ChatEntry entry;
         entry.name = name;
@@ -84,13 +90,14 @@ static void append_saved_chat_entries(std::vector<ChatEntry>& out, std::set<std:
         entry.pinned_at_ms = load_session_pinned_at(name);
         fill_agent(entry);
         fill_meta(entry);
-        entry.has_hooks = entry_has_hooks(entry);
+        entry.has_hooks = entry_has_hooks(entry, default_hooks_by_cwd);
         out.push_back(entry);
         seen.insert(name);
     }
 }
 
-static void append_live_chat_entries(std::vector<ChatEntry>& out, std::set<std::string>& seen, const std::string& active) {
+static void append_live_chat_entries(std::vector<ChatEntry>& out, std::set<std::string>& seen, const std::string& active,
+                                     std::map<std::string, bool>& default_hooks_by_cwd) {
     for (const auto& name : SessionManager::instance().list()) {
         if (seen.count(name))
             continue;
@@ -106,7 +113,7 @@ static void append_live_chat_entries(std::vector<ChatEntry>& out, std::set<std::
         entry.pinned_at_ms = load_session_pinned_at(name);
         fill_agent(entry);
         fill_meta(entry);
-        entry.has_hooks = entry_has_hooks(entry);
+        entry.has_hooks = entry_has_hooks(entry, default_hooks_by_cwd);
         out.insert(out.begin(), entry);
         seen.insert(name);
     }
@@ -255,13 +262,14 @@ static json chat_entry_json(const ChatEntry& chat, const std::map<std::string, R
     return entry;
 }
 
-static std::vector<ChatEntry> collect_chats(const std::string& active) {
+static std::vector<ChatEntry> collect_chats(const std::string& active, bool nest = true) {
     std::vector<ChatEntry> out;
     std::set<std::string> seen;
-    append_saved_chat_entries(out, seen, active);
-    append_live_chat_entries(out, seen, active);
+    std::map<std::string, bool> default_hooks_by_cwd;
+    append_saved_chat_entries(out, seen, active, default_hooks_by_cwd);
+    append_live_chat_entries(out, seen, active, default_hooks_by_cwd);
     sort_chat_entries(out);
-    return nest_chat_entries(out);
+    return nest ? nest_chat_entries(out) : out;
 }
 
 std::vector<ChatEntry> chat_registry_snapshot() {
@@ -269,7 +277,7 @@ std::vector<ChatEntry> chat_registry_snapshot() {
 }
 
 std::vector<ChatEntry> select_chats(const ChatSelection& options) {
-    auto entries = collect_chats(options.current);
+    auto entries = collect_chats(options.current, false);
     std::map<std::string, SessionLocation> locations;
     auto location = [&](const std::string& name) -> const SessionLocation& {
         auto [it, added] = locations.try_emplace(name);

@@ -44,5 +44,5 @@ struct SessionExplanation {
     std::size_t tools_count = 0;
 };
 
-SessionExplanation explain_session(const std::string& chat_name);
+SessionExplanation explain_session(const std::string& chat_name, bool include_tools = true);
 json session_explanation_json(const SessionExplanation& explanation);
