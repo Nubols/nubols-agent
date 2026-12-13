@@ -150,6 +150,8 @@ DefaultModelSaved save_default_model(const std::string& provider, const std::str
         if (!effort.empty())
             agent.reasoning_effort = effort;
     });
+    if (provider == "antigravity")
+        antigravity_prewarm();
     if (load_config().value("provider", "") != provider)
         return {false, "This project's configuration still takes precedence."};
     if (const char* env = std::getenv("NUBOLS_MODEL"); env && *env && model != env)

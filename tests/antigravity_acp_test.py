@@ -254,6 +254,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-agy-") as tmp:
                 items = runs.get("runs", runs) if isinstance(runs, dict) else runs
                 for r in items:
                     if r.get("chat") == "agy-chat" and r.get("status") == "needs_input":
+                        assert r.get("input_options") == ["Allow once", "Yes, and auto-accept for this turn", "Reject once"], r
                         ast, abody = request(port, token, "POST", "/chat/agy-chat/input", {"id": r["id"], "choice": 0})
                         assert ast == 200, (ast, abody)
                         answered = True

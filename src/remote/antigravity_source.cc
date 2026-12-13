@@ -496,6 +496,14 @@ void clear_standby_process() {
     standby_process = {};
 }
 
+bool has_standby_process(const std::string& exe, SecurityMode mode) {
+    const std::lock_guard lock(standby_mutex);
+    return standby_process.proc && !standby_process.proc->ended() && standby_process.executable == exe &&
+           standby_process.security_mode == mode;
+}
+
+std::atomic<bool> prewarm_running{false};
+
 CachedStatus probe_status() {
     const std::string exe = executable_path();
     if (exe.empty())
@@ -898,19 +906,34 @@ private:
             }
             std::vector<std::string> labels;
             labels.reserve(options.size() + 1);
-            for (const auto& opt : options)
-                labels.push_back(opt.label);
             const bool offer_allow_all = ctx && ctx->auto_accept && (!allow_once_id.empty() || !first_allow_id.empty());
-            if (offer_allow_all)
-                labels.push_back("Yes, allow all for this turn");
+            size_t allow_all_index = options.size() + 1;
+            bool inserted_allow_all = false;
+            for (const auto& opt : options) {
+                labels.push_back(opt.label);
+                if (offer_allow_all && !inserted_allow_all && opt.kind.rfind("allow", 0) == 0) {
+                    allow_all_index = labels.size();
+                    labels.push_back("Yes, and auto-accept for this turn");
+                    inserted_allow_all = true;
+                }
+            }
+            if (offer_allow_all && !inserted_allow_all) {
+                allow_all_index = labels.size();
+                labels.push_back("Yes, and auto-accept for this turn");
+            }
             const int choice = input_fn(prompt, labels);
             if (ctx && !ctx->run_id.empty())
                 RunRegistry::instance().set_status(ctx->run_id, "running");
-            if (choice >= 0 && static_cast<size_t>(choice) < options.size()) {
-                chosen = options[static_cast<size_t>(choice)].id;
-            } else if (offer_allow_all && static_cast<size_t>(choice) == options.size()) {
-                ctx->auto_accept->store(true);
-                chosen = !allow_once_id.empty() ? allow_once_id : first_allow_id;
+            if (choice >= 0) {
+                const auto idx = static_cast<size_t>(choice);
+                if (offer_allow_all && idx == allow_all_index) {
+                    ctx->auto_accept->store(true);
+                    chosen = !allow_once_id.empty() ? allow_once_id : first_allow_id;
+                } else {
+                    const size_t opt_idx = (offer_allow_all && idx > allow_all_index) ? idx - 1 : idx;
+                    if (opt_idx < options.size())
+                        chosen = options[opt_idx].id;
+                }
             }
         }
         json outcome = chosen.empty() ? json{{"outcome", "cancelled"}} : json{{"outcome", "selected"}, {"optionId", chosen}};
@@ -1090,6 +1113,26 @@ void antigravity_forget_status() {
     }
     clear_standby_process();
     clear_warm_sessions();
+}
+
+void antigravity_prewarm() {
+    const std::string exe = executable_path();
+    if (exe.empty() || has_standby_process(exe, SecurityMode::Default))
+        return;
+    bool expected = false;
+    if (!prewarm_running.compare_exchange_strong(expected, true))
+        return;
+    std::thread([exe] {
+        try {
+            if (!has_standby_process(exe, SecurityMode::Default)) {
+                auto fresh = probe_status();
+                const std::lock_guard lock(status_mutex);
+                cached_status = std::move(fresh);
+            }
+        } catch (...) {
+        }
+        prewarm_running.store(false);
+    }).detach();
 }
 
 nlohmann::json antigravity_status() {

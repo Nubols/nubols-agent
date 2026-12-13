@@ -18,4 +18,5 @@ bool antigravity_cached_authenticated();
 std::string antigravity_executable();
 // Drops the cached sign-in check, e.g. after running `agy acp --login`.
 void antigravity_forget_status();
+void antigravity_prewarm();
 std::vector<RuntimeModelInfo> antigravity_models(const nlohmann::json& status);
