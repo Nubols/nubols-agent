@@ -238,8 +238,30 @@ struct LiveRenderFrame {
     int lines = 0;
 };
 
+static std::vector<std::string> wrap_footer_text(const std::string& text, int cols) {
+    std::vector<std::string> out;
+    if (text.empty())
+        return out;
+    std::istringstream words(text);
+    std::string word, line;
+    const int limit = std::max(10, cols - 2);
+    while (words >> word) {
+        if (!line.empty() && visual_width(line + " " + word) > limit) {
+            out.push_back("  " + line);
+            line.clear();
+        }
+        if (!line.empty())
+            line += ' ';
+        line += word;
+    }
+    if (!line.empty())
+        out.push_back("  " + line);
+    return out;
+}
+
 static LiveRenderFrame render_live_rows(const std::string& prompt, const std::vector<LiveSelectRow>& rows, int selected,
-                                        int erase_lines, int previous_begin, const LiveSummary& summary = {}) {
+                                        int erase_lines, int previous_begin, const LiveSummary& summary = {},
+                                        const std::string& footer_text = {}, const std::string& hints = {}, int max_slots = 0) {
     const int cols = std::max(terminal_cols() - 1, 1);
     const int widget_budget = std::max(terminal_rows() - 1, 1);
     auto prompt_lines = split_lines(prompt);
@@ -248,12 +270,55 @@ static LiveRenderFrame render_live_rows(const std::string& prompt, const std::ve
     if (show_summary)
         prompt_lines.insert(prompt_lines.begin() + 1, std::string{});
     const int prompt_rows = widget_budget >= 2 ? std::min(static_cast<int>(prompt_lines.size()), std::max(1, widget_budget / 3)) : 0;
-    const int capacity_without_footer = std::max(widget_budget - prompt_rows, 1);
-    const bool show_footer = static_cast<int>(rows.size()) > capacity_without_footer && capacity_without_footer >= 2;
-    const int visible_capacity = std::max(capacity_without_footer - (show_footer ? 1 : 0), 1);
+
+    auto footer_lines = wrap_footer_text(footer_text, cols);
+    const bool show_hints = !hints.empty() && widget_budget >= prompt_rows + 3;
+    const int hints_rows = show_hints ? 2 : 0; // blank line + hint line
+    const int max_footer = std::max(0, widget_budget - prompt_rows - hints_rows - 2);
+    if (static_cast<int>(footer_lines.size()) + 1 > max_footer)
+        footer_lines.resize(max_footer > 1 ? static_cast<size_t>(max_footer - 1) : 0);
+    const int footer_rows = footer_lines.empty() ? 0 : static_cast<int>(footer_lines.size()) + 1;
+
+    const int count = static_cast<int>(rows.size());
+    const int available = std::max(widget_budget - prompt_rows - footer_rows - hints_rows, 1);
+    const int slot_cap = max_slots > 0 ? std::min(max_slots, available) : available;
+    const int slots = std::min(count, slot_cap);
 
     LiveRenderFrame frame;
-    frame.viewport = calculate_live_select_viewport(static_cast<int>(rows.size()), selected, visible_capacity, previous_begin);
+    if (count > 0) {
+        if (count <= slots) {
+            frame.viewport.begin = 0;
+            frame.viewport.end = count;
+        } else {
+            int begin = std::clamp(previous_begin, 0, count - 1);
+            const int clamped_sel = std::clamp(selected, 0, count - 1);
+            if (clamped_sel < begin)
+                begin = clamped_sel;
+            if (begin == 1)
+                begin = 0;
+            auto end_for = [&](int b) {
+                int cap = slots - (b > 0 ? 1 : 0);
+                if (b + cap < count)
+                    cap = std::max(1, cap - 1);
+                return std::min(count, b + cap);
+            };
+            int end = end_for(begin);
+            while (clamped_sel >= end && begin + 1 < count) {
+                begin = (begin == 0) ? 2 : begin + 1;
+                end = end_for(begin);
+            }
+            if (count - end == 1 && begin > 0) {
+                end = count;
+                begin = std::max(0, end - (slots - 1));
+                if (begin == 1)
+                    begin = 0;
+            }
+            frame.viewport.begin = begin;
+            frame.viewport.end = end;
+            frame.viewport.hidden_above = begin > 0;
+            frame.viewport.hidden_below = end < count;
+        }
+    }
 
     std::ostringstream out;
     if (erase_lines > 0)
@@ -271,6 +336,12 @@ static LiveRenderFrame render_live_rows(const std::string& prompt, const std::ve
         ++frame.lines;
     }
 
+    if (frame.viewport.hidden_above) {
+        out << "\033[2K\r" << c(kGray) << truncate_to_width("  ↑ " + std::to_string(frame.viewport.begin) + " more", cols) << c(kReset)
+            << "\n";
+        ++frame.lines;
+    }
+
     for (int i = frame.viewport.begin; i < frame.viewport.end; ++i) {
         const bool active = i == selected;
         const auto& row = rows[static_cast<size_t>(i)];
@@ -280,18 +351,27 @@ static LiveRenderFrame render_live_rows(const std::string& prompt, const std::ve
         ++frame.lines;
     }
 
-    if (show_footer) {
-        std::string overflow = "  ";
-        if (frame.viewport.hidden_above)
-            overflow += "↑ " + std::to_string(frame.viewport.begin) + " more";
-        if (frame.viewport.hidden_above && frame.viewport.hidden_below)
-            overflow += " · ";
-        if (frame.viewport.hidden_below) {
-            overflow += "↓ " + std::to_string(static_cast<int>(rows.size()) - frame.viewport.end) + " more";
-        }
-        out << "\033[2K\r" << c(kGray) << truncate_to_width(overflow, cols) << c(kReset) << "\n";
+    if (frame.viewport.hidden_below) {
+        out << "\033[2K\r" << c(kGray) << truncate_to_width("  ↓ " + std::to_string(count - frame.viewport.end) + " more", cols)
+            << c(kReset) << "\n";
         ++frame.lines;
     }
+
+    if (!footer_lines.empty()) {
+        out << "\033[2K\r\n";
+        ++frame.lines;
+        for (const auto& line : footer_lines) {
+            out << "\033[2K\r" << c(kLightGray) << truncate_to_width(line, cols) << c(kReset) << "\n";
+            ++frame.lines;
+        }
+    }
+    if (show_hints) {
+        out << "\033[2K\r\n";
+        ++frame.lines;
+        out << "\033[2K\r" << c(kGray) << truncate_to_width("  " + hints, cols) << c(kReset) << "\n";
+        ++frame.lines;
+    }
+
     // Clear only the unused tail, after painting the replacement frame.
     out << "\033[J";
     std::cout << out.str() << std::flush;
@@ -465,7 +545,7 @@ int select(const std::string& prompt, const std::vector<std::string>& options, b
     for (const auto& option : options) {
         LiveSelectRow row;
         if (numbered)
-            row.prefix = std::to_string(rows.size() + 1) + ". ";
+            row.prefix = std::to_string(rows.size() + 1) + " ";
         row.title = option;
         row.title_color = c(kGray);
         rows.push_back(std::move(row));
@@ -475,7 +555,8 @@ int select(const std::string& prompt, const std::vector<std::string>& options, b
 }
 
 int select_rows(const std::string& prompt, const std::vector<LiveSelectRow>& rows, bool print_selection,
-                const std::function<bool()>& cancelled, char* action, const std::string& summary) {
+                const std::function<bool()>& cancelled, char* action, const std::string& summary, const std::string& hints,
+                const std::function<std::string(int)>& footer_fn) {
     if (action)
         *action = '\n';
     if (rows.empty())
@@ -490,9 +571,12 @@ int select_rows(const std::string& prompt, const std::vector<LiveSelectRow>& row
     if (!term.enter())
         return plain_select(prompt, options);
     std::cout << kDisableWrap << kHideCursor << std::flush;
-    const bool numbered = !rows.front().prefix.empty() && rows.front().prefix == "1. ";
+    const bool numbered = !rows.front().prefix.empty() && (rows.front().prefix == "1 " || rows.front().prefix == "1. ");
     int selected = 0;
-    auto rendered = render_live_rows(prompt, rows, selected, 0, 0);
+    auto footer_for = [&](int idx) {
+        return footer_fn && idx >= 0 && idx < static_cast<int>(rows.size()) ? footer_fn(idx) : std::string{};
+    };
+    auto rendered = render_live_rows(prompt, rows, selected, 0, 0, {}, footer_for(selected), hints);
     int width = terminal_cols(), height = terminal_rows();
     while (true) {
         if (cancelled && cancelled()) {
@@ -522,7 +606,7 @@ int select_rows(const std::string& prompt, const std::vector<LiveSelectRow>& row
         if (key == LiveKey::Down)
             selected = selected + 1 < static_cast<int>(rows.size()) ? selected + 1 : 0;
         if (selected != previous || width != terminal_cols() || height != terminal_rows()) {
-            rendered = render_live_rows(prompt, rows, selected, rendered.lines, rendered.viewport.begin);
+            rendered = render_live_rows(prompt, rows, selected, rendered.lines, rendered.viewport.begin, {}, footer_for(selected), hints);
             width = terminal_cols();
             height = terminal_rows();
         }
@@ -682,7 +766,7 @@ LiveSelectResult live_select_rows(const std::string& prompt, const std::function
         if (visible.empty()) {
             LiveSelectRow none;
             none.title = "No matches";
-            none.title_color = c(kGray);
+            none.title_color = c(kWhite);
             none.selectable = false;
             visible.push_back(std::move(none));
         }
@@ -702,8 +786,11 @@ LiveSelectResult live_select_rows(const std::string& prompt, const std::function
     int selected = matches.empty() ? -1 : matches[static_cast<size_t>(std::clamp(initial_selected, 0, (int)matches.size() - 1))];
     auto visible = visible_rows(rows);
     auto summary = search.summary ? search.summary() : LiveSummary{};
-    LiveRenderFrame rendered =
-        render_live_rows(frame_prompt(), visible, std::max(position(selected), matches.empty() ? -1 : 0), 0, 0, summary);
+    auto footer_for = [&](int global_idx) {
+        return search.footer_fn && global_idx >= 0 ? search.footer_fn(global_idx) : std::string{};
+    };
+    LiveRenderFrame rendered = render_live_rows(frame_prompt(), visible, std::max(position(selected), matches.empty() ? -1 : 0), 0, 0,
+                                                summary, footer_for(selected), search.hints, search.max_slots);
     int width = terminal_cols(), height = terminal_rows();
 
     while (true) {
@@ -797,7 +884,8 @@ LiveSelectResult live_select_rows(const std::string& prompt, const std::function
             width != terminal_cols() || height != terminal_rows()) {
             summary = next_summary;
             rendered = render_live_rows(frame_prompt(), next_visible, next_position, rendered.lines,
-                                        reset ? 0 : rendered.viewport.begin, summary);
+                                        reset ? 0 : rendered.viewport.begin, summary, footer_for(next_selected), search.hints,
+                                        search.max_slots);
             width = terminal_cols();
             height = terminal_rows();
         }
@@ -810,7 +898,9 @@ LiveSelectResult live_select_rows(const std::string& prompt, const std::function
     return {selected, 0};
 }
 
-std::vector<SettingRow> settings_select(const std::string& prompt, const std::vector<SettingRow>& settings) {
+std::vector<SettingRow> settings_select(const std::string& prompt, const std::vector<SettingRow>& settings,
+                                        const std::function<std::string(const std::vector<SettingRow>&, int)>& footer_fn,
+                                        const std::string& hints) {
     if (settings.empty())
         return {};
     auto checked = settings;
@@ -870,11 +960,14 @@ std::vector<SettingRow> settings_select(const std::string& prompt, const std::ve
         }
         return result;
     };
-    auto rendered = render_live_rows(prompt, rows(), current, 0, 0);
+    auto footer_for = [&] {
+        return footer_fn ? footer_fn(checked, current) : std::string{};
+    };
+    auto rendered = render_live_rows(prompt, rows(), current, 0, 0, {}, footer_for(), hints);
     int width = terminal_cols(), height = terminal_rows();
     while (true) {
         const auto key = read_picker_key(STDIN_FILENO, 120);
-        if (key == Key::Enter || key == Key::Escape)
+        if (key == Key::Escape)
             break;
         if (key == Key::Cancel) {
             checked = settings;
@@ -890,18 +983,19 @@ std::vector<SettingRow> settings_select(const std::string& prompt, const std::ve
             }
         }
         const int previous = current;
-        if (!setting.choices.empty() && (key == Key::Left || key == Key::Right || key == Key::Toggle)) {
+        const bool toggle_pressed = key == Key::Toggle || key == Key::Enter;
+        if (!setting.choices.empty() && (key == Key::Left || key == Key::Right || toggle_pressed)) {
             const auto count = static_cast<long long>(setting.choices.size());
             setting.value = (setting.value + (key == Key::Left ? count - 1 : 1)) % count;
-        } else if (key == Key::Toggle)
+        } else if (toggle_pressed)
             checked[current].enabled = !checked[current].enabled;
         if (key == Key::Up)
             current = current ? current - 1 : static_cast<int>(checked.size()) - 1;
         if (key == Key::Down)
             current = current + 1 < static_cast<int>(checked.size()) ? current + 1 : 0;
-        if (current != previous || key == Key::Toggle || key == Key::Left || key == Key::Right || width != terminal_cols() ||
+        if (current != previous || toggle_pressed || key == Key::Left || key == Key::Right || width != terminal_cols() ||
             height != terminal_rows()) {
-            rendered = render_live_rows(prompt, rows(), current, rendered.lines, rendered.viewport.begin);
+            rendered = render_live_rows(prompt, rows(), current, rendered.lines, rendered.viewport.begin, {}, footer_for(), hints);
             width = terminal_cols();
             height = terminal_rows();
         }
@@ -911,7 +1005,8 @@ std::vector<SettingRow> settings_select(const std::string& prompt, const std::ve
     return checked;
 }
 
-std::vector<bool> multi_select(const std::string& prompt, const std::vector<std::string>& options, const std::vector<bool>& selected) {
+std::vector<bool> multi_select(const std::string& prompt, const std::vector<std::string>& options, const std::vector<bool>& selected,
+                               const std::vector<std::string>& descriptions, const std::string& hints) {
     std::vector<SettingRow> settings;
     for (size_t i = 0; i < options.size(); ++i) {
         SettingRow row;
@@ -920,10 +1015,134 @@ std::vector<bool> multi_select(const std::string& prompt, const std::vector<std:
         row.enabled = i < selected.size() && selected[i];
         settings.push_back(row);
     }
-    const auto chosen = settings_select(prompt, settings);
+    std::function<std::string(const std::vector<SettingRow>&, int)> footer_fn;
+    if (!descriptions.empty()) {
+        footer_fn = [&](const std::vector<SettingRow>&, int idx) {
+            return idx >= 0 && idx < static_cast<int>(descriptions.size()) ? descriptions[static_cast<size_t>(idx)] : std::string{};
+        };
+    }
+    const auto chosen = settings_select(prompt, settings, footer_fn, hints);
     std::vector<bool> result;
     for (const auto& row : chosen)
         result.push_back(row.enabled);
+    return result;
+}
+
+EffortSliderResult effort_slider_select(const std::string& title, const std::vector<std::string>& labels,
+                                        const std::vector<std::string>& descriptions, int current_index, int default_index,
+                                        const std::string& hints) {
+    if (labels.empty())
+        return {};
+    if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))
+        return {plain_select(title, labels), false};
+
+    std::lock_guard<std::recursive_mutex> display_guard(display_mutex());
+    RawMode term;
+    if (!term.enter())
+        return {plain_select(title, labels), false};
+
+    std::cout << kDisableWrap << kHideCursor << std::flush;
+    int cursor = std::clamp(current_index >= 0 ? current_index : 0, 0, static_cast<int>(labels.size()) - 1);
+    int erase_lines = 0;
+
+    auto draw = [&] {
+        const int cols = std::max(terminal_cols() - 1, 1);
+        constexpr int kGap = 5;
+        std::vector<int> centers;
+        int total_w = 0;
+        for (size_t i = 0; i < labels.size(); ++i) {
+            if (i > 0)
+                total_w += kGap;
+            const int w = visual_width(labels[i]);
+            centers.push_back(total_w + w / 2);
+            total_w += w;
+        }
+        const int pointer = centers[static_cast<size_t>(cursor)];
+        const int header_gap = std::max(1, total_w - 6 - 7);
+        std::string left_track, right_track;
+        for (int i = 0; i < pointer; ++i)
+            left_track += "─";
+        for (int i = pointer + 1; i < total_w; ++i)
+            right_track += "─";
+
+        std::vector<std::vector<StyledTextSegment>> frame;
+        frame.push_back({{title, c(kGray)}});
+        frame.push_back({});
+        frame.push_back({{"     Faster" + std::string(static_cast<size_t>(header_gap), ' ') + "Smarter", c(kGray)}});
+        frame.push_back({{"  ", ""},
+                         {"◂  ", c(cursor > 0 ? kWhite : kGray)},
+                         {left_track, c(kBlue)},
+                         {"▲", c(kHeading), true},
+                         {right_track, c(kGray)},
+                         {"  ▸", c(cursor + 1 < static_cast<int>(labels.size()) ? kWhite : kGray)}});
+        std::vector<StyledTextSegment> label_row{{"     ", ""}};
+        for (size_t i = 0; i < labels.size(); ++i) {
+            if (i > 0)
+                label_row.push_back({std::string(static_cast<size_t>(kGap), ' '), ""});
+            const bool active = static_cast<int>(i) == cursor;
+            label_row.push_back({labels[i], c(active ? kWhite : kGray), active});
+        }
+        frame.push_back(std::move(label_row));
+        frame.push_back({});
+        std::vector<StyledTextSegment> desc_row;
+        const std::string desc =
+            cursor < static_cast<int>(descriptions.size()) ? descriptions[static_cast<size_t>(cursor)] : std::string{};
+        if (!desc.empty())
+            desc_row.push_back({"  " + desc, c(kLightGray)});
+        if (cursor == current_index)
+            desc_row.push_back({"  (current)", c(kWarn)});
+        if (cursor == default_index)
+            desc_row.push_back({"  (default)", c(kGray)});
+        if (!desc_row.empty())
+            frame.push_back(std::move(desc_row));
+        if (!hints.empty()) {
+            frame.push_back({});
+            frame.push_back({{"  " + hints, c(kGray)}});
+        }
+
+        std::ostringstream out;
+        if (erase_lines > 0)
+            out << "\033[" << erase_lines << "A";
+        for (const auto& segs : frame) {
+            out << "\033[2K\r";
+            render_styled_line(segs, cols, out);
+            out << "\n";
+        }
+        out << "\033[J";
+        std::cout << out.str() << std::flush;
+        erase_lines = static_cast<int>(frame.size());
+    };
+
+    draw();
+    int width = terminal_cols(), height = terminal_rows();
+    EffortSliderResult result;
+    while (true) {
+        const auto key = read_live_key(STDIN_FILENO, 120);
+        if (key == LiveKey::Cancel) {
+            result = {-1, false};
+            break;
+        }
+        if (key == LiveKey::Enter) {
+            result = {cursor, false};
+            break;
+        }
+        if (key == LiveKey::Default) {
+            result = {cursor, true};
+            break;
+        }
+        const int previous = cursor;
+        if (key == LiveKey::Left && cursor > 0)
+            --cursor;
+        if (key == LiveKey::Right && cursor + 1 < static_cast<int>(labels.size()))
+            ++cursor;
+        if (cursor != previous || width != terminal_cols() || height != terminal_rows()) {
+            draw();
+            width = terminal_cols();
+            height = terminal_rows();
+        }
+    }
+    clear_selector(erase_lines);
+    std::cout << std::flush;
     return result;
 }
 

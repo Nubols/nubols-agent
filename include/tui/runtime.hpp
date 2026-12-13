@@ -17,6 +17,7 @@ struct Connection {
 inline std::map<std::string, Connection> runtime_connections;
 inline std::string active = "local";
 inline std::string disconnect;
+inline bool keep_active = false;
 inline std::string selected_chat;
 
 void connect_runtime(nebula::client::Endpoint endpoint);

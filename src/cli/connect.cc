@@ -424,6 +424,8 @@ int Terminal::run() {
         }
         auto next = std::exchange(tui::next_connection, {});
         auto drop = std::exchange(tui::disconnect, {});
+        const bool keep = std::exchange(tui::keep_active, false);
+        const auto previous = tui::active;
         start = {};
         try {
             if (tui::runtime_connections.count(next)) {
@@ -434,6 +436,8 @@ int Terminal::run() {
                 char* args[] = {nullptr, nullptr, next.data()};
                 open_remote(3, args);
             }
+            if (keep && tui::runtime_connections.count(previous))
+                tui::active = previous;
             if (!drop.empty()) {
                 tui::runtime_connections.erase(drop);
                 tunnels.erase(drop);

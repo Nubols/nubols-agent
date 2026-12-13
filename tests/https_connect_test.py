@@ -104,7 +104,7 @@ async def test(root):
                 if switch:
                     await wait('> ')
                     os.write(fd, b'/connect localhost\r')
-                    await wait('Switch runtime')
+                    await wait('Connections')
                     os.write(fd, b'\r')
                 if destination == 'cloud':
                     await wait('ABCD-EFGH')
@@ -133,7 +133,7 @@ async def test(root):
                     os.write(fd, b'\r')
                     await wait(address + ':' + str(remote), '\r> ')
                     os.write(fd, b'/connect localhost\r')
-                    await wait('disconnect selected')
+                    await wait('Ctrl+D toggle connection')
                     os.write(fd, b'\x04')
                     await wait('\r> ')
                 os.write(fd, b'/exit\r')

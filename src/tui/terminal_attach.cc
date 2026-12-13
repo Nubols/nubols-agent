@@ -81,8 +81,11 @@ void list(const std::string& chat) {
     }
     for (const auto& terminal : items) {
         const auto command = terminal.value("command", "");
-        std::cout << "  " << c(kWhite) << terminal.value("name", "") << c(kReset) << "  " << c(kGray)
-                  << (terminal.contains("exit_code") ? "exited " + exit_text(terminal) : std::string("running"))
+        const bool exited = terminal.contains("exit_code");
+        const int code = exited ? terminal.value("exit_code", -1) : 0;
+        const char* state_color = !exited ? kBlue : (code == 0 ? kSuccess : kOff);
+        std::cout << "  " << c(kWhite) << terminal.value("name", "") << c(kReset) << "  " << c(state_color)
+                  << (exited ? "exited " + exit_text(terminal) : std::string("running")) << c(kGray)
                   << (terminal.value("interactive", true) ? "" : " · read-only") << (command.empty() ? " · shell" : " · " + command)
                   << c(kReset) << "\n";
     }
