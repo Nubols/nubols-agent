@@ -1,5 +1,6 @@
 #include "remote/antigravity_source.hpp"
 
+#include "config/mcp.hpp"
 #include "platform/process.hpp"
 #include "runtime/execution/run_context.hpp"
 #include "runtime/paths.hpp"
@@ -486,6 +487,7 @@ struct WarmSession {
     std::unique_ptr<AcpProcess> proc;
     std::string executable;
     std::string cwd;
+    std::string mcp_fingerprint;
     std::string session_id;
     std::string current_model;
     std::string thinking_config_id;
@@ -494,10 +496,52 @@ struct WarmSession {
     std::mutex turn_mutex;
 };
 
+json build_acp_mcp_servers(const std::string& cwd, const std::optional<Session>& session) {
+    json servers = json::array();
+    init_mcp_catalog(cwd);
+    const auto catalog = mcp_catalog(cwd);
+    for (const auto& [name, entry] : catalog) {
+        if (session && session->selected_mcps) {
+            const auto& sel = *session->selected_mcps;
+            if (std::find(sel.begin(), sel.end(), name) == sel.end())
+                continue;
+        } else if (entry.excluded_by_default) {
+            continue;
+        }
+        const auto& cfg = entry.config;
+        if (!cfg.is_object())
+            continue;
+        if (cfg.contains("command") && cfg["command"].is_array() && !cfg["command"].empty() && cfg["command"][0].is_string()) {
+            json args = json::array();
+            for (size_t i = 1; i < cfg["command"].size(); ++i)
+                if (cfg["command"][i].is_string())
+                    args.push_back(cfg["command"][i]);
+            json env_list = json::array();
+            if (cfg.contains("env") && cfg["env"].is_object()) {
+                for (const auto& [k, v] : cfg["env"].items())
+                    if (v.is_string())
+                        env_list.push_back({{"name", k}, {"value", v}});
+            }
+            servers.push_back(
+                {{"name", name}, {"command", cfg["command"][0]}, {"args", std::move(args)}, {"env", std::move(env_list)}});
+        } else if (cfg.contains("url") && cfg["url"].is_string() && !cfg["url"].get<std::string>().empty()) {
+            json header_list = json::array();
+            if (cfg.contains("headers") && cfg["headers"].is_object()) {
+                for (const auto& [k, v] : cfg["headers"].items())
+                    if (v.is_string())
+                        header_list.push_back({{"name", k}, {"value", v}});
+            }
+            servers.push_back({{"type", "http"}, {"name", name}, {"url", cfg["url"]}, {"headers", std::move(header_list)}});
+        }
+    }
+    return servers;
+}
+
 std::mutex sessions_mutex;
 std::map<std::string, std::shared_ptr<WarmSession>> warm_sessions;
 
-std::shared_ptr<WarmSession> get_warm_session(const std::string& key, const std::string& exe, const std::string& cwd) {
+std::shared_ptr<WarmSession> get_warm_session(const std::string& key, const std::string& exe, const std::string& cwd,
+                                              const std::string& mcp_fingerprint) {
     const std::lock_guard lock(sessions_mutex);
     const auto now = std::chrono::steady_clock::now();
     for (auto it = warm_sessions.begin(); it != warm_sessions.end();) {
@@ -507,7 +551,8 @@ std::shared_ptr<WarmSession> get_warm_session(const std::string& key, const std:
             ++it;
     }
     auto it = warm_sessions.find(key);
-    if (it != warm_sessions.end() && it->second->executable == exe && it->second->cwd == cwd && !it->second->proc->ended()) {
+    if (it != warm_sessions.end() && it->second->executable == exe && it->second->cwd == cwd &&
+        it->second->mcp_fingerprint == mcp_fingerprint && !it->second->proc->ended()) {
         it->second->last_used = now;
         return it->second;
     }
@@ -522,6 +567,7 @@ std::shared_ptr<WarmSession> get_warm_session(const std::string& key, const std:
     entry->proc = std::make_unique<AcpProcess>();
     entry->executable = exe;
     entry->cwd = cwd;
+    entry->mcp_fingerprint = mcp_fingerprint;
     entry->last_used = now;
     warm_sessions[key] = entry;
     return entry;
@@ -616,14 +662,17 @@ private:
             chat_key_ = "__default__";
         std::string cwd = nebula::runtime::workspace_root();
         std::string effort = request_.value("reasoning_effort", "");
-        if (const auto session = SessionManager::instance().get(chat_key_)) {
+        const auto session = SessionManager::instance().get(chat_key_);
+        if (session) {
             if (!session->cwd.empty())
                 cwd = session->cwd;
             if (effort.empty())
                 effort = session->effective_reasoning_effort();
         }
+        const json mcp_servers = build_acp_mcp_servers(cwd, session);
+        const std::string mcp_fingerprint = mcp_servers.dump();
 
-        warm_ = get_warm_session(chat_key_, exe, cwd);
+        warm_ = get_warm_session(chat_key_, exe, cwd, mcp_fingerprint);
         lock_ = std::unique_lock<std::mutex>(warm_->turn_mutex);
         bool fresh_session = false;
         if (warm_->session_id.empty()) {
@@ -647,7 +696,7 @@ private:
             }
             err = nullptr;
             const auto created =
-                rpc_call(*warm_->proc, "session/new", {{"cwd", cwd}, {"mcpServers", json::array()}}, kStartupLimit, stop_flag_, &err);
+                rpc_call(*warm_->proc, "session/new", {{"cwd", cwd}, {"mcpServers", mcp_servers}}, kStartupLimit, stop_flag_, &err);
             if (!created || !created->contains("sessionId") || !(*created)["sessionId"].is_string()) {
                 drop_warm_session(chat_key_);
                 pending_.push_back(Event::error_event(is_auth_error(err) ? "Sign in with /auth antigravity first."
@@ -792,6 +841,60 @@ private:
                         return Event::thinking_event(text);
                 } else if (kind == "usage_update" && update.contains("usage") && update["usage"].is_object()) {
                     return Event::usage_event(update["usage"]);
+                } else if (kind == "tool_call") {
+                    const std::string call_id = update.value("toolCallId", "");
+                    const std::string title = update.value("title", "");
+                    const std::string tool_kind = update.value("kind", "");
+                    const std::string tool_name = tool_kind == "execute" ? "bash"
+                                                  : !title.empty()       ? title
+                                                  : !tool_kind.empty()   ? tool_kind
+                                                                         : "tool";
+                    json args = update.contains("rawInput") && update["rawInput"].is_object() ? update["rawInput"] : json::object();
+                    if (tool_name == "bash" && !args.contains("cmd")) {
+                        if (args.contains("CommandLine") && args["CommandLine"].is_string())
+                            args["cmd"] = args["CommandLine"];
+                        else if (args.contains("command") && args["command"].is_string())
+                            args["cmd"] = args["command"];
+                        else if (!title.empty())
+                            args["cmd"] = title;
+                    }
+                    if (!call_id.empty())
+                        active_tools_[call_id] = {tool_name, args};
+                    return Event::external_tool_call(tool_name, args, call_id);
+                } else if (kind == "tool_call_update") {
+                    const std::string status = update.value("status", "");
+                    if (status == "completed" || status == "failed") {
+                        const std::string call_id = update.value("toolCallId", "");
+                        std::string tool_name = update.value("title", "tool");
+                        json args = json::object();
+                        if (const auto it = active_tools_.find(call_id); it != active_tools_.end()) {
+                            tool_name = it->second.first;
+                            args = it->second.second;
+                            active_tools_.erase(it);
+                        }
+                        json result = json::object();
+                        if (status == "failed")
+                            result["error"] = "failed";
+                        else
+                            result["ok"] = true;
+                        if (tool_name == "bash")
+                            result["exit_code"] = status == "failed" ? 1 : 0;
+                        std::string output;
+                        if (update.contains("content") && update["content"].is_array()) {
+                            for (const auto& item : update["content"]) {
+                                if (item.is_object() && item.contains("content") && item["content"].is_object() &&
+                                    item["content"].contains("text") && item["content"]["text"].is_string())
+                                    output += item["content"]["text"].get<std::string>();
+                                else if (item.is_object() && item.contains("text") && item["text"].is_string())
+                                    output += item["text"].get<std::string>();
+                            }
+                        } else if (update.contains("rawOutput") && update["rawOutput"].is_string()) {
+                            output = update["rawOutput"].get<std::string>();
+                        }
+                        if (!output.empty())
+                            result["output"] = output;
+                        return Event::external_tool_result(tool_name, args, result, call_id);
+                    }
                 }
             }
         }
@@ -808,6 +911,7 @@ private:
     bool finished_ = false;
     bool cancelled_ = false;
     std::chrono::steady_clock::time_point last_activity_{};
+    std::map<std::string, std::pair<std::string, json>> active_tools_;
     std::deque<Event> pending_;
 };
 } // namespace

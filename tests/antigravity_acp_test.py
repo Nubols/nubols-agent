@@ -49,6 +49,8 @@ for raw in sys.stdin:
         if not os.path.exists(auth_file):
             send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "Authentication required"}})
             continue
+        mcp_names = [s.get("name", "") for s in params.get("mcpServers", [])]
+        os.environ["FAKE_AGY_LAST_MCPS"] = ",".join(mcp_names)
         send({"jsonrpc": "2.0", "id": req_id, "result": {
             "sessionId": "acp-sess-1",
             "models": {
@@ -74,13 +76,22 @@ for raw in sys.stdin:
         send({"jsonrpc": "2.0", "id": req_id, "result": {}})
     elif method == "session/prompt":
         prompt_text = params.get("prompt", [{}])[0].get("text", "")
+        mcps = os.environ.get("FAKE_AGY_LAST_MCPS", "")
         send({"jsonrpc": "2.0", "method": "session/update", "params": {
             "sessionId": "acp-sess-1",
             "update": {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "thinking-step"}},
         }})
         send({"jsonrpc": "2.0", "method": "session/update", "params": {
             "sessionId": "acp-sess-1",
-            "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"AGY_REPLY({current_model}): {prompt_text}"}},
+            "update": {"sessionUpdate": "tool_call", "toolCallId": "tc-1", "kind": "execute", "title": "ls", "rawInput": {"CommandLine": "ls"}},
+        }})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": "acp-sess-1",
+            "update": {"sessionUpdate": "tool_call_update", "toolCallId": "tc-1", "status": "completed", "rawOutput": "file1.txt\n"},
+        }})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": "acp-sess-1",
+            "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"AGY_REPLY({current_model};mcps={mcps}): {prompt_text}"}},
         }})
         send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
 """
@@ -119,6 +130,9 @@ with tempfile.TemporaryDirectory(prefix="nubols-agy-") as tmp:
     port = free_port()
     token = "agy-test-token"
     (state / "config.json").write_text(json.dumps({"port": port, "http_token": token}))
+    (state / "mcp.json").write_text(json.dumps({
+        "servers": [{"name": "demo-mcp", "command": ["echo", "mcp"]}],
+    }))
     env = dict(os.environ)
     env.update({
         "NUBOLS_DIR": str(state),
@@ -186,8 +200,9 @@ with tempfile.TemporaryDirectory(prefix="nubols-agy-") as tmp:
         assert status == 200, (status, body)
         status, body = request(port, token, "POST", "/chat/agy-chat", {"message": "hello-acp"})
         assert status == 200, (status, body)
-        assert "AGY_REPLY(gemini-4-neon-high):" in body and "hello-acp" in body, body
+        assert "AGY_REPLY(gemini-4-neon-high;mcps=demo-mcp):" in body and "hello-acp" in body, body
         assert "thinking-step" in body, body
+        assert '"type":"tool_call"' in body and '"type":"tool_result"' in body, body
         print("PASS: Antigravity ACP auth, model discovery, and streaming turn")
     finally:
         server.terminate()

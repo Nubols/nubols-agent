@@ -659,6 +659,23 @@ TurnResult run_turn(TurnRequest turn) {
                     cbs.on_tool_start(ev->tool_name);
                 break;
 
+            case EventType::ExternalToolCall:
+                saw_provider_output = true;
+                RunRegistry::instance().set_status(run_id, "running_tools");
+                if (cbs.on_tool_call_event)
+                    cbs.on_tool_call_event({ev->tool_name, ev->tool_id, "", ev->tool_args, json::object()});
+                else if (cbs.on_tool_call)
+                    cbs.on_tool_call(ev->tool_name, ev->tool_args);
+                break;
+
+            case EventType::ExternalToolResult:
+                saw_provider_output = true;
+                if (cbs.on_tool_result_event)
+                    cbs.on_tool_result_event({ev->tool_name, ev->tool_id, "", ev->tool_args, ev->protocol_data});
+                else if (cbs.on_tool_result)
+                    cbs.on_tool_result(ev->tool_name, ev->protocol_data);
+                break;
+
             case EventType::ToolCall:
                 saw_provider_output = true;
                 RunRegistry::instance().set_status(run_id, "thinking");
