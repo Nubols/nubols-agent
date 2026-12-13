@@ -4,6 +4,7 @@
 #include "remote/codex_stream_parser.hpp"
 #include "remote/provider_headers.hpp"
 #include "remote/responses_source.hpp"
+#include "remote/stream_transfer.hpp"
 #include "remote/tool_protocol.hpp"
 #include "runtime/execution/run_context.hpp"
 #include "runtime/input_images.hpp"
@@ -291,7 +292,7 @@ public:
                 });
             curl_easy_setopt(curl, CURLOPT_XFERINFODATA, this);
 
-            CURLcode rc = curl_easy_perform(curl);
+            CURLcode rc = remote::perform_stream(curl, stop_flag);
             long status = 0;
             curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
             long retry_after_seconds = 0;

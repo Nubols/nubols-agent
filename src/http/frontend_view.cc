@@ -148,8 +148,6 @@ json frontend_chat_json(const std::string& chat, const std::string& profile, boo
     }
 
     std::string model = explanation.model.value.empty() ? config_get_model() : explanation.model.value;
-    if (agent && agent->model)
-        model = *agent->model;
     const std::string effort =
         explanation.reasoning_effort.value.empty() ? config.value("reasoning_effort", "medium") : explanation.reasoning_effort.value;
     const std::string chosen_effort = chat.empty() ? "" : load_session_runtime(chat).value("reasoning_effort", "");

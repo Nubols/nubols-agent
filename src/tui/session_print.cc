@@ -54,6 +54,8 @@ void print_session_info(const json& info) {
     std::cout << "   ";
     if (info.at("saved").get<bool>()) {
         std::cout << sep << "Chat " << rs << info.at("title").get<std::string>();
+        if (info.at("model") != "")
+            std::cout << sep << "  ·  " << rs << info.at("model_title").get<std::string>();
         if (info.at("kind") == "subagent") {
             std::cout << sep << "  ·  " << rs << "subagent";
             if (const std::string parent = info.at("parent_chat"); !parent.empty())

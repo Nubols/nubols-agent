@@ -364,7 +364,11 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         stop_started.clear()
         send('STOP_RUN\r'); until(stop_started.is_set, pump)
         stopped = output().count('[Stopped')
+        # The provider sends no more bytes for three seconds. Cancellation
+        # must not wait for another chunk or curl's idle progress callback.
+        cancelled_at = time.monotonic()
         send(b'\x03'); until(lambda: output().count('[Stopped') > stopped, pump)
+        assert time.monotonic() - cancelled_at < .6, 'slow partial-save acknowledgement'
         until(idle, pump)
         stopped_lines = terminal_lines(output())
         marker = max(i for i, line in enumerate(stopped_lines) if line == '[Stopped - partial response saved]')

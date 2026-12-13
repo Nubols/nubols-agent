@@ -346,8 +346,10 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         assert (state / 'agents' / 'default.md').read_text() == default_before, 'a chat pick keeps the default model'
 
         # Ctrl+D saves the default and keeps the picker open with the cursor on it.
-        open_model_picker()
-        begin = len(output); send('\x1b[B\x1b[B\x04')
+        begin = open_model_picker()
+        picker = ANSI.sub('', output[begin:].decode()).replace('\r', '')
+        assert re.search(r'❯ ?First Test Model .*\[Current\]', picker), picker
+        begin = len(output); send('\x1b[B\x04')
         wait(lambda: 'model: opencode-go/kimi-second' in (state / 'agents' / 'default.md').read_text())
         def default_repainted():
             frames = ANSI.sub('', output[begin:].decode(errors='replace')).replace('\r', '')

@@ -3,6 +3,7 @@
 #include "remote/event_source.hpp"
 #include "remote/provider_error.hpp"
 #include "remote/provider_headers.hpp"
+#include "remote/stream_transfer.hpp"
 #include "remote/tool_protocol.hpp"
 #include "runtime/execution/run_context.hpp"
 #include "runtime/input_images.hpp"
@@ -472,7 +473,7 @@ public:
                     return len;
                 });
 
-            CURLcode res = curl_easy_perform(curl);
+            CURLcode res = remote::perform_stream(curl, stop_flag);
             long retry_after_seconds = 0;
 #if LIBCURL_VERSION_NUM >= 0x074200
             curl_easy_getinfo(curl, CURLINFO_RETRY_AFTER, &retry_after_seconds);
