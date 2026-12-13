@@ -378,6 +378,39 @@ void Terminal::on_bytes(const char* data, std::size_t size) {
         observer(data, size);
 }
 
+void Terminal::begin_wait() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ++waiters_;
+}
+
+void Terminal::end_wait() {
+    bool announce = false;
+    std::string chat;
+    int code = -1;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (waiters_ > 0)
+            --waiters_;
+        if (waiters_ == 0 && !running_ && visible_ && notify_ && !reported_.load()) {
+            announce = true;
+            chat = chat_;
+            code = exit_code_;
+        }
+    }
+    if (announce)
+        post_finish_notice(chat, code);
+}
+
+void Terminal::post_finish_notice(const std::string& chat, int exit_code) {
+    post_session_notice(chat, {{"role", "event"},
+                               {"event", "terminal"},
+                               {"source", notice_key()},
+                               {"terminal", name()},
+                               {"exit_code", exit_code},
+                               {"ok", exit_code == 0},
+                               {"content", notice_text()}});
+}
+
 void Terminal::finished(int exit_code) {
     bool announce = false, listed = false;
     std::string chat, terminal_name;
@@ -387,7 +420,7 @@ void Terminal::finished(int exit_code) {
         running_ = false;
         exit_code_ = exit_code;
         ended_ = Clock::now();
-        announce = visible_ && notify_ && !reported_.load();
+        announce = visible_ && notify_ && !reported_.load() && waiters_ == 0;
         listed = visible_;
         chat = chat_;
         terminal_name = name_;
@@ -400,13 +433,7 @@ void Terminal::finished(int exit_code) {
     }
     if (!announce)
         return;
-    post_session_notice(chat, {{"role", "event"},
-                               {"event", "terminal"},
-                               {"source", notice_key()},
-                               {"terminal", name()},
-                               {"exit_code", exit_code},
-                               {"ok", exit_code == 0},
-                               {"content", notice_text()}});
+    post_finish_notice(chat, exit_code);
 }
 
 std::string Terminal::notice_key() const {

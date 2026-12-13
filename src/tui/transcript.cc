@@ -546,8 +546,12 @@ void render_event_output(const std::string& text) {
 
 void render_tool_call_pending(const std::string& name, const json& args, const std::string& status) {
     render_tool_header(name, args, status.empty() ? 0 : linenoiseDisplayWidth(status.data(), status.size()) + 3);
-    if (!status.empty())
-        std::cout << c(kGray) << " · " << status << c(kReset);
+    if (!status.empty()) {
+        const char* status_color = status == "Awaiting permission" ? kWarn
+                                   : status == "Cancelling"        ? kStop
+                                                                   : kBlue;
+        std::cout << c(kGray) << " · " << c(status_color) << status << c(kReset);
+    }
     std::cout << std::flush;
 }
 
@@ -585,8 +589,14 @@ void render_tool_call_result(const std::string& name, const json& args, const js
                                                      : "Exit " + std::to_string(exit_code_of(result, -1));
     }
     render_tool_header(name, args, summary.empty() ? 0 : linenoiseDisplayWidth(summary.data(), summary.size()) + 3);
-    if (!summary.empty())
-        std::cout << c(kGray) << " · " << summary << c(kReset);
+    if (!summary.empty()) {
+        const bool non_zero_exit = name == "bash" && result.contains("exit_code") && exit_code_of(result, 0) != 0;
+        const char* summary_color = (!success || result.value("timed_out", false) || non_zero_exit) ? kOff
+                                    : result.value("cancelled", false)                              ? kStop
+                                    : (name == "bash" && result.value("running", false))            ? kBlue
+                                                                                                    : kSuccess;
+        std::cout << c(kGray) << " · " << c(summary_color) << summary << c(kReset);
+    }
     std::cout << "\n" << approval_context;
     if (!compact) {
         // Exit status is already on the header, so the preview needs no extra row.

@@ -55,15 +55,15 @@ else:
             raise AssertionError(data[-500:])
         try:
             if expected == 0:
-                prompt = f'tester@box:{project}> '.encode()
-                until(prompt)
+                prompt = f'tester@box:{project}'.encode()
+                until(prompt, b'> ')
                 os.write(master, b'!touch proof && echo proof$((1+2))\r')
                 until(b'proof3', prompt)
                 assert (project / 'proof').exists()
                 os.write(master, b'/cwd ..\r')
-                until(f'tester@box:{remote}> '.encode())
+                until(f'tester@box:{remote}'.encode(), b'> ')
                 os.write(master, b'!touch moved && echo moved$((2+3))\r')
-                until(b'moved5', f'tester@box:{remote}> '.encode())
+                until(b'moved5', f'tester@box:{remote}'.encode())
                 assert (remote / 'moved').exists()
                 os.write(master, b'/exit\r')
             elif missing:

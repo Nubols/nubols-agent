@@ -295,10 +295,10 @@ static std::vector<bool> checked_state(const std::vector<std::string>& names, co
 }
 
 static std::string spinner_frame() {
-    static const std::vector<std::string> frames = {"✵", "✴", "✸", "✹", "✸", "✴"};
+    static const std::vector<std::string> frames = {"|", "/", "-", "\\"};
     using namespace std::chrono;
     auto ms = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
-    return frames[static_cast<size_t>((ms / 260) % frames.size())];
+    return frames[static_cast<size_t>((ms / 150) % frames.size())];
 }
 
 static std::string animated_ellipsis() {

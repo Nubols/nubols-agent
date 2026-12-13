@@ -138,6 +138,24 @@ public:
     // The exit reached the agent: true for the first caller only. Later
     // notices for it are not sent.
     bool claim_report();
+    // Suppresses finish notices while a tool call is actively waiting for and
+    // about to read this terminal; if it exits and is not claimed before the
+    // guard ends, the notice is posted on release.
+    class WaitGuard {
+    public:
+        explicit WaitGuard(Terminal& terminal)
+            : terminal_(terminal) {
+            terminal_.begin_wait();
+        }
+        ~WaitGuard() {
+            terminal_.end_wait();
+        }
+        WaitGuard(const WaitGuard&) = delete;
+        WaitGuard& operator=(const WaitGuard&) = delete;
+
+    private:
+        Terminal& terminal_;
+    };
     bool notify() const {
         return notify_;
     }
@@ -149,6 +167,9 @@ private:
     friend struct TerminalAccess;
     Terminal(long serial, const TerminalSpec& spec, bool interactive);
     void on_bytes(const char* data, std::size_t size);
+    void begin_wait();
+    void end_wait();
+    void post_finish_notice(const std::string& chat, int exit_code);
     void finished(int exit_code);
     void run_pty();
     void run_command();
@@ -171,6 +192,7 @@ private:
     std::string name_, chat_;
     bool visible_ = false; // listed as a terminal (false while a bash command still runs in the foreground)
     bool running_ = true;
+    int waiters_ = 0;
     int exit_code_ = -1;
     Clock::time_point started_ = Clock::now(), ended_{}, last_output_ = Clock::now();
     std::string raw_;           // recent raw bytes for replay

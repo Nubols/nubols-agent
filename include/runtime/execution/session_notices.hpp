@@ -27,6 +27,7 @@ std::vector<json> take_session_notices(const std::string& chat);
 std::optional<json> claim_session_notice(const std::string& key);
 // The outcome reached the agent another way: never deliver this key.
 void settle_session_notice(const std::string& key);
+bool is_session_notice_settled(const std::string& key);
 void rename_session_notices(const std::string& from, const std::string& to);
 void drop_session_notices(const std::string& chat);
 // Called (outside the notice lock) with each key once it is delivered or

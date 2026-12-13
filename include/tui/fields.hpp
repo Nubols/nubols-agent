@@ -71,4 +71,18 @@ inline void print_status(const std::string& label, const std::string& value, con
         fields.push_back(colored_field(detail, kGray));
     print_fields(label, fields, 0);
 }
+inline std::string format_duration(long long total_seconds) {
+    if (total_seconds < 0)
+        total_seconds = 0;
+    const long long hours = total_seconds / 3600;
+    const long long minutes = (total_seconds % 3600) / 60;
+    const long long secs = total_seconds % 60;
+    std::string out;
+    if (hours > 0)
+        out += std::to_string(hours) + "h ";
+    if (hours > 0 || minutes > 0)
+        out += std::to_string(minutes) + "m ";
+    out += std::to_string(secs) + "s";
+    return out;
+}
 } // namespace tui

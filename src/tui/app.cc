@@ -171,10 +171,35 @@ static void setup_line_editor() {
     linenoiseSetFreeHintsCallback(free);
 }
 
+static size_t linenoise_rendered_rows(const std::string& text) {
+    winsize size{};
+    ioctl(STDOUT_FILENO, TIOCGWINSZ, &size);
+    const size_t cols = std::max<size_t>(1, size.ws_col ? static_cast<size_t>(size.ws_col) : 80);
+    size_t rows = 0;
+    size_t pos = 0;
+    bool first = true;
+    while (pos <= text.size()) {
+        const size_t nl = text.find('\n', pos);
+        const std::string line = nl == std::string::npos ? text.substr(pos) : text.substr(pos, nl - pos);
+        const size_t width = (first ? 2 : 0) + linenoiseDisplayWidth(line.data(), line.size());
+        rows += width == 0 ? 1 : (width + cols - 1) / cols;
+        first = false;
+        if (nl == std::string::npos)
+            break;
+        pos = nl + 1;
+    }
+    return std::max<size_t>(1, rows);
+}
+
 static bool read_tui_input(std::string& input, bool& gap_ready, const std::string& mode) {
     tui::set_prompt_mode(mode);
-    if (!gap_ready)
-        std::cout << "\r\n" << std::flush;
+    const bool has_header = !tui::conversation_screen_enabled() && !tui::prompt_header().empty();
+    if (!gap_ready) {
+        std::cout << "\r\n";
+        if (has_header)
+            std::cout << tui::prompt_header() << "\r\n";
+        std::cout << std::flush;
+    }
     gap_ready = true;
     const std::string marker = tui::prompt_marker();
     tui::take_background_lines_printed();
@@ -184,6 +209,8 @@ static bool read_tui_input(std::string& input, bool& gap_ready, const std::strin
         // unfinished line comes back at the next prompt.
         if (!tui::conversation_screen_enabled())
             linenoiseSetInitialText(linenoiseInterruptedDraft());
+        if (has_header && isatty(STDOUT_FILENO))
+            std::cout << "\r\033[2K\033[1A\r\033[2K\033[J" << std::flush;
         input.clear();
         // The blank row stays above the cleared composer row, where the
         // cursor waits: what runs next writes there without another gap,
@@ -198,8 +225,16 @@ static bool read_tui_input(std::string& input, bool& gap_ready, const std::strin
     if (input.empty())
         return true;
     gap_ready = false;
-    if (tui::conversation_screen_enabled())
-        std::cout << tui::prompt_marker() << tui::c(tui::kUser) << nebula::util::without_attached_files(input) << tui::c(tui::kReset);
+    const std::string visible_input = nebula::util::without_attached_files(input);
+    if (tui::conversation_screen_enabled()) {
+        std::cout << tui::prompt_marker() << tui::c(tui::kUser) << visible_input << tui::c(tui::kReset);
+    } else if (has_header && isatty(STDOUT_FILENO)) {
+        const size_t up = linenoise_rendered_rows(visible_input);
+        std::cout << "\r\033[2K";
+        for (size_t i = 0; i < up; ++i)
+            std::cout << "\033[1A\r\033[2K";
+        std::cout << "\033[J" << tui::prompt_marker() << tui::c(tui::kUser) << visible_input << tui::c(tui::kReset);
+    }
 
     tui::add_recall(input);
     std::cout << "\n" << std::flush;
@@ -382,13 +417,12 @@ static void open_first_chat(AppState& app, const tui::Options& options) {
 static bool step(AppState& app) {
     apply_ready_chat_titles(app);
     const auto info = tui::chat_info(app.chat_name, "session");
-    if (!app.remote.empty()) {
-        auto cwd = info.at("cwd").get<std::string>();
-        for (auto& ch : cwd)
-            if (static_cast<unsigned char>(ch) < 32 || ch == 127)
-                ch = '?';
-        tui::remote_prompt = app.remote + ":" + cwd;
-    }
+    const std::string header_agent = !info.value("default_profile", true) && info.contains("agent") && info["agent"].is_string()
+                                         ? info["agent"].get<std::string>()
+                                         : "";
+    const std::string header_model = info.value("model", "").empty() ? "" : info.value("model_title", "");
+    const std::string header_effort = header_model.empty() ? "" : info.value("reasoning_effort", "");
+    tui::set_prompt_header(app.remote, info.value("cwd", ""), header_agent, header_model, header_effort);
     tui::set_conversation_screen(info.at("conversation_screen"));
     // Any running chat (including a child) uses the same live composer.
     if (const auto run = tui::running(app.chat_name)) {

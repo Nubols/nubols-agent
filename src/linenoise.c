@@ -227,8 +227,12 @@ int linenoiseQueryCursorRow(int timeout_ms) {
 static linenoiseOutputCallback* outputCallback = NULL;
 static linenoisePageCallback* pageCallback = NULL;
 static linenoiseWheelCallback* wheelCallback = NULL;
+static linenoiseMouseCallback* mouseCallback = NULL;
 void linenoiseSetWheelCallback(linenoiseWheelCallback* callback) {
     wheelCallback = callback;
+}
+void linenoiseSetMouseCallback(linenoiseMouseCallback* callback) {
+    mouseCallback = callback;
 }
 void linenoiseSetPageCallback(linenoisePageCallback* callback) {
     pageCallback = callback;
@@ -2106,9 +2110,12 @@ char* linenoiseEditFeed(struct linenoiseState* l) {
                 }
                 report[used] = '\0';
                 unsigned int button, x, y;
-                if (complete && wheelCallback && sscanf(report, "%u;%u;%u", &button, &x, &y) == 3 && (button & 64) &&
-                    !(button & 128) && (button & 3) < 2)
-                    wheelCallback((button & 1) ? 1 : -1);
+                if (sscanf(report, "%u;%u;%u", &button, &x, &y) == 3) {
+                    if (complete && wheelCallback && (button & 64) && !(button & 128) && (button & 3) < 2)
+                        wheelCallback((button & 1) ? 1 : -1);
+                    else if (mouseCallback)
+                        mouseCallback((int)button, (int)x, (int)y, complete);
+                }
             } else if (seq[1] == 'M') {
                 /* Legacy X10 mouse encoding, used by older terminals. */
                 char report[3];

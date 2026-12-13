@@ -126,6 +126,11 @@ void settle_session_notice(const std::string& key) {
     announce(newly);
 }
 
+bool is_session_notice_settled(const std::string& key) {
+    std::lock_guard<std::mutex> lock(mutex);
+    return settled.count(key) > 0;
+}
+
 void set_session_notice_settled_listener(std::function<void(const std::string& key)> listener) {
     std::lock_guard<std::mutex> lock(mutex);
     settled_listener() = std::move(listener);

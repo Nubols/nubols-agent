@@ -91,7 +91,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-continue-") as temp:
         assert b"A\x1b[J" not in toggle_output, "Q paints before clearing the unused tail"
         assert "outside" in app.text() and "directory unknown" in app.text()
         app.send("\x11");time.sleep(.2);app.send("\r");app.wait("ANSWER_recent-local")
-        assert "Chat recent local  ·  Model Chosen-Model  ·  Effort Low" in app.text(), app.text()
+        assert "Chat recent local" in app.text() and "· Chosen-Model · Low" in app.text(), app.text()
         assert "Agent Default" not in app.text() and "Security Default" not in app.text()
         app.send("/cwd\r");app.wait("Directory "+str(nested))
         begin = len(app.raw); app.send("/chats recent local\r")
@@ -130,13 +130,14 @@ with tempfile.TemporaryDirectory(prefix="nubols-continue-") as temp:
         assert b"child one" in app.raw[begin:] and b"child two" in app.raw[begin:]
         app.send("\x03");time.sleep(.1)
         # Change chat twice. The second visit must use the chat's own model.
-        for query, label in [("old local", "Chat old local  ·  Model Mock-Model  ·  Effort Medium  ·  Agent reviewer  ·  Security Sandbox"),
-                             ("recent local", "Chat recent local  ·  Model Chosen-Model  ·  Effort Low")]:
+        for query, chat_label, prompt_label in [("old local", "Chat old local  ·  Security Sandbox", "· reviewer · Mock-Model · Medium"),
+                                                ("recent local", "Chat recent local", "· Chosen-Model · Low")]:
             app.raw.clear()
             app.send("/chats " + query + "\r")
             app.wait("Search: " + query)
             app.send("\r")
-            app.wait(label)
+            app.wait(chat_label)
+            app.wait(prompt_label)
         app.send("/exit\r");app.proc.wait(timeout=5)
     finally:app.close()
     assert (state / "chats/legacy.json").read_bytes()==legacy_before

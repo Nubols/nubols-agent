@@ -396,6 +396,8 @@ void hook_worker_run() {
 
         if (targets.empty())
             continue;
+        if (!item.user_message && is_session_notice_source(item.source) && is_session_notice_settled(item.source))
+            continue;
 
         std::string content = item.prompt;
 
@@ -410,6 +412,8 @@ void hook_worker_run() {
                                                                    ticket]() {
                 if (g_stop)
                     return; // already shutting down — skip entirely
+                if (!queued_message && is_session_notice_source(source) && is_session_notice_settled(source))
+                    return; // already reported to the agent before this worker started
                 // Visible while it waits for earlier work or a running turn.
                 Waiting entry;
                 entry.id = queue_id.empty() ? next_queue_id() : queue_id;
