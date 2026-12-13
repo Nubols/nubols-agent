@@ -382,6 +382,25 @@ struct Terminal {
         }
         start = {cli.agent_name, cli.security_mode, cli.continue_chat, ready->warning};
     }
+    int open_remote_target(const std::string& target, const std::string& workspace = {}, const std::string& name = {},
+                           bool continue_chat = false, bool background = false) {
+        std::vector<std::string> storage = {"nubols", "connect", target};
+        if (!workspace.empty()) {
+            storage.push_back("--workspace");
+            storage.push_back(workspace);
+        }
+        if (!name.empty()) {
+            storage.push_back("--name");
+            storage.push_back(name);
+        }
+        if (continue_chat)
+            storage.push_back("--continue");
+        std::vector<char*> args;
+        args.reserve(storage.size());
+        for (auto& s : storage)
+            args.push_back(s.data());
+        return open_remote(static_cast<int>(args.size()), args.data(), background);
+    }
     bool choose_initial_runtime(const CliOptions& cli) {
         cli_defaults = cli;
         auto read_line_prompt = [](const char* prompt) -> std::optional<std::string> {
@@ -418,17 +437,7 @@ struct Terminal {
                     return true;
                 }
                 if (act == "cloud") {
-                    std::vector<std::string> storage = {"nubols", "connect", "cloud"};
-                    if (!cli.workspace_root.empty()) {
-                        storage.push_back("--workspace");
-                        storage.push_back(cli.workspace_root);
-                    }
-                    if (cli.continue_chat)
-                        storage.push_back("--continue");
-                    std::vector<char*> args;
-                    for (auto& s : storage)
-                        args.push_back(s.data());
-                    if (open_remote(static_cast<int>(args.size()), args.data()) == 0)
+                    if (open_remote_target("cloud", cli.workspace_root, {}, cli.continue_chat) == 0)
                         return true;
                 } else if (act == "ssh") {
                     const auto target = read_line_prompt("SSH target (user@server): ");
@@ -436,44 +445,17 @@ struct Terminal {
                         continue;
                     const auto ws = read_line_prompt("Workspace path (optional): ");
                     const auto nm = read_line_prompt("Connection name (optional): ");
-                    std::vector<std::string> storage = {"nubols", "connect", *target};
-                    if (ws && !ws->empty()) {
-                        storage.push_back("--workspace");
-                        storage.push_back(*ws);
-                    }
-                    if (nm && !nm->empty()) {
-                        storage.push_back("--name");
-                        storage.push_back(*nm);
-                    }
-                    std::vector<char*> args;
-                    for (auto& s : storage)
-                        args.push_back(s.data());
-                    if (open_remote(static_cast<int>(args.size()), args.data()) == 0)
+                    if (open_remote_target(*target, ws.value_or(""), nm.value_or("")) == 0)
                         return true;
                 } else if (act == "https") {
                     const auto url = read_line_prompt("HTTPS URL (https://host): ");
                     if (!url || url->empty())
                         continue;
                     const auto nm = read_line_prompt("Connection name (optional): ");
-                    std::vector<std::string> storage = {"nubols", "connect", *url};
-                    if (nm && !nm->empty()) {
-                        storage.push_back("--name");
-                        storage.push_back(*nm);
-                    }
-                    std::vector<char*> args;
-                    for (auto& s : storage)
-                        args.push_back(s.data());
-                    if (open_remote(static_cast<int>(args.size()), args.data()) == 0)
+                    if (open_remote_target(*url, {}, nm.value_or("")) == 0)
                         return true;
                 } else if (act.rfind("saved:", 0) == 0) {
-                    std::string name = act.substr(6);
-                    std::vector<std::string> storage = {"nubols", "connect", name};
-                    if (cli.continue_chat)
-                        storage.push_back("--continue");
-                    std::vector<char*> args;
-                    for (auto& s : storage)
-                        args.push_back(s.data());
-                    if (open_remote(static_cast<int>(args.size()), args.data()) == 0)
+                    if (open_remote_target(act.substr(6), {}, {}, cli.continue_chat) == 0)
                         return true;
                 }
             } catch (const std::exception& e) {
@@ -637,20 +619,7 @@ int Terminal::run() {
             } else if (next == "local") {
                 open_local(cli_defaults);
             } else {
-                std::vector<std::string> storage = {"nubols", "connect", next};
-                if (!workspace.empty()) {
-                    storage.push_back("--workspace");
-                    storage.push_back(workspace);
-                }
-                if (!name.empty()) {
-                    storage.push_back("--name");
-                    storage.push_back(name);
-                }
-                std::vector<char*> args;
-                args.reserve(storage.size());
-                for (auto& s : storage)
-                    args.push_back(s.data());
-                open_remote(static_cast<int>(args.size()), args.data(), keep);
+                open_remote_target(next, workspace, name, false, keep);
             }
             if (keep && tui::runtime_connections.count(previous))
                 tui::active = previous;

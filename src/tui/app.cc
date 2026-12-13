@@ -51,6 +51,7 @@ struct AppState {
     std::vector<PendingTitle> pending_titles;
     std::future<void> prefetch;
     std::deque<tui::QueuedInput> pending_input;
+    json cached_info; // avoids redundant /frontend/chats/<chat> RTTs between turns/empty Enters
     bool composer_gap_ready = false;
 };
 
@@ -284,12 +285,16 @@ static void reload_open_chat(AppState& app) {
     if (tui::runtime_lost())
         return;
     app.chat_name = tui::open_chat();
+    auto pending_future = std::async(std::launch::async, [chat = app.chat_name] {
+        return tui::load_queued_input(chat);
+    });
     app.view.load(app.chat_name);
-    app.pending_input = tui::load_queued_input(app.chat_name);
+    app.pending_input = pending_future.get();
+    app.cached_info = nullptr;
 }
 
 // Runs the turn app.view holds and shows it.
-static void answer(AppState& app) {
+static void answer(AppState& app, const json& before) {
     struct TurnActivity {
         TurnActivity() {
             tui::interrupt.store(false);
@@ -300,7 +305,6 @@ static void answer(AppState& app) {
             tui::interrupt.store(false);
         }
     } activity;
-    const auto before = tui::chat_info(app.chat_name, "session");
     json turn = app.view.turn.is_object() ? app.view.turn : json::object();
     turn["history_revision"] = app.view.revision;
     tui::ChatEvents events(tui::runtime().stream_post(route({"frontend", "chats", app.chat_name, "turns"}), turn));
@@ -333,6 +337,7 @@ static void answer(AppState& app) {
         return;
     // The agent can switch the chat to another profile.
     const auto after = tui::chat_info(app.chat_name, "session");
+    app.cached_info = after;
     app.agent = after.at("agent").is_string() && !after.value("default_profile", false) ? after.at("agent").get<std::string>() : "";
     if (after.at("agent").is_string() && after.at("agent") != (before.at("agent").is_string() ? before.at("agent") : json(""))) {
         std::cout << "\n";
@@ -431,7 +436,7 @@ static void open_first_chat(AppState& app, const tui::Options& options) {
 // when the user leaves.
 static bool step(AppState& app) {
     apply_ready_chat_titles(app);
-    const auto info = tui::chat_info(app.chat_name, "session");
+    const auto info = app.cached_info.is_object() ? std::exchange(app.cached_info, nullptr) : tui::chat_info(app.chat_name, "session");
     const std::string header_agent = !info.value("default_profile", true) && info.contains("agent") && info["agent"].is_string()
                                          ? info["agent"].get<std::string>()
                                          : "";
@@ -470,7 +475,7 @@ static bool step(AppState& app) {
         std::cout << std::flush;
         app.view.add_event(event);
         app.composer_gap_ready = false;
-        answer(app);
+        answer(app, info);
         return true;
     }
     std::string input;
@@ -487,8 +492,10 @@ static bool step(AppState& app) {
         return false; // Input closed (Ctrl+D)
     }
     apply_ready_chat_titles(app);
-    if (input.empty())
+    if (input.empty()) {
+        app.cached_info = info;
         return !finished();
+    }
     if (!app.prefetch.valid()) {
         app.prefetch = std::async(std::launch::async, [client = tui::runtime_connections.at(tui::active).client] {
             try {
@@ -522,7 +529,7 @@ static bool step(AppState& app) {
     } else { // Normal user input
         app.view.add_message(input);
     }
-    answer(app);
+    answer(app, info);
     return true;
 }
 

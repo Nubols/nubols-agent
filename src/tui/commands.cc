@@ -419,16 +419,21 @@ static std::string scoped_title(const std::string& name) {
     return name + " · " + runtime_display_name(tui::active);
 }
 
-static std::optional<json> pick_chat(ChatPickerOptions& options) {
-    std::vector<std::string> runtime_ids;
+static std::vector<std::string> connected_runtime_ids() {
+    std::vector<std::string> ids;
     if (tui::runtime_connections.count("local"))
-        runtime_ids.push_back("local");
+        ids.push_back("local");
     for (const auto& [id, _] : tui::runtime_connections) {
         if (id != "local")
-            runtime_ids.push_back(id);
+            ids.push_back(id);
     }
-    if (runtime_ids.empty())
-        runtime_ids.push_back(tui::active.empty() ? "local" : tui::active);
+    if (ids.empty())
+        ids.push_back(tui::active.empty() ? "local" : tui::active);
+    return ids;
+}
+
+static std::optional<json> pick_chat(ChatPickerOptions& options) {
+    const auto runtime_ids = connected_runtime_ids();
     size_t rt_idx = 0;
     for (size_t i = 0; i < runtime_ids.size(); ++i) {
         if (runtime_ids[i] == tui::active) {
@@ -844,13 +849,7 @@ void register_builtin_commands() {
                      target_cwd = clean_args;
                  }
              } else if (tui::runtime_connections.size() > 1 && isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)) {
-                 std::vector<std::string> runtime_ids;
-                 if (tui::runtime_connections.count("local"))
-                     runtime_ids.push_back("local");
-                 for (const auto& [id, _] : tui::runtime_connections) {
-                     if (id != "local")
-                         runtime_ids.push_back(id);
-                 }
+                 const auto runtime_ids = connected_runtime_ids();
                  std::vector<tui::LiveSelectRow> rows;
                  for (const auto& id : runtime_ids) {
                      tui::LiveSelectRow row;
@@ -1078,13 +1077,7 @@ void register_builtin_commands() {
              if (tui::runtime_connections.size() <= 1 || !isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))
                  return run_session_command(line, view);
 
-             std::vector<std::string> runtime_ids;
-             if (tui::runtime_connections.count("local"))
-                 runtime_ids.push_back("local");
-             for (const auto& [id, _] : tui::runtime_connections) {
-                 if (id != "local")
-                     runtime_ids.push_back(id);
-             }
+             const auto runtime_ids = connected_runtime_ids();
              size_t rt_idx = 0;
              for (size_t i = 0; i < runtime_ids.size(); ++i) {
                  if (runtime_ids[i] == tui::active) {
