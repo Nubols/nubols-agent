@@ -18,6 +18,8 @@ inline std::map<std::string, Connection> runtime_connections;
 inline std::string active = "local";
 inline std::string disconnect;
 inline bool keep_active = false;
+inline std::string next_connection_workspace;
+inline std::string next_connection_name;
 inline std::string selected_chat;
 
 void connect_runtime(nebula::client::Endpoint endpoint);

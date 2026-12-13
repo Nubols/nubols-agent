@@ -493,7 +493,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         until(lambda: 'Where we left off' in output(), pump)
         until(lambda: visible('DONE:RECOVERED_FOLLOWUP'), pump)
         until(idle, pump)
-        send('/chats UniqueTopicXY\r'); until(lambda: 'Sessions - All chats' in output(), pump)
+        send('/chats UniqueTopicXY\r'); until(lambda: visible('Sessions All chats · Runtime Local'), pump)
         send('\r'); until(lambda: 'Other resume summary' in output(), pump)
         send('/exit\r'); until(lambda: process.poll() is not None, pump)
         assert process.returncode == 0

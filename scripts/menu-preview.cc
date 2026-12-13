@@ -169,7 +169,7 @@ struct Gallery {
     int selected_agent = 0;
     int selected_security = 0;
     std::vector<int> effort = std::vector<int>(models.size(), 1);
-    bool project = false, running = true, hooks = true, auth_confirm = false;
+    bool project = false, running = true, hooks = true, auth_confirm = false, add_conn = false;
     bool connected[4] = {true, true, true, false};
     bool enabled[8] = {true, true, false, false, false, false, false, false};
     bool auth_connected[7] = {true, true, true, false, true, false, true};
@@ -288,6 +288,15 @@ struct Gallery {
             }
             break;
         case '4': {
+            if (add_conn) {
+                title("Add connection");
+                hints = "Enter select · Esc back";
+                add({"Nubols Cloud", "SSH", "HTTPS"});
+                rows[0].suffix = "  Sign in with a browser device code";
+                rows[1].suffix = "           Connect to user@server over SSH";
+                rows[2].suffix = "         Connect to https://host with a runtime token";
+                break;
+            }
             title("Connections");
             hints = "Enter select · Ctrl+D toggle connection · Esc to exit";
             const Strings names = {"Local", "Nubols Cloud", "Production", "Development", "+ Add connection"};
@@ -741,6 +750,11 @@ struct Gallery {
         if (key == Key::Cancel)
             return false;
         if (ch == 'q' || ch == 'Q' || key == Key::Escape) {
+            if (menu == '4' && add_conn) {
+                add_conn = false;
+                reset();
+                return true;
+            }
             if (menu == '9' && auth_confirm) {
                 auth_confirm = false;
                 reset();
@@ -850,6 +864,18 @@ struct Gallery {
             if (i == 2 && enabled[i])
                 budget = std::clamp(budget + delta * 50, 50, 5000);
         } else if (menu == '4') {
+            if (add_conn) {
+                if (key == Key::Enter) {
+                    add_conn = false;
+                    if (i == 0) {
+                        open('a');
+                    } else {
+                        reset();
+                        note = i == 1 ? "SSH target (user@server)" : "HTTPS URL (https://host)";
+                    }
+                }
+                return true;
+            }
             if (ch == 4 && i > 0 && i < 4) {
                 connected[i] = !connected[i];
                 if (!connected[i] && active == i)
@@ -857,9 +883,10 @@ struct Gallery {
                 note = std::string(connected[i] ? "Connected " : "Disconnected ") + rows[i].title;
             }
             if (key == Key::Enter) {
-                if (i == 4)
-                    note = "Choose Cloud, SSH or HTTPS";
-                else {
+                if (i == 4) {
+                    add_conn = true;
+                    reset();
+                } else {
                     connected[i] = true;
                     active = i;
                     note = "Connected to " + rows[i].title;

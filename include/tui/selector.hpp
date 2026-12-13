@@ -77,6 +77,8 @@ struct LiveSelectSearch {
     std::function<std::string(int)> footer_fn = {};
     // Optional cap on visible list slots (0 = fill available terminal height).
     int max_slots = 0;
+    // Optional dynamic title provider (re-evaluated on actions / refreshes).
+    std::function<std::string()> prompt_fn = {};
 };
 
 LiveSelectResult live_select_rows(const std::string& prompt, const std::function<std::vector<LiveSelectRow>()>& rows_fn,
