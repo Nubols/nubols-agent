@@ -1316,10 +1316,10 @@ void register_builtin_commands() {
                                        120, 0, false, {}, set_default, {true, "", {}, summary});
              auto confirm = [](const std::string& label, const std::string& model, std::string effort) {
                  if (effort.empty())
-                     return tui::print_field(label, model);
+                     return tui::print_fields(label, {tui::field_value(model)}, 0);
                  effort.front() = static_cast<char>(std::toupper(static_cast<unsigned char>(effort.front())));
-                 tui::print_fields(label,
-                                   {tui::field_value(model), std::string(tui::c(tui::kGray)) + "Effort " + tui::field_value(effort)});
+                 tui::print_fields(
+                     label, {tui::field_value(model), std::string(tui::c(tui::kGray)) + "Effort " + tui::field_value(effort)}, 0);
              };
              if (!saved_default.empty())
                  confirm("Default model", saved_default, saved_effort);

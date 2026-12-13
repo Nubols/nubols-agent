@@ -362,7 +362,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
             result = output[begin:]
             summary = result[result.rfind(b'\x1b[J'):]
             plain = ANSI.sub('', summary.decode()).replace('\r', '')
-            assert f'Model     First Test Model · Effort {expected.capitalize()}\n' in plain, plain
+            assert f'Model First Test Model · Effort {expected.capitalize()}\n' in plain, plain
             assert b'\x1b[38;5;244mEffort \x1b[97m' in summary, summary
         assert (state / 'agents' / 'default.md').read_text() == default_before
 
