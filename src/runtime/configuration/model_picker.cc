@@ -9,7 +9,7 @@
 #include "runtime/configuration/configuration.hpp"
 #include "runtime/configuration/configuration_documents.hpp"
 #include "session/session.hpp"
-#include "session/session_manager.hpp"
+#include "session/session_explain.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -74,12 +74,6 @@ json model_choices(const std::string& chat) {
     if (provider == "codex")
         provider = "openai-chatgpt";
     const std::string current = config_get_model();
-    // A draft's model lives in memory until its first message publishes it.
-    const auto session = SessionManager::instance().get(chat);
-    const auto chosen = session        ? json{{"model", session->model}, {"provider", session->provider}}
-                        : chat.empty() ? json::object()
-                                       : load_session_runtime(chat);
-
     json warnings = json::array(), rows = json::array();
     const auto models = discover_models(warnings);
     if (models.empty())
@@ -89,8 +83,14 @@ json model_choices(const std::string& chat) {
         names.emplace_back(model.slug, model.display_name);
     remember_model_names(names);
 
-    const std::string session_effort =
-        session ? session->effective_reasoning_effort() : configuration_defaults().value("reasoning_effort", "medium");
+    const auto active = explain_session(chat);
+    const auto& session_effort = active.reasoning_effort.value;
+    auto bare = [](const std::string& id, const std::string& source) {
+        if (source == "openai-chatgpt" && id.rfind("codex/", 0) == 0)
+            return id.substr(6);
+        return !source.empty() && id.rfind(source + "/", 0) == 0 ? id.substr(source.size() + 1) : id;
+    };
+    const auto active_id = bare(active.model.value, active.provider.value);
     auto append = [&](const std::string& name, const std::string& provider_id, const std::string& url, const std::string& model,
                       bool is_default) {
         const auto& efforts = reasoning_efforts_for(model);
@@ -105,7 +105,7 @@ json model_choices(const std::string& chat) {
                         {"efforts", efforts},
                         {"effort", effort},
                         {"default", is_default},
-                        {"current", model == chosen.value("model", "") && provider_id == chosen.value("provider", "")}});
+                        {"current", provider_id == active.provider.value && bare(model, provider_id) == active_id}});
     };
     const auto default_slug = provider == "openai-chatgpt" && current.rfind("codex/", 0) == 0 ? current.substr(6) : current;
     auto is_default_model = [&](const RuntimeModelInfo& model) {
@@ -119,7 +119,12 @@ json model_choices(const std::string& chat) {
     for (const auto& model : models)
         if (!is_default_model(model))
             append(model.display_name.empty() ? model.slug : model.display_name, model.provider, model.url, model.slug, false);
-    return {{"models", rows}, {"warnings", warnings}};
+    return {{"models", rows},
+            {"warnings", warnings},
+            {"default_effort", configuration_defaults().at("reasoning_effort")},
+            {"current_effort", session_effort},
+            {"inherits_model", active.model.source == "config"},
+            {"inherits_effort", active.reasoning_effort.source == "config"}};
 }
 
 DefaultModelSaved save_default_model(const std::string& provider, const std::string& url, const std::string& model,

@@ -339,7 +339,12 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
             return begin
 
         default_before = (state / 'agents' / 'default.md').read_text()
-        open_model_picker()
+        begin = open_model_picker()
+        frame = ANSI.sub('', output[begin:].decode()).replace('\r', '')
+        assert 'Default gpt-5.6-luna · high\nSearch: ' in frame and '[Default]' not in frame, frame
+        assert b'\x1b[97mgpt-5.6-luna\x1b[0m' in output[begin:]
+        assert '\x1b[38;5;244m · \x1b[0m\x1b[97mhigh'.encode() in output[begin:]
+        assert re.search(r'❯ gpt-5.6-luna .*\[Current\]', frame), frame
         send('\x1b[B\r')
         wait(lambda: json.loads(location_path.read_text()).get('model') == 'opencode-go/kimi-first'
              and output.endswith(b'\x1b[2C'))
@@ -349,11 +354,19 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         begin = open_model_picker()
         picker = ANSI.sub('', output[begin:].decode()).replace('\r', '')
         assert re.search(r'❯ ?First Test Model .*\[Current\]', picker), picker
-        begin = len(output); send('\x1b[B\x04')
+        assert picker.index('❯ First Test Model') < picker.index('  gpt-5.6-luna'), picker
+        assert b'\x1b[38;5;214m  [Current]' in output[begin:]
+        # Previewing a different effort hides Current. Cycling back restores it.
+        for key, current in [('\x1b[C', False), ('\x1b[D', True)]:
+            begin = len(output); send(key)
+            wait(lambda: b'Second Test Model' in output[begin:])
+            frame = ANSI.sub('', output[begin:].decode()).replace('\r', '')
+            assert ('[Current]' in frame) == current, frame
+        begin = len(output); send('\x1b[B\x1b[B\x04')
         wait(lambda: 'model: opencode-go/kimi-second' in (state / 'agents' / 'default.md').read_text())
         def default_repainted():
             frames = ANSI.sub('', output[begin:].decode(errors='replace')).replace('\r', '')
-            return re.search(r'❯ ?Second Test Model .*\[Default\]', frames) is not None
+            return 'Default Second Test Model · ' in frames and '❯ Second Test Model' in frames
         wait(default_repainted)
         assert not output.endswith(b'\x1b[2C'), 'Ctrl+D keeps the model picker open'
         send('\x1b')
@@ -364,7 +377,8 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         assert json.loads(location_path.read_text())['model'] == 'opencode-go/kimi-first'
         begin = open_model_picker()
         picker = ANSI.sub('', output[begin:].decode()).replace('\r', '')
-        assert re.search(r'Second Test Model .*\[Default\]', picker), picker
+        assert 'Default Second Test Model · ' in picker and '[Default]' not in picker, picker
+        assert re.search(r'❯ First Test Model .*\[Current\]', picker), picker
         send('\x1b')
         wait(lambda: output.endswith(b'\x1b[2C'))
         assert json.loads(location_path.read_text())['model'] == 'opencode-go/kimi-first'

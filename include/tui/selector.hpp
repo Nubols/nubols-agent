@@ -3,6 +3,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tui {
@@ -61,11 +62,14 @@ LiveSelectViewport calculate_live_select_viewport(int row_count, int selected, i
 // Searchable live pickers filter rows as the user types; actions then use
 // Ctrl+X, Ctrl+S, Ctrl+D and Ctrl+Q instead of letters, and Esc clears the
 // query before cancelling.
+using LiveSummary = std::vector<std::pair<std::string, std::string>>; // text, color
 struct LiveSelectSearch {
     bool enabled = false;
     std::string initial_query;
     // Replaces filter_rows, e.g. to search chat transcripts.
     std::function<std::vector<int>(const std::vector<LiveSelectRow>&, const std::string&)> matcher;
+    // Optional high-contrast line between the prompt and the search field.
+    std::function<LiveSummary()> summary = {};
 };
 
 LiveSelectResult live_select_rows(const std::string& prompt, const std::function<std::vector<LiveSelectRow>()>& rows_fn,

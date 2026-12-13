@@ -1191,17 +1191,21 @@ void register_builtin_commands() {
 
              std::vector<tui::LiveSelectRow> display;
              std::vector<ModelChoice> choices;
-             int selected_model = 0;
-             auto mark = [&](tui::LiveSelectRow& row, const ModelChoice& choice) {
-                 row.status.clear();
-                 row.status_color.clear();
-                 if (choice.clear_override) {
-                     row.status = "[Default]";
-                     row.status_color = tui::c(tui::kWarn);
-                 } else if (choice.current) {
-                     row.status = "[Current]";
-                     row.status_color = tui::c(tui::kGray);
+             std::string default_name;
+             std::string default_effort = listed.value("default_effort", "");
+             std::string current_effort = listed.value("current_effort", "");
+             auto summary = [&] {
+                 tui::LiveSummary line{{"Default ", tui::c(tui::kGray)},
+                                       {default_name.empty() ? "not set" : default_name, tui::c(tui::kWhite)}};
+                 if (!default_name.empty()) {
+                     line.emplace_back(" · ", tui::c(tui::kGray));
+                     line.emplace_back(default_effort, tui::c(tui::kWhite));
                  }
+                 return line;
+             };
+             auto mark = [&](tui::LiveSelectRow& row, const ModelChoice& choice) {
+                 row.status = choice.current && choice.effort == current_effort ? "[Current]" : "";
+                 row.status_color = tui::c(tui::kWarn);
              };
              for (const auto& model : listed.at("models")) {
                  ModelChoice choice;
@@ -1210,12 +1214,17 @@ void register_builtin_commands() {
                  choice.model = model.at("model");
                  choice.clear_override = model.at("default");
                  choice.current = model.at("current");
-                 if (choice.current)
-                     selected_model = static_cast<int>(choices.size());
                  choice.effort = model.at("effort");
                  choice.efforts = model.at("efforts").get<std::vector<std::string>>();
                  tui::LiveSelectRow row;
                  row.title = model.at("name");
+                 if (choice.clear_override) {
+                     default_name = row.title;
+                     if (default_effort.empty())
+                         default_effort = choice.effort;
+                 }
+                 if (choice.current && current_effort.empty())
+                     current_effort = choice.effort;
                  row.title_color = tui::c(tui::kWhite);
                  row.suffix = model.at("provider_name");
                  if (!choice.efforts.empty())
@@ -1224,6 +1233,17 @@ void register_builtin_commands() {
                  display.push_back(std::move(row));
                  choices.push_back(std::move(choice));
              }
+             auto current_first = [&] {
+                 const auto current = std::find_if(choices.begin(), choices.end(), [](const auto& choice) {
+                     return choice.current;
+                 });
+                 if (current == choices.end())
+                     return;
+                 const auto offset = current - choices.begin();
+                 std::rotate(choices.begin(), current, current + 1);
+                 std::rotate(display.begin(), display.begin() + offset, display.begin() + offset + 1);
+             };
+             current_first();
              size_t name_width = 0;
              for (const auto& row : display)
                  name_width = std::max(name_width, linenoiseDisplayWidth(row.title.data(), row.title.size()));
@@ -1232,9 +1252,8 @@ void register_builtin_commands() {
                  row.suffix = std::string(name_width - width + 2, ' ') + row.suffix;
              }
 
-             // Ctrl+D saves the highlighted model as the default and keeps the
-             // picker open: it moves to the top Default row and the previous
-             // default takes its place. Messages wait until the picker closes.
+             // Ctrl+D updates the summary without closing the picker or
+             // changing an explicit chat selection.
              std::string saved_default;
              std::string notice;
              auto set_default = [&](int index, char action) {
@@ -1247,10 +1266,12 @@ void register_builtin_commands() {
                      const auto offset = at == item.efforts.end() ? 0 : static_cast<int>(at - item.efforts.begin());
                      item.effort = item.efforts[static_cast<size_t>((offset + (action == '<' ? count - 1 : 1)) % count)];
                      item.effort_changed = true;
-                     display[static_cast<size_t>(index)].chip = item.effort;
+                     auto& row = display[static_cast<size_t>(index)];
+                     row.chip = item.effort;
+                     mark(row, item);
                      return;
                  }
-                 if (action != 'd' || (item.clear_override && !item.effort_changed))
+                 if (action != 'd' || (item.clear_override && item.effort == default_effort))
                      return;
                  const auto chosen = item;
                  json saved;
@@ -1267,24 +1288,31 @@ void register_builtin_commands() {
                  notice = saved.at("notice");
                  if (!saved.at("applies").get<bool>())
                      return;
-                 if (!choices.empty() && choices.front().clear_override) {
-                     choices.front().clear_override = false;
-                     std::swap(choices.front(), choices[size_t(index)]);
-                     std::swap(display.front(), display[size_t(index)]);
-                 } else {
-                     std::rotate(choices.begin(), choices.begin() + index, choices.begin() + index + 1);
-                     std::rotate(display.begin(), display.begin() + index, display.begin() + index + 1);
+                 default_name = saved_default;
+                 if (!chosen.efforts.empty())
+                     default_effort = chosen.effort;
+                 if (listed.value("inherits_effort", false))
+                     current_effort = default_effort;
+                 for (size_t i = 0; i < choices.size(); ++i) {
+                     auto& choice = choices[i];
+                     choice.clear_override = i == static_cast<size_t>(index);
+                     if (listed.value("inherits_model", false))
+                         choice.current = choice.clear_override;
+                     if (!choice.effort_changed &&
+                         std::find(choice.efforts.begin(), choice.efforts.end(), current_effort) != choice.efforts.end()) {
+                         choice.effort = current_effort;
+                         display[i].chip = choice.effort;
+                     }
+                     mark(display[i], choice);
                  }
-                 choices.front().clear_override = true;
-                 for (size_t i = 0; i < display.size(); ++i)
-                     mark(display[i], choices[i]);
+                 current_first();
              };
              const auto result =
                  tui::live_select_rows("Models (↕) [Type to search · ←/→ effort · Enter select · Ctrl+D set default · Esc to exit]:",
                                        [&] {
                                            return display;
                                        },
-                                       120, selected_model, false, {}, set_default, {true, "", {}});
+                                       120, 0, false, {}, set_default, {true, "", {}, summary});
              if (!saved_default.empty())
                  tui::print_field("Default model", saved_default);
              if (!notice.empty())
