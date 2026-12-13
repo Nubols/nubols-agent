@@ -100,8 +100,8 @@ json model_choices(const std::string& chat) {
     };
     const auto active_id = bare(active.model.value, active.provider.value);
     auto append = [&](const std::string& name, const std::string& provider_id, const std::string& url, const std::string& model,
-                      bool is_default) {
-        const auto& efforts = reasoning_efforts_for(model);
+                      bool is_default, const std::vector<std::string>& discovered_efforts = {}) {
+        const auto& efforts = discovered_efforts.empty() ? reasoning_efforts_for(model) : discovered_efforts;
         std::string effort = session_effort;
         if (!efforts.empty() && std::find(efforts.begin(), efforts.end(), effort) == efforts.end())
             effort = efforts.front();
@@ -122,11 +122,12 @@ json model_choices(const std::string& chat) {
     if (!current.empty()) {
         const auto model = std::find_if(models.begin(), models.end(), is_default_model);
         append(model != models.end() && !model->display_name.empty() ? model->display_name : current, provider,
-               config.value("url", ""), current, true);
+               config.value("url", ""), current, true, model != models.end() ? model->reasoning_efforts : std::vector<std::string>{});
     }
     for (const auto& model : models)
         if (!is_default_model(model))
-            append(model.display_name.empty() ? model.slug : model.display_name, model.provider, model.url, model.slug, false);
+            append(model.display_name.empty() ? model.slug : model.display_name, model.provider, model.url, model.slug, false,
+                   model.reasoning_efforts);
     return {{"models", rows},
             {"warnings", warnings},
             {"default_effort", configuration_defaults().at("reasoning_effort")},

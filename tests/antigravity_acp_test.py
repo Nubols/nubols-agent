@@ -54,8 +54,11 @@ for raw in sys.stdin:
             "models": {
                 "currentModelId": current_model,
                 "availableModels": [
-                    {"modelId": "gemini-3-pro", "name": "Gemini 3 Pro", "description": "Google Gemini via Antigravity"},
-                    {"modelId": "gemini-3-flash", "name": "Gemini 3 Flash", "description": "Fast Gemini via Antigravity"},
+                    {"modelId": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)", "description": "Google Gemini via Antigravity"},
+                    {"modelId": "gemini-4-neon-xhigh", "name": "Gemini 4 Neon (XHigh)", "description": "Google Gemini via Antigravity"},
+                    {"modelId": "gemini-4-neon-medium", "name": "Gemini 4 Neon (Medium)", "description": "Google Gemini via Antigravity"},
+                    {"modelId": "gemini-4-neon-low", "name": "Gemini 4 Neon (Low)", "description": "Google Gemini via Antigravity"},
+                    {"modelId": "orchestrator-neon", "name": "Orchestrator (Neon)", "description": "Antigravity orchestrator"},
                 ],
             },
             "configOptions": [
@@ -162,23 +165,28 @@ with tempfile.TemporaryDirectory(prefix="nubols-agy-") as tmp:
             time.sleep(0.1)
         assert data["status"] == "connected" and data["authenticated"], data
 
-        # 3. Model discovery lists Antigravity models
+        # 3. Model discovery collapses effort variants into one model with reasoning_efforts
         status, body = request(port, token, "GET", "/models")
         assert status == 200, (status, body)
         listed = json.loads(body)
-        slugs = [m["slug"] for m in listed["models"]]
-        assert "antigravity/gemini-3-pro" in slugs and "antigravity/gemini-3-flash" in slugs, slugs
+        by_slug = {m["slug"]: m for m in listed["models"]}
+        assert "antigravity/gemini-4-neon" in by_slug, by_slug
+        assert by_slug["antigravity/gemini-4-neon"]["display_name"] == "Gemini 4 Neon", by_slug["antigravity/gemini-4-neon"]
+        assert by_slug["antigravity/gemini-4-neon"]["reasoning_efforts"] == ["low", "medium", "high", "xhigh"], by_slug["antigravity/gemini-4-neon"]
+        assert "antigravity/orchestrator-neon" in by_slug, by_slug
+        assert "antigravity/gemini-4-neon-high" not in by_slug, by_slug
 
-        # 4. Streaming turn through ACP
+        # 4. Streaming turn resolves (base model, effort) to the exact ACP modelId
         status, body = request(port, token, "PUT", "/frontend/models/default", {
             "provider": "antigravity",
             "url": "",
-            "model": "antigravity/gemini-3-flash",
+            "model": "antigravity/gemini-4-neon",
+            "effort": "high",
         })
         assert status == 200, (status, body)
         status, body = request(port, token, "POST", "/chat/agy-chat", {"message": "hello-acp"})
         assert status == 200, (status, body)
-        assert "AGY_REPLY(gemini-3-flash):" in body and "hello-acp" in body, body
+        assert "AGY_REPLY(gemini-4-neon-high):" in body and "hello-acp" in body, body
         assert "thinking-step" in body, body
         print("PASS: Antigravity ACP auth, model discovery, and streaming turn")
     finally:

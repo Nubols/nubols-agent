@@ -291,8 +291,51 @@ std::optional<json> rpc_call(AcpProcess& proc, const std::string& method, const 
     return std::nullopt;
 }
 
-std::vector<RuntimeModelInfo> parse_acp_models(const json& session_result) {
-    std::vector<RuntimeModelInfo> out;
+std::pair<std::string, std::string> split_effort_suffix(const std::string& name) {
+    if (name.size() < 4 || name.back() != ')')
+        return {name, ""};
+    const size_t open = name.rfind(" (");
+    if (open == std::string::npos)
+        return {name, ""};
+    const std::string token = ascii_lower(name.substr(open + 2, name.size() - open - 3));
+    if (token == "none" || token == "minimal" || token == "low" || token == "medium" || token == "high" || token == "xhigh" ||
+        token == "max")
+        return {name.substr(0, open), token};
+    return {name, ""};
+}
+
+int effort_rank(const std::string& effort) {
+    static const std::vector<std::string> order = {"none", "minimal", "low", "medium", "high", "xhigh", "max"};
+    const auto it = std::find(order.begin(), order.end(), effort);
+    return it == order.end() ? 99 : static_cast<int>(it - order.begin());
+}
+
+std::string slug_from_name(const std::string& name) {
+    std::string out;
+    bool dash = false;
+    for (unsigned char ch : name) {
+        if (std::isalnum(ch)) {
+            out.push_back(static_cast<char>(std::tolower(ch)));
+            dash = false;
+        } else if (!out.empty() && !dash) {
+            out.push_back('-');
+            dash = true;
+        }
+    }
+    while (!out.empty() && out.back() == '-')
+        out.pop_back();
+    return out;
+}
+
+using VariantMap = std::map<std::string, std::map<std::string, std::string>>;
+
+struct ParsedModels {
+    std::vector<RuntimeModelInfo> models;
+    VariantMap variants; // bare base slug -> (effort -> raw ACP modelId)
+};
+
+ParsedModels parse_acp_models(const json& session_result) {
+    ParsedModels parsed;
     std::vector<std::string> thinking_efforts;
     if (session_result.contains("configOptions") && session_result["configOptions"].is_array()) {
         for (const auto& opt : session_result["configOptions"]) {
@@ -311,11 +354,36 @@ std::vector<RuntimeModelInfo> parse_acp_models(const json& session_result) {
             }
         }
     }
-    auto add_model = [&](const std::string& id, const std::string& name, const std::string& desc) {
-        if (id.empty())
+    std::map<std::string, size_t> grouped_index;
+    auto add_model = [&](const std::string& raw_id, const std::string& raw_name, const std::string& desc) {
+        if (raw_id.empty())
             return;
-        out.push_back(RuntimeModelInfo{"antigravity/" + id, name.empty() ? id : name, desc.empty() ? "Antigravity" : desc,
-                                       "antigravity", "", ProviderProtocol::InternalSse, thinking_efforts});
+        const std::string display = raw_name.empty() ? raw_id : raw_name;
+        const auto [base_name, effort] = split_effort_suffix(display);
+        if (!effort.empty()) {
+            const std::string base_slug = slug_from_name(base_name);
+            if (!base_slug.empty()) {
+                parsed.variants[base_slug][effort] = raw_id;
+                auto it = grouped_index.find(base_slug);
+                if (it == grouped_index.end()) {
+                    grouped_index[base_slug] = parsed.models.size();
+                    parsed.models.push_back(RuntimeModelInfo{"antigravity/" + base_slug,
+                                                             base_name,
+                                                             desc.empty() ? "Antigravity" : desc,
+                                                             "antigravity",
+                                                             "",
+                                                             ProviderProtocol::InternalSse,
+                                                             {effort}});
+                } else {
+                    auto& efforts = parsed.models[it->second].reasoning_efforts;
+                    if (std::find(efforts.begin(), efforts.end(), effort) == efforts.end())
+                        efforts.push_back(effort);
+                }
+                return;
+            }
+        }
+        parsed.models.push_back(RuntimeModelInfo{"antigravity/" + raw_id, display, desc.empty() ? "Antigravity" : desc, "antigravity",
+                                                 "", ProviderProtocol::InternalSse, thinking_efforts});
     };
     if (session_result.contains("models") && session_result["models"].is_object()) {
         const auto& models = session_result["models"];
@@ -327,7 +395,7 @@ std::vector<RuntimeModelInfo> parse_acp_models(const json& session_result) {
             }
         }
     }
-    if (out.empty() && session_result.contains("configOptions") && session_result["configOptions"].is_array()) {
+    if (parsed.models.empty() && session_result.contains("configOptions") && session_result["configOptions"].is_array()) {
         for (const auto& opt : session_result["configOptions"]) {
             if (!opt.is_object())
                 continue;
@@ -342,26 +410,56 @@ std::vector<RuntimeModelInfo> parse_acp_models(const json& session_result) {
             }
         }
     }
-    return out;
+    for (auto& model : parsed.models) {
+        std::sort(model.reasoning_efforts.begin(), model.reasoning_efforts.end(), [](const std::string& a, const std::string& b) {
+            return effort_rank(a) < effort_rank(b);
+        });
+    }
+    return parsed;
 }
 
 struct CachedStatus {
     json status;
     std::vector<RuntimeModelInfo> models;
+    VariantMap variants;
     std::chrono::steady_clock::time_point expires{};
 };
 
 std::mutex status_mutex;
 CachedStatus cached_status;
 
+std::string resolve_acp_model_id(const std::string& model, const std::string& effort, const VariantMap& session_variants) {
+    auto lookup = [&](const VariantMap& map) -> std::string {
+        const auto it = map.find(model);
+        if (it == map.end() || it->second.empty())
+            return {};
+        const auto& by_effort = it->second;
+        if (!effort.empty()) {
+            if (const auto exact = by_effort.find(ascii_lower(effort)); exact != by_effort.end())
+                return exact->second;
+        }
+        for (const char* preferred : {"medium", "high", "low"}) {
+            if (const auto found = by_effort.find(preferred); found != by_effort.end())
+                return found->second;
+        }
+        return by_effort.begin()->second;
+    };
+    if (const std::string resolved = lookup(session_variants); !resolved.empty())
+        return resolved;
+    const std::lock_guard lock(status_mutex);
+    if (const std::string resolved = lookup(cached_status.variants); !resolved.empty())
+        return resolved;
+    return model;
+}
+
 CachedStatus probe_status() {
     const std::string exe = executable_path();
     if (exe.empty())
-        return {{{"status", "missing"}, {"authenticated", false}}, {}, std::chrono::steady_clock::now() + 30s};
+        return {{{"status", "missing"}, {"authenticated", false}}, {}, {}, std::chrono::steady_clock::now() + 30s};
     AcpProcess proc;
     const std::string cwd = nebula::runtime::workspace_root();
     if (!proc.start(exe, cwd))
-        return {{{"status", "error"}, {"authenticated", false}}, {}, {}};
+        return {{{"status", "error"}, {"authenticated", false}}, {}, {}, {}};
     json err;
     const auto init = rpc_call(proc, "initialize",
                                {{"protocolVersion", 1},
@@ -369,17 +467,18 @@ CachedStatus probe_status() {
                                 {"clientInfo", {{"name", "nubols"}, {"version", nebula::runtime::kVersion}}}},
                                kStartupLimit, nullptr, &err);
     if (!init)
-        return {{{"status", is_auth_error(err) ? "signed_out" : "error"}, {"authenticated", false}}, {}, {}};
+        return {{{"status", is_auth_error(err) ? "signed_out" : "error"}, {"authenticated", false}}, {}, {}, {}};
     err = nullptr;
     const auto session = rpc_call(proc, "session/new", {{"cwd", cwd}, {"mcpServers", json::array()}}, kStartupLimit, nullptr, &err);
     if (!session) {
         if (is_auth_error(err))
-            return {{{"status", "signed_out"}, {"authenticated", false}}, {}, {}};
-        return {{{"status", "error"}, {"authenticated", false}}, {}, {}};
+            return {{{"status", "signed_out"}, {"authenticated", false}}, {}, {}, {}};
+        return {{{"status", "error"}, {"authenticated", false}}, {}, {}, {}};
     }
-    auto models = parse_acp_models(*session);
+    auto parsed = parse_acp_models(*session);
     return {{{"status", "connected"}, {"authenticated", true}, {"executable", exe}},
-            std::move(models),
+            std::move(parsed.models),
+            std::move(parsed.variants),
             std::chrono::steady_clock::now() + 5min};
 }
 
@@ -390,6 +489,7 @@ struct WarmSession {
     std::string session_id;
     std::string current_model;
     std::string thinking_config_id;
+    VariantMap variants;
     std::chrono::steady_clock::time_point last_used{};
     std::mutex turn_mutex;
 };
@@ -515,8 +615,13 @@ private:
         if (chat_key_.empty())
             chat_key_ = "__default__";
         std::string cwd = nebula::runtime::workspace_root();
-        if (const auto session = SessionManager::instance().get(chat_key_); session && !session->cwd.empty())
-            cwd = session->cwd;
+        std::string effort = request_.value("reasoning_effort", "");
+        if (const auto session = SessionManager::instance().get(chat_key_)) {
+            if (!session->cwd.empty())
+                cwd = session->cwd;
+            if (effort.empty())
+                effort = session->effective_reasoning_effort();
+        }
 
         warm_ = get_warm_session(chat_key_, exe, cwd);
         lock_ = std::unique_lock<std::mutex>(warm_->turn_mutex);
@@ -550,6 +655,7 @@ private:
                 return false;
             }
             warm_->session_id = (*created)["sessionId"].get<std::string>();
+            warm_->variants = parse_acp_models(*created).variants;
             if (created->contains("models") && (*created)["models"].is_object())
                 warm_->current_model = (*created)["models"].value("currentModelId", "");
             if (created->contains("configOptions") && (*created)["configOptions"].is_array()) {
@@ -564,12 +670,14 @@ private:
                 }
             }
         }
-        if (!model_.empty() && model_ != warm_->current_model) {
-            if (rpc_call(*warm_->proc, "session/set_model", {{"sessionId", warm_->session_id}, {"modelId", model_}}, 15s, stop_flag_))
-                warm_->current_model = model_;
+        const std::string acp_model = resolve_acp_model_id(model_, effort, warm_->variants);
+        const bool effort_encoded_in_model = acp_model != model_;
+        if (!acp_model.empty() && acp_model != warm_->current_model) {
+            if (rpc_call(*warm_->proc, "session/set_model", {{"sessionId", warm_->session_id}, {"modelId", acp_model}}, 15s,
+                         stop_flag_))
+                warm_->current_model = acp_model;
         }
-        const std::string effort = request_.value("reasoning_effort", "");
-        if (!effort.empty() && !warm_->thinking_config_id.empty()) {
+        if (!effort_encoded_in_model && !effort.empty() && !warm_->thinking_config_id.empty()) {
             rpc_call(*warm_->proc, "session/set_config_option",
                      {{"sessionId", warm_->session_id}, {"configId", warm_->thinking_config_id}, {"value", effort}}, 15s, stop_flag_);
         }
