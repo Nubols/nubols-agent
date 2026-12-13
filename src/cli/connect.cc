@@ -272,6 +272,8 @@ void check_endpoint(const Endpoint& endpoint) {
         const auto info = RuntimeClient(endpoint).get("/runtime/capabilities");
         if (info.value("name", "") != "nubols" || info.value("api_version", "") != nebula::runtime::kApiVersion)
             throw std::runtime_error("Incompatible Runtime API. Update Nubols on both machines.");
+        if (!info.contains("features") || !info["features"].is_object() || !info["features"].value("terminal_frontend", false))
+            throw std::runtime_error("This runtime does not support terminal connections yet. Update or restart it.");
     } catch (const RuntimeError& e) {
         if (e.status == 401 || e.status == 403)
             throw std::runtime_error("The runtime refused the token");

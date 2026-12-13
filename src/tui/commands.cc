@@ -46,30 +46,64 @@ using tui::open_chat;
 using tui::unsaved_chat;
 
 // The user's own commands in the open chat's project. The editor asks on every
-// key, so the answer is kept for a moment.
+// key, so non-fresh reads return the cache and refresh off the input thread.
 static std::map<std::string, std::string> user_commands(bool fresh = false) {
-    static std::mutex mutex;
-    static std::string chat;
-    static std::map<std::string, std::string> commands;
-    static std::chrono::steady_clock::time_point read_at{};
+    struct Cache {
+        std::mutex mutex;
+        std::string chat;
+        std::map<std::string, std::string> commands;
+        std::chrono::steady_clock::time_point read_at{};
+        bool refreshing = false;
+    };
+    static Cache& cache = *new Cache();
     const auto current = open_chat();
     const auto now = std::chrono::steady_clock::now();
-    std::lock_guard<std::mutex> lock(mutex);
-    if (!fresh && chat == current && now - read_at < std::chrono::seconds(1))
-        return commands;
-    try {
-        std::map<std::string, std::string> found;
-        const auto listed = tui::runtime().get(route({"frontend", "chats", current, "commands"}));
-        for (const auto& command : listed.at("commands"))
-            found[command.at("name")] = command.at("description");
-        commands = std::move(found);
-    } catch (const RuntimeError&) {
-        if (fresh)
-            throw;
+    if (!fresh) {
+        std::map<std::string, std::string> cached;
+        bool start_refresh = false;
+        {
+            std::lock_guard<std::mutex> lock(cache.mutex);
+            if (cache.chat == current)
+                cached = cache.commands;
+            if (!cache.refreshing && (cache.chat != current || now - cache.read_at >= std::chrono::seconds(10))) {
+                cache.refreshing = true;
+                start_refresh = true;
+            }
+        }
+        if (start_refresh && !current.empty()) {
+            std::thread([current] {
+                std::map<std::string, std::string> found;
+                bool ok = false;
+                try {
+                    const auto listed = tui::runtime().get(route({"frontend", "chats", current, "commands"}));
+                    for (const auto& command : listed.at("commands"))
+                        found[command.at("name")] = command.at("description");
+                    ok = true;
+                } catch (const std::exception&) {
+                }
+                std::lock_guard<std::mutex> lock(cache.mutex);
+                if (ok) {
+                    cache.chat = current;
+                    cache.commands = std::move(found);
+                    cache.read_at = std::chrono::steady_clock::now();
+                }
+                cache.refreshing = false;
+            }).detach();
+        } else if (start_refresh) {
+            std::lock_guard<std::mutex> lock(cache.mutex);
+            cache.refreshing = false;
+        }
+        return cached;
     }
-    chat = current;
-    read_at = now;
-    return commands;
+    std::map<std::string, std::string> found;
+    const auto listed = tui::runtime().get(route({"frontend", "chats", current, "commands"}));
+    for (const auto& command : listed.at("commands"))
+        found[command.at("name")] = command.at("description");
+    std::lock_guard<std::mutex> lock(cache.mutex);
+    cache.chat = current;
+    cache.commands = found;
+    cache.read_at = std::chrono::steady_clock::now();
+    return found;
 }
 
 // ---- Registry ----
@@ -833,6 +867,10 @@ void register_builtin_commands() {
     register_command(
         {"connect", "Switch to this computer or a saved connection", [](ChatView&, const std::string& args) {
              try {
+                 const bool remote = !tui::remote_prompt.empty();
+                 auto is_current = [&](const std::string& target) {
+                     return remote && tui::remote_prompt.rfind(target + ":", 0) == 0;
+                 };
                  std::vector<tui::LiveSelectRow> rows;
                  std::vector<std::string> names;
                  auto add = [&](std::string name, std::string title, std::string suffix, bool current) {
@@ -847,25 +885,29 @@ void register_builtin_commands() {
                      names.push_back(std::move(name));
                  };
                  if (args.empty() || args == "local")
-                     add("local", "This computer", "", tui::remote_prompt.empty());
+                     add("local", "This computer", "", !remote);
                  if (args.empty() || args == "cloud")
-                     add("cloud", "Nubols Cloud", "", tui::remote_prompt == "cloud");
+                     add("cloud", "Nubols Cloud", "", is_current("cloud"));
                  for (const auto& entry : nebula::client::connections()) {
                      if (!args.empty() && args != entry.name)
                          continue;
                      const std::string suffix = "  " + entry.address + (entry.workspace.empty() ? "" : "  " + entry.workspace);
-                     add(entry.name, entry.name, suffix, !tui::remote_prompt.empty() && tui::remote_prompt == entry.address);
+                     add(entry.name, entry.name, suffix, is_current(entry.address));
                  }
-                 if (!tui::remote_prompt.empty() && (args.empty() || args == "disconnect"))
-                     add("local", "Disconnect", "  close " + tui::remote_prompt + " and return to this computer", false);
                  if (names.empty()) {
                      std::cout << "No matching connections. Add one with nubols connect user@server or nubols connect https://host.\n";
                      return CommandResult::Continue;
                  }
-                 const auto index = tui::select_rows("Switch runtime and leave this chat? [Esc to stay]", rows,
-                                                     /*print_selection=*/false);
+                 char action = '\n';
+                 const std::string prompt = remote ? "Switch runtime and leave this chat? [Esc to stay · Ctrl+D to disconnect]"
+                                                   : "Switch runtime and leave this chat? [Esc to stay]";
+                 const auto index = tui::select_rows(prompt, rows, /*print_selection=*/false, {}, remote ? &action : nullptr);
+                 if (remote && action == 'd') {
+                     tui::next_connection = "local";
+                     return CommandResult::Exit;
+                 }
                  if (index >= 0) {
-                     if (names.at(index) == "local" && tui::remote_prompt.empty())
+                     if (names.at(index) == "local" && !remote)
                          return CommandResult::Continue;
                      tui::next_connection = names.at(index);
                      return CommandResult::Exit;
