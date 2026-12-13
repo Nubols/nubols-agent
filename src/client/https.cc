@@ -4,9 +4,67 @@
 #include <curl/curl.h>
 #include <exception>
 #include <memory>
+#include <mutex>
+#include <vector>
 
 namespace nebula::client {
 namespace {
+struct ReusableHandle {
+    CURLM* multi = nullptr;
+    CURL* easy = nullptr;
+    void destroy() {
+        if (easy)
+            curl_easy_cleanup(easy);
+        if (multi)
+            curl_multi_cleanup(multi);
+        easy = nullptr;
+        multi = nullptr;
+    }
+};
+
+struct HandlePool {
+    std::mutex mutex;
+    std::vector<ReusableHandle> idle;
+    ~HandlePool() {
+        std::lock_guard<std::mutex> lock(mutex);
+        for (auto& item : idle)
+            item.destroy();
+    }
+    ReusableHandle acquire() {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (!idle.empty()) {
+                auto item = idle.back();
+                idle.pop_back();
+                curl_easy_reset(item.easy);
+                return item;
+            }
+        }
+        ReusableHandle item{curl_multi_init(), curl_easy_init()};
+        if (!item.multi || !item.easy) {
+            item.destroy();
+            throw RuntimeError(0, "Cannot initialize HTTPS");
+        }
+        return item;
+    }
+    void release(ReusableHandle item, bool keep) {
+        if (!keep) {
+            item.destroy();
+            return;
+        }
+        std::lock_guard<std::mutex> lock(mutex);
+        if (idle.size() < 4)
+            idle.push_back(item);
+        else
+            item.destroy();
+    }
+};
+
+HandlePool& pool() {
+    static HandlePool instance;
+    return instance;
+}
+
 struct Transfer {
     CURL* handle;
     const Receiver& receive;
@@ -40,11 +98,15 @@ struct Transfer {
 
 HttpsReply https_request(const Endpoint& endpoint, const std::string& method, const std::string& path, const std::string& body,
                          const std::string& type, const std::function<bool()>& stopped, const Receiver& receive) {
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> handle(curl_easy_init(), curl_easy_cleanup);
-    std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)> multi(curl_multi_init(), curl_multi_cleanup);
-    CURL* easy = handle.get();
-    if (!easy || !multi)
-        throw RuntimeError(0, "Cannot initialize HTTPS");
+    struct Guard {
+        ReusableHandle handle;
+        bool keep = false;
+        ~Guard() {
+            pool().release(handle, keep);
+        }
+    } guard{pool().acquire(), false};
+    CURL* easy = guard.handle.easy;
+    CURLM* multi = guard.handle.multi;
     Transfer transfer{easy, receive, {}, {}};
     const auto url = endpoint.https_base + path;
     if (url.compare(0, 8, "https://") != 0 || endpoint.token.find_first_of("\r\n") != std::string::npos)
@@ -81,7 +143,7 @@ HttpsReply https_request(const Endpoint& endpoint, const std::string& method, co
         set(CURLOPT_POSTFIELDS, body.c_str());
     }
     // Keep certificate and host checks enabled. Never follow a redirect with credentials.
-    if (curl_multi_add_handle(multi.get(), easy) != CURLM_OK)
+    if (curl_multi_add_handle(multi, easy) != CURLM_OK)
         throw RuntimeError(0, "Cannot start HTTPS request");
     struct Detach {
         CURLM* multi;
@@ -89,25 +151,26 @@ HttpsReply https_request(const Endpoint& endpoint, const std::string& method, co
         ~Detach() {
             curl_multi_remove_handle(multi, easy);
         }
-    } detach{multi.get(), easy};
+    } detach{multi, easy};
     int running = 1;
     while (running) {
         if (stopped && stopped())
             throw RuntimeError(0, "Interrupted");
-        if (curl_multi_perform(multi.get(), &running) != CURLM_OK ||
-            (running && curl_multi_poll(multi.get(), nullptr, 0, stopped ? 40 : 1000, nullptr) != CURLM_OK))
+        if (curl_multi_perform(multi, &running) != CURLM_OK ||
+            (running && curl_multi_poll(multi, nullptr, 0, stopped ? 40 : 1000, nullptr) != CURLM_OK))
             throw RuntimeError(0, "HTTPS connection failed");
     }
     if (transfer.error)
         std::rethrow_exception(transfer.error);
     int left = 0;
-    auto* msg = curl_multi_info_read(multi.get(), &left);
+    auto* msg = curl_multi_info_read(multi, &left);
     if (!msg || msg->msg != CURLMSG_DONE)
         throw RuntimeError(0, "HTTPS request did not finish");
     transfer.reply.status = transfer.status();
     transfer.reply.complete = msg->data.result == CURLE_OK;
     if (!transfer.reply.complete && (!receive || !transfer.reply.status))
         throw RuntimeError(0, std::string("Cannot reach the runtime: ") + curl_easy_strerror(msg->data.result));
+    guard.keep = transfer.reply.complete;
     return std::move(transfer.reply);
 }
 } // namespace nebula::client

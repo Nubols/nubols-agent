@@ -37,22 +37,25 @@ async def test(root):
             writer.close()
             return
         upstream, out = await asyncio.open_connection('127.0.0.1', port)
-        if b'/api/workspaces/example/runtime/' in first:
+        cloud_proxy = b'/api/workspaces/example/runtime/' in first
+        if cloud_proxy:
             headers = await reader.readuntil(b'\r\n\r\n')
             assert b'Bearer nubols_device_' + token.encode() in headers
             out.write(first.replace(b'/api/workspaces/example/runtime/', b'/') + headers.replace(b'Bearer nubols_device_', b'Bearer '))
         else:
             out.write(first)
-        async def copy(src, dest):
+        async def copy(src, dest, rewrite=False):
             try:
                 while data := await src.read(65536):
+                    if rewrite:
+                        data = data.replace(b'/api/workspaces/example/runtime/', b'/').replace(b'Bearer nubols_device_', b'Bearer ')
                     dest.write(data)
                     await dest.drain()
             except ConnectionError:
                 pass
             finally:
                 dest.close()
-        await asyncio.gather(copy(reader, out), copy(upstream, writer))
+        await asyncio.gather(copy(reader, out, cloud_proxy), copy(upstream, writer))
 
     async def provider(reader, writer):
         headers = await reader.readuntil(b'\r\n\r\n')

@@ -439,7 +439,15 @@ static bool step(AppState& app) {
     apply_ready_chat_titles(app);
     if (input.empty())
         return !finished();
-    tui::runtime().post("/frontend/models/prefetch");
+    static std::once_flag models_prefetched;
+    std::call_once(models_prefetched, [] {
+        std::thread([] {
+            try {
+                tui::runtime().post("/frontend/models/prefetch");
+            } catch (const std::exception&) {
+            }
+        }).detach();
+    });
 
     if (input[0] == '!') { // Bash mode
         std::string cmd = input.substr(1);
