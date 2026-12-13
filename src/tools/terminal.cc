@@ -68,6 +68,7 @@ json describe(const Terminal& terminal) {
 // Waits as the call asks, then returns the new output with how the wait ended.
 json wait_and_read(Terminal& terminal, const json& args, const ToolContext& context, int default_timeout, bool quiet_wait,
                    std::optional<Terminal::Mark> since = std::nullopt) {
+    Terminal::WaitGuard waiting(terminal);
     std::optional<std::regex> until;
     if (args.contains("until") && args["until"].is_string() && !args["until"].get<std::string>().empty()) {
         try {

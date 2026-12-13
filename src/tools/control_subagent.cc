@@ -3,6 +3,7 @@
 #include "agent/subagent.hpp"
 #include "runtime/execution/run_registry.hpp"
 #include "runtime/execution/run_service.hpp"
+#include "runtime/execution/session_notices.hpp"
 #include "session/session.hpp"
 #include "session/session_manager.hpp"
 
@@ -34,6 +35,8 @@ json run(const json& args, const ToolContext& context) {
         // investigation it already did stay, so nothing is redone.
         if (!child_meta.terminal)
             return {{"error", "subagent is still running"}};
+        if (!child_meta.completion_id.empty())
+            settle_session_notice(subagent_notice_key(chat, child_meta));
         std::string message = args.value("message", "");
         if (message.empty())
             message = "Continue the task from where you stopped. Do not repeat work already done.";
