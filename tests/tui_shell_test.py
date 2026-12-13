@@ -32,26 +32,26 @@ with tempfile.TemporaryDirectory(prefix='nubols-shell-') as temp:
     def send(text):os.write(master,text.encode() if isinstance(text,str) else text)
     def command(text, expected):
         begin=len(raw);send(text+'\r')
-        wait(lambda: expected in raw[begin:] and raw.endswith(b'\x1b[2C'))
+        wait(lambda: expected in raw[begin:] and raw.endswith(b'\x1b[8C'))
         return bytes(raw[begin:])
     try:
-        wait(lambda: b'Tip:' in raw and raw.endswith(b'\x1b[2C'))
+        wait(lambda: b'Tip:' in raw and raw.endswith(b'\x1b[8C'))
         for binding in ('\x1b\r', '\x1b[13;2u', '\x1b[27;2;13~', '\x1b[13;2:1u'):
             begin=len(raw); send("!printf MODIFIED_ENTER_A" + binding + "printf MODIFIED_ENTER_B\r")
-            wait(lambda: b'MODIFIED_ENTER_AMODIFIED_ENTER_B' in raw[begin:] and raw.endswith(b'\x1b[2C'))
+            wait(lambda: b'MODIFIED_ENTER_AMODIFIED_ENTER_B' in raw[begin:] and raw.endswith(b'\x1b[8C'))
         command('!printf KEY_RELEASE_\x1b[13;2:3uOK', b'KEY_RELEASE_OK')
         out=command("![ -t 0 ] && [ -t 1 ] && [ -t 2 ] && printf '\\033[31mAUTO_RED\\033[0m\\n'", b'\x1b[31mAUTO_RED')
         assert out.count(b'\x1b[31mAUTO_RED') == 1, 'terminal output is streamed once'
         begin=len(raw);send("!printf 'INPUT_READY: '; read -r value; printf 'READ:%s\\n' \"$value\"\r")
-        wait(lambda:b'INPUT_READY: ' in raw[begin:] and not raw.endswith(b'\x1b[2C'))
+        wait(lambda:b'INPUT_READY: ' in raw[begin:] and not raw.endswith(b'\x1b[8C'))
         send('interactive value\r')
-        wait(lambda:b'READ:interactive value' in raw[begin:] and raw.endswith(b'\x1b[2C'))
+        wait(lambda:b'READ:interactive value' in raw[begin:] and raw.endswith(b'\x1b[8C'))
         tips=raw.count(b'Tip:');send('!./nubols\r')
-        wait(lambda:raw.count(b'Tip:')>tips and raw.endswith(b'\x1b[2C'))
+        wait(lambda:raw.count(b'Tip:')>tips and raw.endswith(b'\x1b[8C'))
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 18, 70, 0, 0))
         time.sleep(.15)
         begin=len(raw);send('/exit\r')
-        wait(lambda:b'\x1b[?1006l' in raw[begin:] and raw.endswith(b'\x1b[2C'))
+        wait(lambda:b'\x1b[?1006l' in raw[begin:] and raw.endswith(b'\x1b[8C'))
         command('/cwd', temp.encode())
         # Wait for output from the child before testing Ctrl+C passthrough.
         # A fixed delay can expire before the child PTY is active on a busy CI
@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-shell-') as temp:
         begin=len(raw);send("!printf '%s%s\\n' SHELL_ CANCEL_READY; sleep 30\r")
         wait(lambda:b'SHELL_CANCEL_READY' in raw[begin:])
         send(b'\x03')
-        wait(lambda:b'\x1b[?1006l' in raw[begin:] and raw.endswith(b'\x1b[2C'))
+        wait(lambda:b'\x1b[?1006l' in raw[begin:] and raw.endswith(b'\x1b[8C'))
         command('/cwd', temp.encode())
         send('/exit\r');process.wait(timeout=5)
         assert process.returncode==0

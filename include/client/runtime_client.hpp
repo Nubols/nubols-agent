@@ -47,7 +47,7 @@ public:
 
     // The response's JSON body (null when it has none). Throws RuntimeError
     // unless the runtime answered with a 2xx status. Safe from any thread.
-    nlohmann::json get(const std::string& path, const Query& query = {}) const;
+    nlohmann::json get(const std::string& path, const Query& query = {}, const std::function<bool()>& stopped = {}) const;
     nlohmann::json post(const std::string& path, const nlohmann::json& body = nlohmann::json::object()) const;
     nlohmann::json put(const std::string& path, const nlohmann::json& body) const;
     nlohmann::json patch(const std::string& path, const nlohmann::json& body) const;

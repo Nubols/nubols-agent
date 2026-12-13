@@ -93,7 +93,7 @@ with tempfile.TemporaryDirectory() as directory:
         time.sleep(0.12)
         pump()
     try:
-        wait(lambda: any((row['text'] == '> ' or row['text'] == '>' for row in snapshot['lines'])))
+        wait(lambda: any((row['text'] == 'local > ' or row['text'] == 'local >' for row in snapshot['lines'])))
         os.write(master, b'RESIZE\r')
         wait(started.is_set)
         phase.release()

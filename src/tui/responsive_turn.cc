@@ -1,9 +1,10 @@
+#include "tui/app.hpp"
 #include "tui/background_view.hpp"
 #include "tui/chat.hpp"
 #include "tui/colors.hpp"
-#include "tui/fields.hpp"
 #include "tui/commands.hpp"
 #include "tui/display_lock.hpp"
+#include "tui/fields.hpp"
 #include "tui/interrupt.hpp"
 #include "tui/live_runs.hpp"
 #include "tui/live_screen.hpp"
@@ -332,10 +333,10 @@ char* read_conversation_input() {
             std::string output = "\033[?2026h\033[?7l\033[?25l\033[H\033[2J";
             const size_t begin = conversation_viewport.begin(), end = conversation_viewport.end();
             for (size_t i = begin; i < end; ++i) {
-                const auto line = i < body.size()                      ? body[i]
-                                  : (header_rows && i == header_row)   ? header
-                                  : i >= input_row                     ? input[start + i - input_row]
-                                                                       : "";
+                const auto line = i < body.size()                    ? body[i]
+                                  : (header_rows && i == header_row) ? header
+                                  : i >= input_row                   ? input[start + i - input_row]
+                                                                     : "";
                 output += "\033[" + std::to_string(i - begin + 1) + ";1H" + line + "\033[0m";
             }
             const size_t cursor_row = input_row + cursor.first - start;
@@ -696,8 +697,7 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
             const std::string index_prefix = "  " + std::to_string(i + 1) + " ";
             if (queued[i].is_hook()) {
                 constexpr const char* kHookTag = "[hook] ";
-                const std::string label =
-                    queued[i].text.rfind(kHookTag, 0) == 0 ? queued[i].text.substr(7) : queued[i].text;
+                const std::string label = queued[i].text.rfind(kHookTag, 0) == 0 ? queued[i].text.substr(7) : queued[i].text;
                 const size_t used = index_prefix.size() + 7;
                 const size_t budget = max_cols > used ? max_cols - used : 1;
                 lines.push_back(std::string(c(kGray)) + index_prefix + c(kCyan) + "[hook]" + c(kReset) + " " + c(kLightGray) +
@@ -797,7 +797,7 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
             LiveDocument header;
             const std::string base_status = cancel_requested ? "Cancelling"
                                             : tool_waiting   ? "Awaiting permission"
-                                                             : running_tool_status(pending_tool->name, pending_tool->args, tool_seconds);
+                                                           : running_tool_status(pending_tool->name, pending_tool->args, tool_seconds);
             const std::string status = (!cancel_requested && !tool_waiting && frame >= 0)
                                            ? std::string(kSpinnerFrames[frame % 4]) + " " + base_status
                                            : base_status;
@@ -1318,7 +1318,7 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
                 } else {
                     dispatch_live_command(input_text);
                 }
-                if (open_chat() != chat) {
+                if (open_chat() != chat || !next_connection.empty()) {
                     detached = true;
                     editor.len = editor.pos = 0;
                     editor.buf[0] = '\0';

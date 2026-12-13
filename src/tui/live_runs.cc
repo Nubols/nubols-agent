@@ -94,6 +94,10 @@ void read_feed() {
 
 void follow_runtime() {
     std::unique_lock<std::mutex> lock(mutex);
+    connected = false;
+    lost = false;
+    forgotten.clear();
+    runs.clear();
     following = true;
     feed_thread = std::thread(read_feed);
     changed.wait(lock, [] {
@@ -111,6 +115,8 @@ void unfollow_runtime() {
     }
     if (feed_thread.joinable())
         feed_thread.join();
+    feed.reset();
+    clear_background_view();
 }
 
 bool runtime_lost() {

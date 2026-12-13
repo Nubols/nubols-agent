@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline PTY regression: commands, background navigation, child approvals/steering/cancel."""
 import fcntl
+import re
 import http.server
 import json
 import os
@@ -149,7 +150,7 @@ try:
             send('\r')
             see('CHILD_STREAMING')
             send('child steer\r')
-            see('1 queued')
+            wait(lambda: re.search(rb'1 (?:\x1b\[[0-9;]*m)*child steer', output[mark:]))
             send(b'\x13')
             see('CHILD_STEERED')
             wait(child_disconnected.is_set)  # steering cuts the child's streaming answer

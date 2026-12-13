@@ -173,8 +173,14 @@ the hostname. Use `--name` for another user or project on the same host.
 Removing a connection leaves the remote chats untouched.
 
 Use `/connect` in the TUI to choose a saved connection or return to this
-computer. Confirming a switch closes the previous session before connecting.
-If the new connection fails, start Nubols again to return.
+computer. Connections stay open until you disconnect or exit. The prompt
+shows the destination, for example `local >` or `cloud >`. Use `/chats`
+to open a chat on any connected runtime. Titles and runtime names filter
+across connections. Transcript searches stay on the current runtime.
+
+To disconnect just one remote, highlight it in `/connect` and press Ctrl+D.
+Disconnecting closes its transport, including any private SSH runtime.
+Saved connection details and chat files stay in place.
 
 ### Sign in through Nubols Cloud
 

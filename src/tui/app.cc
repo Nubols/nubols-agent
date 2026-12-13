@@ -49,6 +49,7 @@ struct AppState {
     tui::ChatView view;
     std::string agent; // the open chat's profile, "" for the default
     std::vector<PendingTitle> pending_titles;
+    std::future<void> prefetch;
     std::deque<tui::QueuedInput> pending_input;
     bool composer_gap_ready = false;
 };
@@ -164,6 +165,7 @@ static void setup_line_editor() {
     linenoiseSetIdleCallback(watch_idle_prompt);
     linenoiseSetEditorCallback(edit_draft);
     linenoiseHistorySetMaxLen(500);
+    linenoiseHistoryClear();
     tui::load_recall();
     linenoiseSetMultiLine(1);
     linenoiseSetCompletionCallback(completion_callback);
@@ -181,7 +183,7 @@ static size_t linenoise_rendered_rows(const std::string& text) {
     while (pos <= text.size()) {
         const size_t nl = text.find('\n', pos);
         const std::string line = nl == std::string::npos ? text.substr(pos) : text.substr(pos, nl - pos);
-        const size_t width = (first ? 2 : 0) + linenoiseDisplayWidth(line.data(), line.size());
+        const size_t width = (first ? 2 + tui::prompt_runtime.size() : 0) + linenoiseDisplayWidth(line.data(), line.size());
         rows += width == 0 ? 1 : (width + cols - 1) / cols;
         first = false;
         if (nl == std::string::npos)
@@ -358,7 +360,7 @@ static void run_shell_shortcut(AppState& app, const std::string& cmd) {
     }
     linenoiseSetContinuousMode(1);
     linenoiseSetIdleCallback(watch_idle_prompt);
-    app.composer_gap_ready = ran;
+    app.composer_gap_ready = false;
     if (ran)
         app.view.load(app.chat_name); // the runtime added the command
 }
@@ -389,7 +391,7 @@ static void sync_chat_after_command(AppState& app, bool previous_empty) {
 }
 
 static void open_first_chat(AppState& app, const tui::Options& options) {
-    const std::string continued = options.continue_chat ? choose_continue_chat() : "";
+    const std::string continued = options.continue_chat ? choose_continue_chat() : tui::runtime_connections.at(tui::active).chat;
     app.chat_name = continued.empty() ? tui::new_unsaved_chat() : continued;
     json request = json::object();
     if (!options.agent.empty())
@@ -406,7 +408,7 @@ static void open_first_chat(AppState& app, const tui::Options& options) {
     app.pending_input = tui::load_queued_input(app.chat_name);
     print_banner();
     print_session_info(info);
-    if (options.continue_chat)
+    if (options.continue_chat || !continued.empty())
         print_resume_context(app.view);
     if (!options.warning.empty())
         std::cerr << "nubols: warning: " << options.warning << "\n";
@@ -474,15 +476,16 @@ static bool step(AppState& app) {
     apply_ready_chat_titles(app);
     if (input.empty())
         return !finished();
-    static std::once_flag models_prefetched;
-    std::call_once(models_prefetched, [] {
-        std::thread([] {
+    if (!app.prefetch.valid()) {
+        app.prefetch = std::async(std::launch::async, [client = tui::runtime_connections.at(tui::active).client] {
             try {
-                tui::runtime().post("/frontend/models/prefetch");
+                client->request("POST", "/frontend/models/prefetch", json::object(), [] {
+                    return tui::closing.load();
+                });
             } catch (const std::exception&) {
             }
-        }).detach();
-    });
+        });
+    }
 
     if (input[0] == '!') { // Bash mode
         std::string cmd = input.substr(1);
@@ -519,14 +522,19 @@ static void recover(AppState& app) {
 
 int tui::run(const Options& options) {
     install_signal_handlers();
+    AppState app;
+    closing = false;
     follow_runtime();
     struct Unfollow {
         ~Unfollow() {
+            closing = true;
+            if (command_lookup.valid())
+                command_lookup.wait();
             unfollow_runtime();
         }
     } unfollow;
-    AppState app;
     app.remote = options.remote;
+    prompt_runtime = active + " ";
     register_builtin_commands();
     open_first_chat(app, options);
     setup_line_editor();
@@ -535,7 +543,7 @@ int tui::run(const Options& options) {
             set_conversation_screen(false);
         }
     } screen_reset;
-    while (!finished()) {
+    while (!finished() && next_connection.empty()) {
         try {
             if (!step(app))
                 break;
@@ -568,6 +576,8 @@ int tui::run(const Options& options) {
     } catch (const RuntimeError&) {
     }
     std::cout << "\n";
-    tui::print_status("Session", "Exiting...");
+    runtime_connections.at(active).chat = open_chat();
+    if (next_connection.empty())
+        tui::print_status("Session", "Exiting...");
     return 0;
 }

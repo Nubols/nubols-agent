@@ -58,7 +58,7 @@ if sys.argv[1:] == ['auth', 'status', '--json']:
         os.write(master, value.encode())
 
     def ready():
-        return output.endswith(b'\x1b[2C')
+        return output.endswith(b'\x1b[8C')
 
     try:
         wait(ready)

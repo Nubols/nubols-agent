@@ -102,10 +102,10 @@ with tempfile.TemporaryDirectory(prefix='nubols-wheel-') as directory:
         wait(lambda: b'> ' in raw)
         send(b'SCROLL_TEST\r')
         wait(lambda: 'LIVE_ROW_040' in screen.paragraphs())
-        assert b'\x1b[?1000h\x1b[?1006h' in raw
+        assert b'\x1b[?1000h\x1b[?1002h\x1b[?1006h' in raw
         send(b'draft-wheel')
-        wait(lambda: '> draft-wheel' in screen.paragraphs())
-        assert ''.join(screen.rows[11]).rstrip() == '> draft-wheel', 'typed composer stays on the bottom row'
+        wait(lambda: 'local > draft-wheel' in screen.paragraphs())
+        assert ''.join(screen.rows[11]).rstrip() == 'local > draft-wheel', 'typed composer stays on the bottom row'
         assert b'\x1b[38;5;153mdraft-wheel' in raw
         # SGR wheel up reaches the first conversation, including user text
         # beyond the ordinary 220-byte preview and assistant text beyond 4 KiB.
@@ -123,28 +123,28 @@ with tempfile.TemporaryDirectory(prefix='nubols-wheel-') as directory:
         send(b'\x1b[<0;5;5M\x1b[<0;5;5m\x1b[<32;6;5M')
         send(b'\x1b[<'); time.sleep(.01); send(b'68;15;4M')
         pump()
-        assert '> draft-wheel' not in screen.paragraphs(), 'composer scrolls out of view with history'
+        assert 'local > draft-wheel' not in screen.paragraphs(), 'composer scrolls out of view with history'
         send(b'x')
         wait(lambda: '> draft-wheelx' in screen.paragraphs())
         send(b'\x7f')
-        wait(lambda: '> draft-wheel' in screen.paragraphs())
+        wait(lambda: 'local > draft-wheel' in screen.paragraphs())
         # Legacy X10 wheel-down returns to the stream. The same draft survives.
         send((b'\x1b[M' + bytes([97, 47, 36]))*100)
         wait(lambda: 'LIVE_ROW_' in screen.paragraphs() and 'FULL_USER_SECOND_LINE' not in screen.paragraphs())
-        assert '> draft-wheel' in screen.paragraphs()
+        assert 'local > draft-wheel' in screen.paragraphs()
         # One notch scrolls three rows without jumping through input history.
         # Wait for it to land (the composer leaves the bottom row) rather than
         # for a fixed time: under load the TUI may not have read it yet, and a
         # view taken before then still follows the stream.
         send(b'\x1b[<64;15;4M')
-        wait(lambda: '> draft-wheel' not in screen.paragraphs())
+        wait(lambda: 'local > draft-wheel' not in screen.paragraphs())
         held = settled()
         time.sleep(.2); pump()
         assert screen.paragraphs() == held, 'one wheel notch anchors the viewport'
         send(b'\x1b[<65;15;4M'*100)
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 18, 43, 0, 0))
         screen.resize(43, 18); os.kill(process.pid, signal.SIGWINCH)
-        wait(lambda: '> draft-wheel' in screen.paragraphs())
+        wait(lambda: 'local > draft-wheel' in screen.paragraphs())
         send(b'\x1b[<64;15;4M'*100)
         wait(at_top)
         assert 'FULL_USER_SECOND_LINE' in screen.paragraphs()
@@ -158,7 +158,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-wheel-') as directory:
             send(b'\x1b[<65;15;4M'*100)
         wait(lambda: b'\x1b[?1000l\x1b[?1006l' in raw and screen.main is None)
         wait(lambda: 'FINISHED_SCROLL_TEST' in screen.paragraphs())
-        assert '> draft-wheel' in screen.paragraphs()
+        assert 'local > draft-wheel' in screen.paragraphs()
         send(b'\x15/exit\r')
         wait(lambda: process.poll() is not None)
         assert process.returncode == 0

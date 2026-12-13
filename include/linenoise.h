@@ -138,6 +138,7 @@ void linenoiseSetFreeHintsCallback(linenoiseFreeHintsCallback*);
 void linenoiseAddCompletion(linenoiseCompletions*, const char*);
 
 /* History API. */
+void linenoiseHistoryClear(void);
 int linenoiseHistoryAdd(const char* line);
 int linenoiseHistorySetMaxLen(int len);
 int linenoiseHistorySave(const char* filename);
