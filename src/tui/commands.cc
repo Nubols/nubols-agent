@@ -1065,7 +1065,7 @@ void register_builtin_commands() {
                       }});
 
     register_command(
-        {"auth", "Sign in to a provider: /auth chatgpt|claude|opencode|openrouter|ollama|firecrawl",
+        {"auth", "Sign in to a provider: /auth chatgpt|claude|antigravity|opencode|openrouter|ollama|firecrawl",
          [](ChatView&, const std::string& args) {
              // Every sign-in first reports an existing one and asks before
              // replacing it, defaulting to No. Cancelling at any later step
@@ -1161,6 +1161,27 @@ void register_builtin_commands() {
                      std::cout << "Claude Code is not signed in. Run /auth claude to try again.\n";
                  return CommandResult::Continue;
              }
+             if (args == "antigravity" || args == "agy") {
+                 const auto status = tui::runtime().get("/auth/antigravity").value("status", "");
+                 if (status == "missing") {
+                     std::cout << "Install the Antigravity CLI (agy), then run /auth antigravity again.\n";
+                     return CommandResult::Continue;
+                 }
+                 if (status == "connected" && keep_existing("Antigravity is already connected."))
+                     return CommandResult::Continue;
+                 if (status != "connected" && status != "signed_out") {
+                     std::cout << "Couldn't read Antigravity sign-in status. Run agy acp --login in your terminal.\n";
+                     return CommandResult::Continue;
+                 }
+                 std::cout << "Starting agy acp --login…\n" << std::flush;
+                 if (!tui::show_antigravity_login(tui::quit))
+                     return CommandResult::Continue;
+                 if (tui::runtime().get("/auth/antigravity", {{"refresh", "1"}}).value("status", "") == "connected")
+                     std::cout << "Antigravity connected. Use /models to choose an Antigravity model.\n";
+                 else
+                     std::cout << "Antigravity is not signed in. Run /auth antigravity to try again.\n";
+                 return CommandResult::Continue;
+             }
              if (args == "opencode") {
                  const auto source = key_source("/auth/opencode");
                  if (!source.empty() && keep_existing("An OpenCode Go key is already configured (" + source + ")."))
@@ -1220,7 +1241,7 @@ void register_builtin_commands() {
                                << ". Start it with ollama serve, or set NUBOLS_OLLAMA_BASE_URL.\n";
                  return CommandResult::Continue;
              }
-             std::cout << "Usage: /auth chatgpt|claude|opencode|openrouter|ollama|firecrawl\n";
+             std::cout << "Usage: /auth chatgpt|claude|antigravity|opencode|openrouter|ollama|firecrawl\n";
              return CommandResult::Continue;
          }});
 

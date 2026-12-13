@@ -171,4 +171,16 @@ bool show_claude_login(std::atomic<bool>& stop) {
         },
         stop);
 }
+
+bool show_antigravity_login(std::atomic<bool>& stop) {
+    return show_command(
+        nlohmann::json::object(),
+        [](const nlohmann::json& request) {
+            return runtime().post("/auth/antigravity", request);
+        },
+        [](const nlohmann::json& started) {
+            runtime().post(route({"chat", started.at("chat"), "terminals", started.at("terminal"), "stop"}));
+        },
+        stop);
+}
 } // namespace tui

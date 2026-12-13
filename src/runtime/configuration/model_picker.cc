@@ -2,6 +2,7 @@
 #include "auth/codex_auth.hpp"
 #include "config/agent_md.hpp"
 #include "config/config.hpp"
+#include "remote/antigravity_source.hpp"
 #include "remote/claude_cli_source.hpp"
 #include "remote/model_catalog.hpp"
 #include "remote/model_registry.hpp"
@@ -29,6 +30,8 @@ std::chrono::steady_clock::time_point prefetch_started{};
 std::string provider_name(const std::string& id) {
     if (id == "claude-agent")
         return "Claude Code";
+    if (id == "antigravity")
+        return "Antigravity";
     if (const auto definition = find_provider(id))
         return definition->display_name;
     return id;
@@ -38,6 +41,9 @@ std::string provider_name(const std::string& id) {
 std::vector<RuntimeModelInfo> discover_models(json& warnings) {
     auto claude_future = std::async(std::launch::async, [] {
         return claude_cli_models(claude_cli_status());
+    });
+    auto antigravity_future = std::async(std::launch::async, [] {
+        return antigravity_models(antigravity_status());
     });
     std::string chatgpt_error;
     auto chatgpt_future = std::async(std::launch::async, [&] {
@@ -50,6 +56,8 @@ std::vector<RuntimeModelInfo> discover_models(json& warnings) {
     std::vector<RuntimeModelInfo> models = built_in_runtime_models();
     const auto claude = claude_future.get();
     models.insert(models.end(), claude.begin(), claude.end());
+    const auto agy = antigravity_future.get();
+    models.insert(models.end(), agy.begin(), agy.end());
     for (const auto& model : chatgpt_future.get()) {
         if (auto route = infer_provider_model_route("openai-chatgpt", model.slug)) {
             route->display_name = model.display_name;
@@ -163,6 +171,9 @@ void prefetch_models() {
         try {
             auto claude = std::async(std::launch::async, [] {
                 return claude_cli_models(claude_cli_status());
+            });
+            auto antigravity = std::async(std::launch::async, [] {
+                return antigravity_models(antigravity_status());
             });
             auto chatgpt = std::async(std::launch::async, [] {
                 return chatgpt_has_credentials() ? chatgpt_list_models(nullptr) : std::vector<CodexModelInfo>{};

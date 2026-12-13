@@ -3,6 +3,7 @@
 
 #include "config/config.hpp"
 #include "remote/anthropic_source.hpp"
+#include "remote/antigravity_source.hpp"
 #include "remote/claude_cli_source.hpp"
 #include "remote/codex_source.hpp"
 #include "remote/curl_source.hpp"
@@ -103,6 +104,12 @@ std::unique_ptr<EventSource> make_provider_source(const std::string& provider, c
         if (const auto session = SessionManager::instance().get(session_name))
             model = session->effective_model();
         return make_claude_cli_source(request, model, stop_flag);
+    }
+    if (provider == "antigravity") {
+        auto model = config_get_model();
+        if (const auto session = SessionManager::instance().get(session_name))
+            model = session->effective_model();
+        return make_antigravity_source(request, model, stop_flag);
     }
     // Catalog providers route each model to their own endpoint; a config that
     // names only the provider and model must not fall back to the placeholder URL.

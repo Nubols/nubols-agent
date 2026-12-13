@@ -115,6 +115,7 @@ AGENT_SRCS = \
     $(SRC_DIR)/remote/curl_source.cc \
     $(SRC_DIR)/remote/codex_source.cc \
     $(SRC_DIR)/remote/claude_cli_source.cc \
+    $(SRC_DIR)/remote/antigravity_source.cc \
     $(SRC_DIR)/remote/provider_process.cc \
     $(SRC_DIR)/remote/stream_parser.cc \
     $(SRC_DIR)/remote/openai_source.cc
