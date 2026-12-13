@@ -5,6 +5,7 @@
 #include "linenoise.h"
 #include "runtime/runtime_info.hpp"
 #include "tui/app.hpp"
+#include "tui/colors.hpp"
 #include "tui/runtime.hpp"
 #include "tui/terminal_capture.hpp"
 #include <cstdlib>
@@ -234,15 +235,36 @@ Endpoint cloud_login() {
     const auto code = challenge.at("user_code").get<std::string>();
     if (code.size() != 9 || code[4] != '-' || code.find_first_not_of("ABCDEFGHJKLMNPQRSTUVWXYZ23456789-") != std::string::npos)
         throw std::runtime_error("Invalid device code");
-    std::cout << "Open " << origin << "/app#connect in your browser and sign in.\n"
-              << "Enter code " << code << " to approve this terminal for the selected workspace.\n"
-              << "Waiting for approval (5 minutes). Press Ctrl+C to cancel.\n"
+    const bool tty = isatty(STDOUT_FILENO);
+    const char* gray = tui::c(tui::kGray);
+    const char* white = tui::c(tui::kWhite);
+    const char* heading = tui::c(tui::kHeading);
+    const char* blue = tui::c(tui::kBlue);
+    const char* reset = tui::c(tui::kReset);
+    std::cout << gray << "Open " << white << origin << "/app#connect" << gray << " in your browser and sign in.\n"
+              << "Enter code " << heading << "\033[1m" << code << reset << "\n\n"
               << std::flush;
-    auto deadline = std::chrono::steady_clock::now() + 5min;
+    const auto started = std::chrono::steady_clock::now();
+    auto deadline = started + 5min;
     auto delay = 3s;
     const auto body = json{{"device_code", challenge.at("device_code")}}.dump();
+    auto paint_wait = [&] {
+        if (!tty)
+            return;
+        static constexpr const char* kSpin[4] = {"|", "/", "-", "\\"};
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+        const std::string dots(static_cast<size_t>((ms / 600) % 3 + 1), '.');
+        const std::string padded = dots + std::string(3 - dots.size(), ' ');
+        std::cout << "\r\033[2K  " << blue << kSpin[(ms / 150) % 4] << " Waiting for approval" << padded << reset << "  " << gray
+                  << "Ctrl+C cancel" << reset << std::flush;
+    };
     while (std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(delay);
+        const auto next_poll = std::min(deadline, std::chrono::steady_clock::now() + delay);
+        while (std::chrono::steady_clock::now() < next_poll) {
+            paint_wait();
+            std::this_thread::sleep_for(100ms);
+        }
+        paint_wait();
         const auto result = https_request(login, "POST", "/token", body, "application/json", {});
         const auto data = json::parse(result.body, nullptr, false);
         if (!data.is_object())
@@ -261,9 +283,16 @@ Endpoint cloud_login() {
             workspace.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos ||
             token.compare(0, 14, "nubols_device_") != 0)
             break;
-        std::cout << "Connected to Cloud workspace " << workspace << "\n";
-        return {"", "", 0, token, origin + "/api/workspaces/" + workspace + "/runtime"};
+        if (tty)
+            std::cout << "\r\033[2K";
+        const std::string runtime_url = origin + "/api/workspaces/" + workspace + "/runtime";
+        save_cloud_session({origin, workspace, token, runtime_url, true});
+        std::cout << white << "Cloud" << gray << " connected, Open a new chat on this runtime with " << white << "/new" << gray
+                  << " or switch to a chat with " << white << "/chats" << reset << "\n";
+        return {"", "", 0, token, runtime_url};
     }
+    if (tty)
+        std::cout << "\r\033[2K" << std::flush;
     throw std::runtime_error("Cloud sign-in expired or was refused. Run nubols connect cloud to retry.");
 }
 
@@ -280,6 +309,27 @@ void check_endpoint(const Endpoint& endpoint) {
         if (e.status != 0)
             throw std::runtime_error("Runtime check failed (HTTP " + std::to_string(e.status) + ")");
         throw;
+    }
+}
+
+std::optional<Endpoint> try_saved_cloud(bool auto_only) {
+    const auto saved = load_cloud_session();
+    if (!saved || (auto_only && !saved->auto_connect))
+        return std::nullopt;
+    const auto* configured = std::getenv("NUBOLS_CLOUD_URL");
+    const std::string origin = configured && *configured ? configured : "https://nubols.com";
+    if (!saved->origin.empty() && saved->origin != origin)
+        return std::nullopt;
+    Endpoint ep{"", "", 0, saved->token, saved->url};
+    try {
+        check_endpoint(ep);
+        return ep;
+    } catch (const RuntimeError& e) {
+        if (e.status == 401 || e.status == 403)
+            clear_cloud_session();
+        return std::nullopt;
+    } catch (const std::exception&) {
+        return std::nullopt;
     }
 }
 } // namespace
@@ -318,6 +368,13 @@ struct Terminal {
         (void)!chdir(ready->workspace.c_str());
         tui::active = "local";
         tui::connect_runtime(ready->endpoint);
+        // Restore saved Cloud connection silently if previously connected.
+        if (auto cloud_ep = try_saved_cloud(true)) {
+            tui::active = "cloud";
+            tui::connect_runtime(std::move(*cloud_ep));
+            tui::runtime_connections.at("cloud").address = "cloud";
+            tui::active = "local";
+        }
         start = {cli.agent_name, cli.security_mode, cli.continue_chat, ready->warning};
     }
     int open_remote(int argc, char** argv);
@@ -338,7 +395,7 @@ int Terminal::open_remote(int argc, char** argv) {
         std::string arg = argv[i];
         if (arg == "--continue")
             resume = true;
-        else if (arg == "--workspace" && i + 1 < argc)
+        else if ((arg == "--workspace" || arg == "--cwd") && i + 1 < argc)
             entry.workspace = argv[++i];
         else if (arg == "--name" && !saved && i + 1 < argc)
             entry.name = argv[++i];
@@ -346,14 +403,25 @@ int Terminal::open_remote(int argc, char** argv) {
             throw std::runtime_error("Invalid connect options. Use --name NAME, --continue or --workspace PATH for SSH.");
     }
     if (entry.address == "cloud" && !saved && isatty(STDIN_FILENO)) {
-        if (!entry.workspace.empty() || !entry.name.empty())
-            throw std::runtime_error("Usage: nubols connect cloud [--continue]");
-        auto endpoint = cloud_login();
-        check_endpoint(endpoint);
+        if (!entry.name.empty())
+            throw std::runtime_error("Usage: nubols connect cloud [--continue] [--workspace path]");
+        Endpoint endpoint;
+        if (auto cached = try_saved_cloud(false)) {
+            endpoint = std::move(*cached);
+            set_cloud_auto_connect(true);
+            const char* gray = tui::c(tui::kGray);
+            const char* white = tui::c(tui::kWhite);
+            const char* reset = tui::c(tui::kReset);
+            std::cout << white << "Cloud" << gray << " connected, Open a new chat on this runtime with " << white << "/new" << gray
+                      << " or switch to a chat with " << white << "/chats" << reset << "\n";
+        } else {
+            endpoint = cloud_login();
+            check_endpoint(endpoint);
+        }
         tui::active = "cloud";
         tui::connect_runtime(std::move(endpoint));
         tui::runtime_connections.at(tui::active).address = "cloud";
-        start = {"", "", resume, "", "cloud"};
+        start = {"", "", resume, "", "cloud", true, !entry.workspace.empty(), entry.workspace};
         return 0;
     }
     const auto& target = entry.address;
@@ -424,7 +492,11 @@ int Terminal::run() {
         }
         auto next = std::exchange(tui::next_connection, {});
         auto drop = std::exchange(tui::disconnect, {});
+        auto workspace = std::exchange(tui::next_connection_workspace, {});
+        auto name = std::exchange(tui::next_connection_name, {});
         const bool keep = std::exchange(tui::keep_active, false);
+        const bool force_new = std::exchange(tui::new_chat_on_switch, false);
+        auto new_cwd = std::exchange(tui::new_chat_cwd, {});
         const auto previous = tui::active;
         start = {};
         try {
@@ -433,12 +505,26 @@ int Terminal::run() {
             } else if (next == "local") {
                 open_local({});
             } else {
-                char* args[] = {nullptr, nullptr, next.data()};
-                open_remote(3, args);
+                std::vector<std::string> storage = {"nubols", "connect", next};
+                if (!workspace.empty()) {
+                    storage.push_back("--workspace");
+                    storage.push_back(workspace);
+                }
+                if (!name.empty()) {
+                    storage.push_back("--name");
+                    storage.push_back(name);
+                }
+                std::vector<char*> args;
+                args.reserve(storage.size());
+                for (auto& s : storage)
+                    args.push_back(s.data());
+                open_remote(static_cast<int>(args.size()), args.data());
             }
             if (keep && tui::runtime_connections.count(previous))
                 tui::active = previous;
             if (!drop.empty()) {
+                if (drop == "cloud")
+                    set_cloud_auto_connect(false);
                 tui::runtime_connections.erase(drop);
                 tunnels.erase(drop);
             }
@@ -447,6 +533,12 @@ int Terminal::run() {
         }
         auto& current = tui::runtime_connections.at(tui::active);
         start.remote = current.address;
+        start.show_banner = false;
+        start.force_new_chat = force_new;
+        if (!new_cwd.empty())
+            start.initial_cwd = std::move(new_cwd);
+        if (force_new)
+            current.chat.clear();
         if (!tui::selected_chat.empty())
             current.chat = std::exchange(tui::selected_chat, {});
     }

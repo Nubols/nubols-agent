@@ -47,6 +47,8 @@ const std::vector<CliSection>& cli_sections() {
              {"--configurer", "Start with the configurer agent and enable agent setup tools"},
              {"--debug", "Write structured diagnostics to .nubols/nubols-debug.log"},
              {"--workspace <path>", "Set the workspace root (default: current directory)"},
+             {"--cwd <path>", "Alias for --workspace; set initial chat directory"},
+             {"--runtime <target>", "Start on a runtime (local, cloud, user@server, https://host, or saved name)"},
              {"--nubols-dir <path>", "Set the persistent .nubols directory"},
              {"-h, --help", "Show this help message and exit"},
              {"--version", "Show release version, build revision, and installation info as JSON"},
@@ -77,7 +79,7 @@ CliOptions parse_cli_options(int argc, char** argv) {
                                                            : BatchOutputFormat::Text;
             }
         } else if (arg == "--batch" || arg == "--timeout" || arg == "--max-requests" || arg == "--max-cost" || arg == "--security" ||
-                   arg == "--agent" || arg == "--workspace" || arg == "--nubols-dir") {
+                   arg == "--agent" || arg == "--workspace" || arg == "--cwd" || arg == "--runtime" || arg == "--nubols-dir") {
             if (i + 1 < argc && std::string(argv[i + 1]).rfind("--", 0) != 0)
                 ++i;
         }
@@ -177,14 +179,16 @@ CliOptions parse_cli_options(int argc, char** argv) {
                 return options;
             }
             options.agent_name = argv[++i];
-        } else if (arg == "--workspace" || arg == "--nubols-dir") {
+        } else if (arg == "--workspace" || arg == "--cwd" || arg == "--runtime" || arg == "--nubols-dir") {
             if (i + 1 >= argc) {
-                options.error = arg + " requires a path";
+                options.error = arg + (arg == "--runtime" ? " requires a target" : " requires a path");
                 return options;
             }
             const std::string value = argv[++i];
-            if (arg == "--workspace")
+            if (arg == "--workspace" || arg == "--cwd")
                 options.workspace_root = value;
+            else if (arg == "--runtime")
+                options.runtime_target = value;
             else
                 options.nebula_dir = value;
         } else {

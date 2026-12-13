@@ -192,15 +192,22 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         assert narrow_grid.count('Mon') == 2
         assert all(len(line) <= 30 for line in narrow_grid.splitlines() if line.startswith(('Mon','Tue','Wed','Thu','Fri','Sat','Sun')))
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 130, 0, 0))
-        user_text = command('/commands')
-        assert re.findall(r'^  /(\w+)\s+', user_text, re.M) == ['alpha', 'zebra']
+        def open_commands_picker():
+            b = len(output); send('/commands\r')
+            wait(lambda: b'Enter run' in output[b:])
+            text = ANSI.sub('', output[b:].decode(errors='replace')).replace('\r', '')
+            send('\x1b'); wait(lambda: output.endswith(b'\x1b[2C'))
+            return text
+        user_text = open_commands_picker()
+        assert '/alpha' in user_text and '/zebra' in user_text, user_text
+        assert user_text.index('/alpha') < user_text.index('/zebra'), user_text
         late = state / 'commands' / 'late.md'
         late.write_text('!`true`\n')  # Expands to nothing, so no agent turn starts.
-        assert '/late' in command('/commands'), 'new custom command discovered without restart'
+        assert '/late' in open_commands_picker(), 'new custom command discovered without restart'
         late_text = command('/late')
         assert 'Unknown command' not in late_text and 'expanded to an empty prompt' in late_text, 'new custom command dispatched without TUI registration'
         late.unlink()
-        assert '/late' not in command('/commands'), 'deleted command removed without restart'
+        assert '/late' not in open_commands_picker(), 'deleted command removed without restart'
         slow = state / 'commands' / 'slow.md'
         slow.write_text('Waiting: !`printf started > slow-started; sleep 30`\n')
         begin = len(output); send('/slow\r')
@@ -211,12 +218,12 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         slow.unlink()
 
 
-        begin = len(output); agents_text = command('/agents')
-        assert 'list-test' in agents_text
-        assert 'Agent     Default' in agents_text and 'Model     mock-model · mock' in agents_text
-        assert 'Effort    ' in agents_text and 'Tools     ' in agents_text
-        assert '(config)' not in agents_text and 'agent:' not in agents_text and 'model:' not in agents_text
-        assert b'\x1b[38;5;244mAgent\x1b[0m     \x1b[97mDefault' in output[begin:]
+        begin = len(output); send('/agents\r')
+        wait(lambda: b'list-test' in output[begin:] and b'Enter select' in output[begin:])
+        send('\x1b'); wait(lambda: output.endswith(b'\x1b[2C'))
+        begin = len(output); agents_text = command('/agent')
+        assert 'Agent Default' in agents_text, agents_text
+        assert b'\x1b[38;5;244mAgent\x1b[0m \x1b[97mDefault' in output[begin:]
         cwd_text = command('/cwd')
         assert f'Directory {directory}' in cwd_text
         assert '!pwd' not in cwd_text

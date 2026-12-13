@@ -30,6 +30,7 @@
 #include <poll.h>
 #include <set>
 #include <sstream>
+#include <termios.h>
 #include <thread>
 #include <unistd.h>
 #include <unordered_map>
@@ -352,8 +353,6 @@ static std::vector<tui::LiveSelectRow> chat_picker_rows(const std::vector<json>&
         if (chat.value("depth", 0) > 0)
             row.prefix = std::string("  ") + (chat.value("last_child", true) ? "└ " : "├ ");
         row.title = chat.value("title", "");
-        if (chat.contains("_runtime") && tui::runtime_connections.size() > 1)
-            row.title = "[" + chat.at("_runtime").get<std::string>() + "] " + row.title;
         if (chat.value("kind", "") == "subagent")
             row.title_color = tui::c(tui::kGray);
         if (chat.value("has_hooks", false)) {
@@ -408,22 +407,51 @@ static bool save_key(const std::string& path, const std::string& key) {
     }
 }
 
+static std::string runtime_display_name(const std::string& id) {
+    if (id.empty() || id == "local")
+        return "Local";
+    if (id == "cloud")
+        return "Cloud";
+    return id;
+}
+
+static std::string scoped_title(const std::string& name) {
+    return name + " · " + runtime_display_name(tui::active);
+}
+
 static std::optional<json> pick_chat(ChatPickerOptions& options) {
-    struct PeerLists {
-        std::atomic<bool> stop{false};
-        std::map<std::string, std::future<json>> pending;
-        std::map<std::string, json> rows;
-        void clear() {
-            stop = true;
-            pending.clear();
-            rows.clear();
-            stop = false;
+    std::vector<std::string> runtime_ids;
+    if (tui::runtime_connections.count("local"))
+        runtime_ids.push_back("local");
+    for (const auto& [id, _] : tui::runtime_connections) {
+        if (id != "local")
+            runtime_ids.push_back(id);
+    }
+    if (runtime_ids.empty())
+        runtime_ids.push_back(tui::active.empty() ? "local" : tui::active);
+    size_t rt_idx = 0;
+    for (size_t i = 0; i < runtime_ids.size(); ++i) {
+        if (runtime_ids[i] == tui::active) {
+            rt_idx = i;
+            break;
         }
-        ~PeerLists() {
-            clear();
-        }
-    } peers;
+    }
+    auto current_rt = [&]() -> const std::string& {
+        return runtime_ids[rt_idx];
+    };
+    auto current_client = [&]() -> const nebula::client::RuntimeClient& {
+        auto it = tui::runtime_connections.find(current_rt());
+        return it != tui::runtime_connections.end() && it->second.client ? *it->second.client : tui::runtime();
+    };
+    auto current_chat_for = [&](const std::string& id) -> std::string {
+        if (id == tui::active)
+            return open_chat();
+        auto it = tui::runtime_connections.find(id);
+        return it != tui::runtime_connections.end() ? it->second.chat : std::string{};
+    };
+    std::map<std::string, std::string> project_by_rt;
     auto fetch = [&] {
+        const std::string rt_id = current_rt();
         nebula::client::Query query = {{"view", "selection"}, {"details", "false"}};
         if (!options.all)
             query.emplace_back("scope", "project");
@@ -431,68 +459,33 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
             query.emplace_back("saved", "true");
         if (options.recent_first)
             query.emplace_back("order", "recent");
-        query.emplace_back("current", open_chat());
-        auto result = tui::runtime().get("/chats", query);
+        query.emplace_back("current", current_chat_for(rt_id));
+        auto result = current_client().get("/chats", query);
+        project_by_rt[rt_id] = result.value("runtime_project", std::string{});
         auto& chats = result.at("chats");
-        for (auto& chat : chats)
-            chat["_runtime"] = tui::active;
-        // Only refresh the foreground runtime on each animation tick. Never send
-        // another runtime's current chat or the transcript query to a peer.
-        if (!options.saved_only) {
-            for (const auto& [id, peer] : tui::runtime_connections) {
-                if (id == tui::active)
-                    continue;
-                if (!peers.rows.count(id)) {
-                    auto& task = peers.pending[id];
-                    if (!task.valid()) {
-                        query.back().second = peer.chat;
-                        task = std::async(std::launch::async, [client = peer.client, query, &peers] {
-                            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-                            try {
-                                return client
-                                    ->get("/chats", query,
-                                          [&] {
-                                              return peers.stop.load() || std::chrono::steady_clock::now() >= deadline;
-                                          })
-                                    .at("chats");
-                            } catch (const std::exception&) {
-                                return json(nullptr);
-                            }
-                        });
-                    }
-                    if (task.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
-                        continue;
-                    peers.rows[id] = task.get();
-                }
-                for (auto chat : peers.rows.at(id)) {
-                    chat["_runtime"] = id;
-                    chat["active"] = false;
-                    chats.push_back(std::move(chat));
-                }
-            }
+        for (auto& chat : chats) {
+            chat["_runtime"] = rt_id;
+            if (rt_id != tui::active)
+                chat["active"] = false;
         }
         return result;
     };
     auto selection = fetch();
-    const std::string project = selection.at("runtime_project");
     // live_select_rows reports indices into the rows it last painted, which
     // can be one refresh older than `entries`; keep that list for lookups.
     std::vector<json> entries, painted;
     auto load = [&] {
-        if (selection.is_null())
-            selection = fetch();
+        if (selection.is_null()) {
+            try {
+                selection = fetch();
+            } catch (const std::exception&) {
+                selection = {{"chats", json::array()}};
+            }
+        }
         painted = std::move(entries);
         entries = selection.at("chats").get<std::vector<json>>();
         selection = nullptr;
         auto rows = chat_picker_rows(entries);
-        for (const auto& [id, task] : peers.pending) {
-            if (!task.valid() && !peers.rows.at(id).is_null())
-                continue;
-            tui::LiveSelectRow status;
-            status.title = "[" + id + "] " + (task.valid() ? "Loading…" : "Unavailable");
-            status.selectable = false;
-            rows.push_back(status);
-        }
         for (size_t i = 0; i < entries.size(); ++i) {
             if (!entries[i].value("saved", false))
                 continue;
@@ -510,31 +503,40 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
         return rows;
     };
     auto prompt = [&] {
-        return options.title + " - " + (options.all ? "All chats" : project);
+        const std::string rt_id = current_rt();
+        const std::string proj = project_by_rt[rt_id].empty() ? "All chats" : project_by_rt[rt_id];
+        return options.title + " " + (options.all ? "All chats" : proj) + " · Runtime " + runtime_display_name(rt_id) + " (" +
+               std::to_string(rt_idx + 1) + "/" + std::to_string(runtime_ids.size()) + ")";
     };
 
     // Cache search hits per query: the picker re-filters on every refresh.
     // Row labels still match, so unsaved chats the index skips stay findable.
     std::string searched_query;
+    std::string searched_rt;
     std::set<std::string> searched_names;
     auto match_chats = [&](const std::vector<tui::LiveSelectRow>& shown, const std::string& typed) {
         auto matches = tui::filter_rows(shown, typed);
         if (typed.find_first_not_of(" \t") == std::string::npos)
             return matches;
-        if (typed != searched_query) {
+        const std::string rt_id = current_rt();
+        if (typed != searched_query || rt_id != searched_rt) {
             searched_query = typed;
+            searched_rt = rt_id;
             searched_names.clear();
-            for (int offset = 0;; offset += 100) {
-                const json page =
-                    tui::runtime().get("/chats/search", {{"q", typed}, {"limit", "100"}, {"offset", std::to_string(offset)}});
-                for (const auto& hit : page["chats"])
-                    searched_names.insert(hit.value("name", ""));
-                if (page["chats"].size() < 100)
-                    break;
+            try {
+                for (int offset = 0;; offset += 100) {
+                    const json page =
+                        current_client().get("/chats/search", {{"q", typed}, {"limit", "100"}, {"offset", std::to_string(offset)}});
+                    for (const auto& hit : page["chats"])
+                        searched_names.insert(hit.value("name", ""));
+                    if (page["chats"].size() < 100)
+                        break;
+                }
+            } catch (const std::exception&) {
             }
         }
         for (size_t i = 0; i < shown.size() && i < entries.size(); ++i)
-            if (entries[i].at("_runtime") == tui::active && searched_names.count(entries[i].value("name", "")))
+            if (searched_names.count(entries[i].value("name", "")))
                 matches.push_back(static_cast<int>(i));
         // Label-only hits (including unsaved chats) need the same family
         // context as transcript hits returned by search_chats.
@@ -557,21 +559,30 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
         return matches;
     };
 
+    const std::string hints = std::string(runtime_ids.size() > 1 ? "←/→ runtime · " : "") +
+                              "Enter open · Ctrl+Q scope · Ctrl+X stop · Ctrl+S hooks · Esc " + options.escape_hint;
     const auto result = tui::live_select_rows(
         prompt(), load, 120, 0, true,
         [&] {
-            peers.clear();
             options.all = !options.all;
+            selection = nullptr;
             return prompt();
         },
         [&](int index, char action) {
+            if ((action == '<' || action == '>') && runtime_ids.size() > 1) {
+                rt_idx = action == '<' ? (rt_idx + runtime_ids.size() - 1) % runtime_ids.size() : (rt_idx + 1) % runtime_ids.size();
+                searched_query.clear();
+                searched_rt.clear();
+                searched_names.clear();
+                selection = nullptr;
+                return;
+            }
             // Actions run before the next refresh, so `entries` is what is painted.
             if (index < 0 || index >= int(entries.size()))
                 return;
             const auto chosen = entries[size_t(index)];
             const auto id = chosen.at("_runtime").get<std::string>();
             const auto& owner = *tui::runtime_connections.at(id).client;
-            peers.rows.erase(id);
             const auto run = chosen.value("run", json());
             try {
                 if (action == 's' && !chosen.value("transient", false) && chosen.value("has_hooks", false))
@@ -582,8 +593,7 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
                 // It ended or was deleted meanwhile; the next refresh shows it.
             }
         },
-        {true, options.initial_query, match_chats, {},
-         "Enter open · Ctrl+Q scope · Ctrl+X stop · Ctrl+S hooks · Esc " + options.escape_hint, {}, 11});
+        {true, options.initial_query, match_chats, {}, hints, {}, 11, prompt});
     if (result.action != '\n' || result.index < 0 || result.index >= int(painted.size()))
         return std::nullopt;
     return painted[size_t(result.index)];
@@ -743,14 +753,88 @@ void register_builtin_commands() {
     register_command({"rules", "Inspect active rules and their sources", [](ChatView& view, const std::string&) {
                           return run_session_command("/rules", view);
                       }});
-    register_command({"new", "Start a new chat (current chat is saved)", [](ChatView& view, const std::string&) {
-                          view.clear();
-                          const std::string chat = tui::new_unsaved_chat();
-                          tui::show_chat(chat);
-                          print_banner();
-                          print_session_info(tui::chat_info(chat, "none"));
-                          return CommandResult::Continue;
-                      }});
+    register_command(
+        {"new", "Start a new chat: /new [runtime] [cwd]", [](ChatView& view, const std::string& args) {
+             std::string target_rt = tui::active;
+             std::string target_cwd;
+             auto trim = [](std::string s) {
+                 while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front())))
+                     s.erase(0, 1);
+                 while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back())))
+                     s.pop_back();
+                 return s;
+             };
+             const std::string clean_args = trim(args);
+             if (!clean_args.empty()) {
+                 std::istringstream in(clean_args);
+                 std::string first;
+                 in >> first;
+                 std::string rest;
+                 std::getline(in, rest);
+                 rest = trim(rest);
+                 if (tui::runtime_connections.count(first)) {
+                     target_rt = first;
+                     target_cwd = rest;
+                 } else {
+                     target_cwd = clean_args;
+                 }
+             } else if (tui::runtime_connections.size() > 1 && isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)) {
+                 std::vector<std::string> runtime_ids;
+                 if (tui::runtime_connections.count("local"))
+                     runtime_ids.push_back("local");
+                 for (const auto& [id, _] : tui::runtime_connections) {
+                     if (id != "local")
+                         runtime_ids.push_back(id);
+                 }
+                 std::vector<tui::LiveSelectRow> rows;
+                 for (const auto& id : runtime_ids) {
+                     tui::LiveSelectRow row;
+                     row.title = runtime_display_name(id);
+                     row.suffix = std::string(18 > row.title.size() ? 18 - row.title.size() : 2, ' ');
+                     if (id == tui::active) {
+                         row.status = "Current";
+                         row.status_color = tui::c(tui::kWarn);
+                     } else {
+                         row.status = "Connected";
+                         row.status_color = tui::c(tui::kSuccess);
+                     }
+                     rows.push_back(std::move(row));
+                 }
+                 const int picked =
+                     tui::select_rows("New chat · Select runtime", rows, false, {}, nullptr, {}, "Enter select · Esc cancel");
+                 if (picked < 0) {
+                     tui::print_status("Chat", "cancelled", "", tui::kGray);
+                     return CommandResult::Continue;
+                 }
+                 target_rt = runtime_ids[static_cast<size_t>(picked)];
+                 char* raw = linenoise("Directory (Enter for default): ");
+                 if (!raw) {
+                     tui::print_status("Chat", "cancelled", "", tui::kGray);
+                     return CommandResult::Continue;
+                 }
+                 target_cwd = trim(std::string(raw));
+                 linenoiseFree(raw);
+             }
+             if (target_rt != tui::active) {
+                 tui::next_connection = target_rt;
+                 tui::new_chat_on_switch = true;
+                 tui::new_chat_cwd = target_cwd;
+                 tui::print_status("Chat", "new", runtime_display_name(target_rt));
+                 return CommandResult::Exit;
+             }
+             view.clear();
+             const std::string chat = tui::new_unsaved_chat();
+             tui::show_chat(chat);
+             if (!target_cwd.empty()) {
+                 try {
+                     tui::runtime().post(route({"chat", chat, "command"}), {{"line", "/cwd " + target_cwd}});
+                 } catch (const std::exception& e) {
+                     std::cout << "Could not set directory: " << e.what() << "\n";
+                 }
+             }
+             tui::print_status("Chat", "new", target_cwd.empty() ? runtime_display_name(target_rt) : target_cwd);
+             return CommandResult::Continue;
+         }});
 
     register_command({"fork", "Fork the current chat through its latest assistant message", [](ChatView& view, const std::string&) {
                           const auto current = open_chat();
@@ -913,9 +997,98 @@ void register_builtin_commands() {
                           return CommandResult::Continue;
                       }});
 
-    register_command({"usage", "Show daily usage: /usage [1d..3650d] [costs]", [](ChatView& view, const std::string& args) {
-                          return run_session_command("/usage" + (args.empty() ? "" : " " + args), view);
-                      }});
+    register_command(
+        {"usage", "Show daily usage: /usage [1d..3650d] [costs]", [](ChatView& view, const std::string& args) {
+             const std::string line = "/usage" + (args.empty() ? "" : " " + args);
+             if (tui::runtime_connections.size() <= 1 || !isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))
+                 return run_session_command(line, view);
+
+             std::vector<std::string> runtime_ids;
+             if (tui::runtime_connections.count("local"))
+                 runtime_ids.push_back("local");
+             for (const auto& [id, _] : tui::runtime_connections) {
+                 if (id != "local")
+                     runtime_ids.push_back(id);
+             }
+             size_t rt_idx = 0;
+             for (size_t i = 0; i < runtime_ids.size(); ++i) {
+                 if (runtime_ids[i] == tui::active) {
+                     rt_idx = i;
+                     break;
+                 }
+             }
+
+             termios saved{};
+             if (tcgetattr(STDIN_FILENO, &saved) != 0)
+                 return run_session_command(line, view);
+             termios raw = saved;
+             raw.c_lflag &= ~(ICANON | ECHO);
+             raw.c_cc[VMIN] = 1;
+             raw.c_cc[VTIME] = 0;
+             tcsetattr(STDIN_FILENO, TCSANOW, &raw);
+             struct Restore {
+                 termios orig;
+                 ~Restore() {
+                     tcsetattr(STDIN_FILENO, TCSANOW, &orig);
+                     std::cout << "\033[?25h" << std::flush;
+                 }
+             } restore{saved};
+             std::cout << "\033[?25l" << std::flush;
+
+             int printed_lines = 0;
+             auto render_current = [&] {
+                 if (printed_lines > 0)
+                     std::cout << "\033[" << printed_lines << "A\033[J";
+                 const std::string& id = runtime_ids[rt_idx];
+                 const auto& conn = tui::runtime_connections.at(id);
+                 std::ostringstream buf;
+                 auto* old_cout = std::cout.rdbuf(buf.rdbuf());
+                 try {
+                     std::cout << tui::c(tui::kGray) << "Runtime " << tui::c(tui::kWhite) << runtime_display_name(id)
+                               << tui::c(tui::kGray) << " (" << (rt_idx + 1) << "/" << runtime_ids.size() << ")" << tui::c(tui::kReset)
+                               << "\n";
+                     const std::string target_chat = id == tui::active ? open_chat() : conn.chat;
+                     const auto res = conn.client->post(route({"chat", target_chat.empty() ? "default" : target_chat, "command"}),
+                                                        {{"line", line}});
+                     if (res.contains("data") && res["data"].is_object())
+                         tui::render_usage(res.at("data"));
+                     else
+                         std::cout << tui::c(tui::kGray) << "No usage data.\n" << tui::c(tui::kReset);
+                 } catch (const std::exception& e) {
+                     std::cout << tui::c(tui::kError) << e.what() << tui::c(tui::kReset) << "\n";
+                 }
+                 std::cout << tui::c(tui::kGray) << "  ←/→ runtime · Esc to exit" << tui::c(tui::kReset) << "\n";
+                 std::cout.rdbuf(old_cout);
+                 const std::string out = buf.str();
+                 printed_lines = static_cast<int>(std::count(out.begin(), out.end(), '\n'));
+                 std::cout << out << std::flush;
+             };
+
+             render_current();
+             while (true) {
+                 unsigned char ch = 0;
+                 if (read(STDIN_FILENO, &ch, 1) != 1)
+                     break;
+                 if (ch == 3 || ch == 'q' || ch == 'Q')
+                     break;
+                 if (ch == 27) {
+                     pollfd p{STDIN_FILENO, POLLIN, 0};
+                     if (poll(&p, 1, 25) <= 0)
+                         break;
+                     unsigned char seq[2] = {};
+                     if (read(STDIN_FILENO, &seq[0], 1) == 1 && seq[0] == '[' && read(STDIN_FILENO, &seq[1], 1) == 1) {
+                         if (seq[1] == 'D') {
+                             rt_idx = (rt_idx + runtime_ids.size() - 1) % runtime_ids.size();
+                             render_current();
+                         } else if (seq[1] == 'C') {
+                             rt_idx = (rt_idx + 1) % runtime_ids.size();
+                             render_current();
+                         }
+                     }
+                 }
+             }
+             return CommandResult::Continue;
+         }});
 
     register_command({"help", "Show available commands", [](ChatView&, const std::string&) {
                           std::cout << tui::c(tui::kGray) << "Commands:" << tui::c(tui::kReset) << "\n";
@@ -934,12 +1107,55 @@ void register_builtin_commands() {
                           return CommandResult::Continue;
                       }});
 
-    register_command({"commands", "List user commands", [](ChatView& view, const std::string&) {
-                          return run_session_command("/commands", view);
-                      }});
+    register_command(
+        {"commands", "List user commands", [](ChatView& view, const std::string&) {
+             if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))
+                 return run_session_command("/commands", view);
+             const auto chat = open_chat();
+             if (chat.empty())
+                 return CommandResult::Continue;
+             const auto res = wait_for_command(chat, "/commands", false);
+             std::vector<tui::LiveSelectRow> rows;
+             std::vector<std::string> names;
+             for (const auto& item : res.value("output", json::array())) {
+                 if (item.value("kind", "") != "list")
+                     continue;
+                 const std::string name = item.value("label", "");
+                 const auto vals = item.value("values", json::array());
+                 const std::string desc = !vals.empty() && vals[0].is_string() ? vals[0].get<std::string>() : "";
+                 tui::LiveSelectRow row;
+                 row.title = "/" + name;
+                 row.suffix = desc;
+                 rows.push_back(std::move(row));
+                 names.push_back(name);
+             }
+             if (rows.empty()) {
+                 std::cout << tui::c(tui::kGray) << "No user commands found." << tui::c(tui::kReset) << "\n";
+                 return CommandResult::Continue;
+             }
+             size_t max_w = 12;
+             for (const auto& r : rows)
+                 max_w = std::max(max_w, r.title.size() + 2);
+             for (auto& r : rows) {
+                 const size_t pad = max_w > r.title.size() ? max_w - r.title.size() : 2;
+                 r.suffix = std::string(pad, ' ') + r.suffix;
+             }
+             const int idx = tui::select_rows("Commands", rows, false, {}, nullptr, {}, "Enter run · Esc to exit");
+             if (idx < 0)
+                 return CommandResult::Continue;
+             return run_session_command("/" + names[static_cast<size_t>(idx)], view);
+         }});
 
     register_command(
         {"connect", "Switch to this computer or a saved connection", [](ChatView&, const std::string& args) {
+             auto read_line_prompt = [](const char* prompt) -> std::optional<std::string> {
+                 char* raw = linenoise(prompt);
+                 if (!raw)
+                     return std::nullopt;
+                 std::string value(raw);
+                 linenoiseFree(raw);
+                 return value;
+             };
              try {
                  std::vector<tui::LiveSelectRow> rows;
                  std::vector<std::string> names;
@@ -980,9 +1196,61 @@ void register_builtin_commands() {
                      if (used < max_label)
                          row.suffix += std::string(max_label - used, ' ');
                  }
+                 if (args.empty()) {
+                     tui::LiveSelectRow add_row;
+                     add_row.title = "+ Add connection";
+                     rows.push_back(std::move(add_row));
+                     names.push_back("__add__");
+                 }
                  char action = '\n';
-                 const auto index = tui::select_rows("Connections", rows, false, {}, &action, {},
-                                                     "Enter select · Ctrl+D toggle connection · Esc to exit");
+                 int index = -1;
+                 while (true) {
+                     action = '\n';
+                     index = tui::select_rows("Connections", rows, false, {}, &action, {},
+                                              "Enter select · Ctrl+D toggle connection · Esc to exit");
+                     if (index < 0 || names.at(index) != "__add__")
+                         break;
+                     if (action == 'd')
+                         continue;
+                     std::vector<tui::LiveSelectRow> add_rows(3);
+                     add_rows[0].title = "Nubols Cloud";
+                     add_rows[0].suffix = "  Sign in with a browser device code";
+                     add_rows[1].title = "SSH";
+                     add_rows[1].suffix = "           Connect to user@server over SSH";
+                     add_rows[2].title = "HTTPS";
+                     add_rows[2].suffix = "         Connect to https://host with a runtime token";
+                     const int kind = tui::select_rows("Add connection", add_rows, false, {}, nullptr, {}, "Enter select · Esc back");
+                     if (kind < 0)
+                         continue;
+                     if (kind == 0) {
+                         tui::print_status("Runtime", "Nubols Cloud", "connecting…");
+                         tui::keep_active = true;
+                         tui::next_connection = "cloud";
+                         return CommandResult::Exit;
+                     }
+                     if (kind == 1) {
+                         const auto target = read_line_prompt("SSH target (user@server): ");
+                         if (!target || target->empty())
+                             continue;
+                         const auto ws = read_line_prompt("Workspace path (optional): ");
+                         const auto nm = read_line_prompt("Connection name (optional): ");
+                         tui::keep_active = true;
+                         tui::next_connection = *target;
+                         tui::next_connection_workspace = ws.value_or("");
+                         tui::next_connection_name = nm.value_or("");
+                         tui::print_status("Runtime", nm && !nm->empty() ? *nm : *target, "connecting…");
+                         return CommandResult::Exit;
+                     }
+                     const auto url = read_line_prompt("HTTPS URL (https://host): ");
+                     if (!url || url->empty())
+                         continue;
+                     const auto nm = read_line_prompt("Connection name (optional): ");
+                     tui::keep_active = true;
+                     tui::next_connection = *url;
+                     tui::next_connection_name = nm.value_or("");
+                     tui::print_status("Runtime", nm && !nm->empty() ? *nm : *url, "connecting…");
+                     return CommandResult::Exit;
+                 }
                  if (index >= 0) {
                      const auto& id = names.at(index);
                      if (action == 'd') {
@@ -1005,7 +1273,12 @@ void register_builtin_commands() {
                          tui::print_status("Runtime", "unchanged", "", tui::kGray);
                          return CommandResult::Continue;
                      }
-                     tui::print_status("Runtime", rows.at(index).title, "switching…");
+                     if (tui::runtime_connections.count(id)) {
+                         tui::print_status("Runtime", rows.at(index).title, "already connected · use /new or /chats", tui::kGray);
+                         return CommandResult::Continue;
+                     }
+                     tui::print_status("Runtime", rows.at(index).title, "connecting…");
+                     tui::keep_active = true;
                      tui::next_connection = names.at(index);
                      return CommandResult::Exit;
                  }
@@ -1032,9 +1305,55 @@ void register_builtin_commands() {
                           return run_session_command("/agent" + (args.empty() ? "" : " " + args), view);
                       }});
 
-    register_command({"agents", "List available agents", [](ChatView& view, const std::string& args) {
-                          return run_session_command("/agents" + (args.empty() ? "" : " " + args), view);
-                      }});
+    register_command(
+        {"agents", "List available agents", [](ChatView& view, const std::string& args) {
+             if (!args.empty() || !isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))
+                 return run_session_command("/agents" + (args.empty() ? "" : " " + args), view);
+             const auto chat = open_chat();
+             const auto info = chat.empty() ? json::object() : tui::chat_info(chat, "session");
+             const std::string current = info.value("agent", std::string{});
+             const auto index = tui::runtime().get("/agents");
+             std::vector<tui::LiveSelectRow> rows;
+             std::vector<std::string> ids;
+             std::vector<std::string> descs;
+             {
+                 tui::LiveSelectRow def_row;
+                 def_row.title = "Default";
+                 if (current.empty() || current == "Default") {
+                     def_row.status = "[Current]";
+                     def_row.status_color = tui::c(tui::kWarn);
+                 }
+                 rows.push_back(std::move(def_row));
+                 ids.push_back("default");
+                 descs.push_back("General-purpose coding agent using your default model, tools, and security mode.");
+             }
+             for (const auto& entry : index.value("agents", json::array())) {
+                 const std::string name = entry.value("name", "");
+                 if (name.empty() || name == "default" || name == "Default")
+                     continue;
+                 tui::LiveSelectRow row;
+                 row.title = name;
+                 if (name == current) {
+                     row.status = "[Current]";
+                     row.status_color = tui::c(tui::kWarn);
+                 }
+                 rows.push_back(std::move(row));
+                 ids.push_back(name);
+                 const std::string desc = entry.value("description", "");
+                 descs.push_back(desc.empty() ? "Custom agent defined in agents/" + name + ".md" : desc);
+             }
+             auto footer = [&](int idx) -> std::string {
+                 return idx >= 0 && static_cast<size_t>(idx) < descs.size() ? descs[static_cast<size_t>(idx)] : std::string{};
+             };
+             const int picked = tui::select_rows(scoped_title("Agents"), rows, false, {}, nullptr, {},
+                                                 "Enter select · Esc to exit", footer);
+             if (picked < 0) {
+                 tui::print_status("Agent", "unchanged", "", tui::kGray);
+                 return CommandResult::Continue;
+             }
+             tui::print_status("Agent", rows[static_cast<size_t>(picked)].title);
+             return run_session_command("/agent " + ids[static_cast<size_t>(picked)], view, false);
+         }});
 
     register_command({"security", "Set security mode: /security default|sandbox|full", [](ChatView& view, const std::string& args) {
                           std::string chat = open_chat();
@@ -1065,8 +1384,8 @@ void register_builtin_commands() {
                                   }
                                   rows.push_back(std::move(row));
                               }
-                              int index = tui::select_rows("Security", rows, /*print_selection=*/true, {}, nullptr, "Security",
-                                                           "Enter select · Esc to exit");
+                              int index = tui::select_rows(scoped_title("Security"), rows, /*print_selection=*/true, {}, nullptr,
+                                                           "Security", "Enter select · Esc to exit");
                               if (index < 0) {
                                   tui::print_status("Security", "unchanged", "", tui::kGray);
                                   return CommandResult::Continue;
@@ -1176,7 +1495,7 @@ void register_builtin_commands() {
                                   return {};
                               }
                           };
-                          const auto selected = tui::settings_select("Global config", original, config_footer,
+                          const auto selected = tui::settings_select(scoped_title("Global config"), original, config_footer,
                                                                      "Enter toggle · ←/→ adjust · Esc to exit");
                           std::string command = "/config";
                           if (selected[0].enabled != original[0].enabled)
@@ -1221,7 +1540,8 @@ void register_builtin_commands() {
                           std::vector<std::string> descs;
                           if (skills.contains("descriptions") && skills["descriptions"].is_array())
                               descs = skills["descriptions"].get<std::vector<std::string>>();
-                          const auto selected = tui::multi_select("Skills", names, checked_state(names, skills.at("selected")), descs,
+                          const auto selected = tui::multi_select(scoped_title("Skills"), names,
+                                                                  checked_state(names, skills.at("selected")), descs,
                                                                   "Enter toggle · Esc to exit");
                           const auto enabled = checked_names(names, selected);
                           tui::runtime().put(route({"chat", chat, "capabilities"}), {{"skills", enabled}});
@@ -1249,7 +1569,8 @@ void register_builtin_commands() {
                           std::vector<std::string> descs;
                           if (mcps.contains("descriptions") && mcps["descriptions"].is_array())
                               descs = mcps["descriptions"].get<std::vector<std::string>>();
-                          const auto selected = tui::multi_select("MCP servers", names, checked_state(names, mcps.at("selected")), descs,
+                          const auto selected = tui::multi_select(scoped_title("MCP servers"), names,
+                                                                  checked_state(names, mcps.at("selected")), descs,
                                                                   "Enter toggle · Esc to exit");
                           const auto enabled = checked_names(names, selected);
                           tui::runtime().put(route({"chat", chat, "capabilities"}), {{"mcps", enabled}});
@@ -1259,7 +1580,61 @@ void register_builtin_commands() {
 
     register_command(
         {"auth", "Sign in to a provider: /auth chatgpt|claude|antigravity|opencode|openrouter|ollama|firecrawl",
-         [](ChatView&, const std::string& args) {
+         [](ChatView&, const std::string& raw_args) {
+             std::string args = raw_args;
+             if (args.empty() && isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)) {
+                 struct ProviderSpec {
+                     const char* id;
+                     const char* label;
+                     const char* path;
+                 };
+                 static const ProviderSpec specs[] = {
+                     {"chatgpt", "ChatGPT (Codex)", "/auth/chatgpt"},
+                     {"claude", "Claude Code", "/auth/claude"},
+                     {"antigravity", "Antigravity", "/auth/antigravity"},
+                     {"opencode", "OpenCode Go", "/auth/opencode"},
+                     {"openrouter", "OpenRouter", "/auth/openrouter"},
+                     {"firecrawl", "Firecrawl", "/auth/firecrawl"},
+                     {"ollama", "Ollama", "/auth/ollama"},
+                 };
+                 std::vector<tui::LiveSelectRow> rows;
+                 for (const auto& spec : specs) {
+                     tui::LiveSelectRow row;
+                     row.title = spec.label;
+                     row.suffix = std::string(20 > row.title.size() ? 20 - row.title.size() : 2, ' ');
+                     try {
+                         const auto info = tui::runtime().get(spec.path);
+                         if (std::string(spec.id) == "chatgpt") {
+                             const bool ok = info.value("authenticated", false);
+                             row.status = ok ? "Connected" : "Signed out";
+                             row.status_color = tui::c(ok ? tui::kSuccess : tui::kGray);
+                         } else if (std::string(spec.id) == "claude" || std::string(spec.id) == "antigravity") {
+                             const std::string st = info.value("status", "");
+                             row.status = st == "connected" ? "Connected" : st == "missing" ? "Not installed" : "Signed out";
+                             row.status_color = tui::c(st == "connected" ? tui::kSuccess : tui::kGray);
+                         } else if (std::string(spec.id) == "ollama") {
+                             const bool ok = info.value("models", 0) > 0;
+                             row.status = ok ? "Connected" : "Offline";
+                             row.status_color = tui::c(ok ? tui::kSuccess : tui::kGray);
+                         } else {
+                             const bool ok = !info.value("source", std::string{}).empty();
+                             row.status = ok ? "Connected" : "Signed out";
+                             row.status_color = tui::c(ok ? tui::kSuccess : tui::kGray);
+                         }
+                     } catch (const std::exception&) {
+                         row.status = "Signed out";
+                         row.status_color = tui::c(tui::kGray);
+                     }
+                     rows.push_back(std::move(row));
+                 }
+                 const int picked =
+                     tui::select_rows(scoped_title("Provider sign-in"), rows, false, {}, nullptr, {}, "Enter sign in · Esc to exit");
+                 if (picked < 0) {
+                     tui::print_status("Auth", "unchanged", "", tui::kGray);
+                     return CommandResult::Continue;
+                 }
+                 args = specs[static_cast<size_t>(picked)].id;
+             }
              // Every sign-in first reports an existing one and asks before
              // replacing it, defaulting to No. Cancelling at any later step
              // keeps the existing sign-in, exactly like answering No.
@@ -1579,7 +1954,7 @@ void register_builtin_commands() {
                  current_first();
              };
              const auto result = tui::live_select_rows(
-                 "Models",
+                 scoped_title("Models"),
                  [&] {
                      return display;
                  },
@@ -1645,7 +2020,7 @@ void register_builtin_commands() {
                               };
                               const int def_idx = find_idx(inherited);
                               const int cur_idx = current.empty() ? def_idx : find_idx(current);
-                              const auto result = tui::effort_slider_select("Effort", labels, descriptions, cur_idx, def_idx);
+                              const auto result = tui::effort_slider_select(scoped_title("Effort"), labels, descriptions, cur_idx, def_idx);
                               if (result.index < 0 || result.index >= static_cast<int>(values.size())) {
                                   tui::print_status("Effort", "unchanged", "", tui::kGray);
                                   return CommandResult::Continue;

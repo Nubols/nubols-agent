@@ -91,4 +91,66 @@ void remove_connection(const std::string& name) {
     if (unlink(file(name).c_str()) != 0)
         throw std::runtime_error("Cannot remove connection " + name);
 }
+
+static fs::path cloud_file() {
+    return location().parent_path() / "cloud.json";
+}
+
+std::optional<CloudSession> load_cloud_session() {
+    try {
+        const auto path = cloud_file();
+        if (!fs::exists(path))
+            return std::nullopt;
+        std::ifstream input(path);
+        auto data = nlohmann::json::parse(input, nullptr, false);
+        if (!data.is_object() || !data.value("token", std::string{}).size() || !data.value("url", std::string{}).size())
+            return std::nullopt;
+        CloudSession s;
+        s.origin = data.value("origin", std::string{});
+        s.workspace_id = data.value("workspace_id", std::string{});
+        s.token = data.value("token", std::string{});
+        s.url = data.value("url", std::string{});
+        s.auto_connect = data.value("auto_connect", true);
+        return s;
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+void save_cloud_session(const CloudSession& session) {
+    const auto path = cloud_file();
+    fs::create_directories(path.parent_path());
+    const auto bytes = nlohmann::json{{"origin", session.origin},
+                                      {"workspace_id", session.workspace_id},
+                                      {"token", session.token},
+                                      {"url", session.url},
+                                      {"auto_connect", session.auto_connect}}
+                           .dump() +
+                       "\n";
+    std::string tmp = (path.parent_path() / ".cloud-XXXXXX").string();
+    const int fd = mkstemp(tmp.data());
+    if (fd < 0)
+        return;
+    const auto written = write(fd, bytes.data(), bytes.size());
+    const int closed = close(fd);
+    if (closed == 0 && written == static_cast<ssize_t>(bytes.size()))
+        (void)rename(tmp.c_str(), path.c_str());
+    else
+        unlink(tmp.c_str());
+}
+
+void set_cloud_auto_connect(bool enabled) {
+    auto existing = load_cloud_session();
+    if (!existing)
+        return;
+    existing->auto_connect = enabled;
+    save_cloud_session(*existing);
+}
+
+void clear_cloud_session() {
+    try {
+        unlink(cloud_file().c_str());
+    } catch (const std::exception&) {
+    }
+}
 } // namespace nebula::client

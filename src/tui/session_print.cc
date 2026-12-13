@@ -70,10 +70,6 @@ void print_session_info(const json& info) {
         std::cout << tui::c(tui::kError)
                   << (info.at("provider_configured").get<bool>() ? "Pick a model with /models" : "Configure a provider with /auth");
     }
-    if (info.at("security_mode") != "default") {
-        start_header();
-        std::cout << sep << "Security " << white << info.at("security_mode_title").get<std::string>();
-    }
     if (info.at("kind") == "subagent") {
         start_header();
         std::cout << white << "subagent";

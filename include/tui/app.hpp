@@ -12,6 +12,9 @@ struct Options {
     bool continue_chat = false;
     std::string warning; // shown once at the start
     std::string remote = {};
+    bool show_banner = true;
+    bool force_new_chat = false;
+    std::string initial_cwd = {};
 };
 
 // A selection from /connect, consumed after the event feed closes.

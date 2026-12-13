@@ -115,21 +115,24 @@ async def test(root):
                     assert await asyncio.wait_for(proc.wait(), 10) == 1
                     assert not (local / '.config').exists()
                     return
+                if switch:
+                    await wait('\r> ')
+                    os.write(fd, b'/new localhost\r')
                 await wait(('cloud' if destination == 'cloud' else address) + ':' + str(remote), '\r> ')
                 os.write(fd, b'hello\r')
                 await wait('HTTPS_ANSWER')
                 await asyncio.sleep(.4)
                 if switch:
                     os.write(fd, b'/chats\r')
-                    await wait('Sessions - All chats')
-                    os.write(fd, b'local]')
-                    await wait('❯ [local]')
+                    await wait('Runtime localhost (2/2)')
+                    os.write(fd, b'\x1b[D')
+                    await wait('Runtime Local (1/2)')
                     os.write(fd, b'\r')
                     await wait('\r> ')
                     os.write(fd, b'/chats\r')
-                    await wait('Sessions - All chats')
-                    os.write(fd, b'localhost]')
-                    await wait('❯ [localhost]')
+                    await wait('Runtime Local (1/2)')
+                    os.write(fd, b'\x1b[C')
+                    await wait('Runtime localhost (2/2)')
                     os.write(fd, b'\r')
                     await wait(address + ':' + str(remote), '\r> ')
                     os.write(fd, b'/connect localhost\r')
@@ -162,7 +165,9 @@ async def test(root):
             await connect('localhost', token, switch=True)
             env['NUBOLS_CLOUD_URL'] = address
             await connect('cloud', token)
-            assert all(token.encode() not in path.read_bytes() for path in local.rglob('*') if path.is_file())
+            cloud_file = local / '.config/nubols/cloud.json'
+            assert cloud_file.exists() and cloud_file.stat().st_mode & 0o077 == 0
+            assert all(token.encode() not in path.read_bytes() for path in local.rglob('*') if path.is_file() and path != cloud_file)
         finally:
             server.terminate()
             await asyncio.wait_for(server.wait(), 20)

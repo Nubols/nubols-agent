@@ -259,6 +259,37 @@ static std::vector<std::string> wrap_footer_text(const std::string& text, int co
     return out;
 }
 
+static std::vector<StyledTextSegment> prompt_title_segments(const std::string& line) {
+    const std::string sep = " · ";
+    const auto dot = line.find(sep);
+    if (dot == std::string::npos)
+        return {{line, c(kGray)}};
+    std::vector<StyledTextSegment> segs;
+    const std::string left = line.substr(0, dot);
+    const std::string right = line.substr(dot + sep.size());
+    if (left.rfind("Sessions ", 0) == 0 || left.rfind("Continue ", 0) == 0) {
+        segs.push_back({left.substr(0, 9), c(kGray)});
+        segs.push_back({left.substr(9), c(kWhite)});
+    } else {
+        segs.push_back({left, c(kGray)});
+    }
+    if (right.rfind("Runtime ", 0) == 0) {
+        segs.push_back({" · Runtime ", c(kGray)});
+        const std::string rest = right.substr(8);
+        const auto paren = rest.find(" (");
+        if (paren != std::string::npos) {
+            segs.push_back({rest.substr(0, paren), c(kWhite)});
+            segs.push_back({rest.substr(paren), c(kGray)});
+        } else {
+            segs.push_back({rest, c(kWhite)});
+        }
+    } else {
+        segs.push_back({sep, c(kGray)});
+        segs.push_back({right, c(kWhite)});
+    }
+    return segs;
+}
+
 static LiveRenderFrame render_live_rows(const std::string& prompt, const std::vector<LiveSelectRow>& rows, int selected,
                                         int erase_lines, int previous_begin, const LiveSummary& summary = {},
                                         const std::string& footer_text = {}, const std::string& hints = {}, int max_slots = 0) {
@@ -330,6 +361,8 @@ static LiveRenderFrame render_live_rows(const std::string& prompt, const std::ve
             for (const auto& [text, color] : summary)
                 segments.push_back({text, color});
             render_styled_line(segments, cols, out);
+        } else if (i == 0) {
+            render_styled_line(prompt_title_segments(prompt_lines[i]), cols, out);
         } else
             out << c(kGray) << truncate_to_width(prompt_lines[i], cols) << c(kReset);
         out << "\n";
@@ -800,13 +833,22 @@ LiveSelectResult live_select_rows(const std::string& prompt, const std::function
         const bool changed_scope = k == LiveKey::Scope && toggle_scope && on_scope;
         if (changed_scope)
             current_prompt = on_scope();
-        if (on_action && selectable(selected) &&
-            (k == LiveKey::Hooks || k == LiveKey::Stop || k == LiveKey::Default || k == LiveKey::Left || k == LiveKey::Right))
+        const bool lr_action = k == LiveKey::Left || k == LiveKey::Right;
+        if (on_action && (lr_action || selectable(selected)) &&
+            (k == LiveKey::Hooks || k == LiveKey::Stop || k == LiveKey::Default || lr_action))
             on_action(selected, k == LiveKey::Hooks   ? 's'
                                 : k == LiveKey::Stop  ? 'x'
                                 : k == LiveKey::Left  ? '<'
                                 : k == LiveKey::Right ? '>'
                                                       : 'd');
+        bool prompt_changed = false;
+        if (search.prompt_fn) {
+            auto updated = search.prompt_fn();
+            if (updated != current_prompt) {
+                current_prompt = std::move(updated);
+                prompt_changed = true;
+            }
+        }
         auto next_rows = rows_fn();
         if (next_rows.empty()) {
             selected = -1;
@@ -850,7 +892,7 @@ LiveSelectResult live_select_rows(const std::string& prompt, const std::function
         // Re-filter the refreshed rows, keeping the same global row when it
         // still matches. A new query or scope starts from the first match.
         const int previous_position = position(selected);
-        const bool reset = changed_scope || query_changed;
+        const bool reset = changed_scope || query_changed || prompt_changed;
         // Follow the highlighted row by name when a refresh reorders rows.
         auto identity = [](const LiveSelectRow& row) {
             return row.title + '\x1f' + row.suffix;
@@ -1066,7 +1108,7 @@ EffortSliderResult effort_slider_select(const std::string& title, const std::vec
             right_track += "─";
 
         std::vector<std::vector<StyledTextSegment>> frame;
-        frame.push_back({{title, c(kGray)}});
+        frame.push_back(prompt_title_segments(title));
         frame.push_back({});
         frame.push_back({{"     Faster" + std::string(static_cast<size_t>(header_gap), ' ') + "Smarter", c(kGray)}});
         frame.push_back({{"  ", ""},

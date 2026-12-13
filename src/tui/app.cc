@@ -391,7 +391,9 @@ static void sync_chat_after_command(AppState& app, bool previous_empty) {
 }
 
 static void open_first_chat(AppState& app, const tui::Options& options) {
-    const std::string continued = options.continue_chat ? choose_continue_chat() : tui::runtime_connections.at(tui::active).chat;
+    const std::string continued = options.force_new_chat ? std::string{}
+                                  : options.continue_chat ? choose_continue_chat()
+                                                          : tui::runtime_connections.at(tui::active).chat;
     app.chat_name = continued.empty() ? tui::new_unsaved_chat() : continued;
     json request = json::object();
     if (!options.agent.empty())
@@ -400,14 +402,25 @@ static void open_first_chat(AppState& app, const tui::Options& options) {
         request["security_mode"] = options.security_mode;
     const auto info = tui::runtime().post(route({"frontend", "chats", app.chat_name, "open"}), request);
     tui::follow_open_chat(app.chat_name);
+    if (!options.initial_cwd.empty()) {
+        try {
+            tui::runtime().post(route({"chat", app.chat_name, "command"}), {{"line", "/cwd " + options.initial_cwd}});
+        } catch (const std::exception& e) {
+            std::cerr << "nubols: could not set directory " << options.initial_cwd << ": " << e.what() << "\n";
+        }
+    }
     if (!info.at("agent_found").get<bool>())
         std::cerr << "[warn] agent not found: " << options.agent << "\n";
     else if (info.at("agent").is_string())
         app.agent = info.at("agent");
     app.view.load(app.chat_name);
     app.pending_input = tui::load_queued_input(app.chat_name);
-    print_banner();
-    print_session_info(info);
+    if (options.show_banner) {
+        print_banner();
+        print_session_info(info);
+    } else {
+        tui::set_thinking_hidden(info.at("hide_thinking"));
+    }
     if (options.continue_chat || !continued.empty())
         print_resume_context(app.view);
     if (!options.warning.empty())
