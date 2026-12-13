@@ -270,7 +270,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         assert not any('Thinking' in line for line in terminal_lines(output())[-2:]), 'available text is not hidden by the spinner'
         until(lambda: visible(burst), pump); until(idle, pump)
         lines = terminal_lines(output())
-        assert 'Mock-Model · Medium' in lines[lines.index('> BURST') - 1] and lines[lines.index('> BURST') - 2] == '', ('sent input keeps the blank row above the prompt header', lines[lines.index('> BURST') - 3:lines.index('> BURST') + 2])
+        assert lines[lines.index('> BURST') - 1] == '', ('sent input keeps the blank row above the user message', lines[lines.index('> BURST') - 3:lines.index('> BURST') + 2])
         send('WRAP\r')
         until(lambda: visible(' END'), pump); until(idle, pump)
         assert 'a' * 95 + 'π' * 10 + ' END' in ''.join(terminal_lines(output())), 'streaming preserves Unicode through terminal wrapping'
