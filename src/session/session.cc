@@ -336,10 +336,67 @@ static std::shared_ptr<std::mutex> session_doc_mutex(const std::string& name) {
     return registry_mutex(registry, name);
 }
 
-static json load_session_doc_raw(const std::string& chat_name) {
+struct SessionDocStamp {
+    dev_t dev = 0;
+    ino_t ino = 0;
+    off_t size = 0;
+    time_t mtime_sec = 0;
+    long mtime_nsec = 0;
+    bool operator==(const SessionDocStamp& o) const {
+        return dev == o.dev && ino == o.ino && size == o.size && mtime_sec == o.mtime_sec && mtime_nsec == o.mtime_nsec;
+    }
+};
+
+struct SessionDocCache {
+    std::mutex mutex;
+    std::unordered_map<std::string, std::pair<SessionDocStamp, std::shared_ptr<const json>>> entries;
+};
+
+static SessionDocCache& session_doc_cache() {
+    static SessionDocCache cache;
+    return cache;
+}
+
+static bool stat_session_stamp(const std::string& path, SessionDocStamp& out) {
+    struct stat info {};
+    if (stat(path.c_str(), &info) != 0)
+        return false;
+    out = {info.st_dev, info.st_ino, info.st_size, info.st_mtim.tv_sec, info.st_mtim.tv_nsec};
+    return true;
+}
+
+static std::shared_ptr<const json> load_session_doc_shared_raw(const std::string& chat_name) {
+    static const auto kEmpty = std::make_shared<const json>(json::object());
     if (is_transient_chat(chat_name))
-        return json::object();
-    return nebula::json_io::load_object(session_path(chat_name));
+        return kEmpty;
+    const std::string path = session_path(chat_name);
+    SessionDocStamp stamp;
+    if (!stat_session_stamp(path, stamp)) {
+        auto& cache = session_doc_cache();
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        cache.entries.erase(path);
+        return kEmpty;
+    }
+    auto& cache = session_doc_cache();
+    {
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        auto it = cache.entries.find(path);
+        if (it != cache.entries.end() && it->second.first == stamp)
+            return it->second.second;
+    }
+    auto doc = std::make_shared<const json>(nebula::json_io::load_object(path));
+    SessionDocStamp after;
+    if (stat_session_stamp(path, after) && after == stamp) {
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        if (cache.entries.size() >= 512 && !cache.entries.count(path))
+            cache.entries.erase(cache.entries.begin());
+        cache.entries[path] = {stamp, doc};
+    }
+    return doc;
+}
+
+static json load_session_doc_raw(const std::string& chat_name) {
+    return *load_session_doc_shared_raw(chat_name);
 }
 
 static void save_session_doc_raw(const std::string& chat_name, const json& doc) {
@@ -349,16 +406,29 @@ static void save_session_doc_raw(const std::string& chat_name, const json& doc) 
     if (doc.empty()) {
         std::filesystem::remove(path);
         std::filesystem::remove(path + ".bak");
+        auto& cache = session_doc_cache();
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        cache.entries.erase(path);
         return;
     }
     if (!nebula::json_io::atomic_write_json(path, doc))
         throw std::runtime_error("failed to save session settings");
+    SessionDocStamp stamp;
+    auto& cache = session_doc_cache();
+    std::lock_guard<std::mutex> lock(cache.mutex);
+    if (stat_session_stamp(path, stamp)) {
+        if (cache.entries.size() >= 512 && !cache.entries.count(path))
+            cache.entries.erase(cache.entries.begin());
+        cache.entries[path] = {stamp, std::make_shared<const json>(doc)};
+    } else {
+        cache.entries.erase(path);
+    }
 }
 
-static json load_session_doc(const std::string& chat_name) {
+static std::shared_ptr<const json> load_session_doc(const std::string& chat_name) {
     auto owner = session_doc_mutex(chat_name);
     std::lock_guard<std::mutex> lock(*owner);
-    return load_session_doc_raw(chat_name);
+    return load_session_doc_shared_raw(chat_name);
 }
 
 std::string session_settings_revision(const std::string& chat_name) {
@@ -847,7 +917,8 @@ void save_session_agent(const std::string& chat_name, const std::string& agent_n
 std::pair<std::string, std::string> load_session_agent(const std::string& chat_name) {
     if (is_transient_chat(chat_name))
         return {"", ""};
-    json s = load_session_doc(chat_name);
+    const auto sp = load_session_doc(chat_name);
+    const json& s = *sp;
     return {s.value("agent", ""), s.value("agent_md", "")};
 }
 
@@ -907,7 +978,8 @@ json load_session_runtime(const std::string& chat_name) {
                     out[key] = it->second[key];
         return out;
     }
-    json s = load_session_doc(chat_name);
+    const auto sp = load_session_doc(chat_name);
+    const json& s = *sp;
 
     json out = json::object();
     for (auto key : {"provider", "url", "model", "reasoning_effort"}) {
@@ -1016,7 +1088,8 @@ std::string discover_project_root(const std::string& cwd) {
 }
 
 SessionLocation session_location(const std::string& name) {
-    const json doc = load_session_doc(name);
+    const auto sp = load_session_doc(name);
+    const json& doc = *sp;
     SessionLocation location;
     fs::path cwd = doc.value("cwd", ".");
     if (cwd.empty())
@@ -1047,7 +1120,8 @@ bool session_belongs_to_project(const SessionLocation& location, const std::stri
 void ensure_session_location(const std::string& name) {
     if (is_transient_chat(name))
         return;
-    const json saved = load_session_doc(name);
+    const auto sp = load_session_doc(name);
+    const json& saved = *sp;
     if (saved.contains("project_root") && fs::path(saved.value("cwd", "")).is_absolute())
         return;
     const std::string cwd = load_session_cwd(name);
@@ -1061,7 +1135,8 @@ void ensure_session_location(const std::string& name) {
 }
 
 std::string load_session_cwd(const std::string& chat_name) {
-    const json session = is_transient_chat(chat_name) ? json::object() : load_session_doc(chat_name);
+    const auto sp = load_session_doc(chat_name);
+    const json& session = *sp;
     std::string stored = session.value("cwd", ".");
     if (fs::path(stored).is_relative() && session.contains("workspace_root"))
         stored = (fs::path(session.value("workspace_root", "")) / stored).string();
@@ -1076,7 +1151,7 @@ std::string load_session_cwd(const std::string& chat_name) {
 long long load_session_cwd_updated_at_ms(const std::string& chat_name) {
     if (is_transient_chat(chat_name))
         return 0;
-    return load_session_doc(chat_name).value("cwd_updated_at_ms", 0LL);
+    return load_session_doc(chat_name)->value("cwd_updated_at_ms", 0LL);
 }
 
 json passive_session_cwd_event(const std::string& previous_cwd, const std::string& current_cwd) {
@@ -1116,8 +1191,8 @@ void save_session_security_mode(const std::string& chat_name, SecurityMode mode)
 SecurityMode load_session_security_mode(const std::string& chat_name) {
     if (is_transient_chat(chat_name))
         return SecurityMode::Default;
-    json s = load_session_doc(chat_name);
-    auto parsed = parse_security_mode(s.value("security_mode", "default"));
+    const auto sp = load_session_doc(chat_name);
+    auto parsed = parse_security_mode(sp->value("security_mode", "default"));
     return parsed.value_or(SecurityMode::Default);
 }
 
@@ -1171,7 +1246,8 @@ void add_session_loaded_mcp(const std::string& chat_name, const std::string& nam
 json load_session_filters(const std::string& chat_name) {
     if (is_transient_chat(chat_name))
         return json::object();
-    json s = load_session_doc(chat_name);
+    const auto sp = load_session_doc(chat_name);
+    const json& s = *sp;
 
     json out = json::object();
     for (auto key : {"skills", "mcps"}) {
@@ -1193,7 +1269,8 @@ void save_session_loaded_mcps(const std::string& chat_name, const std::vector<st
 std::vector<std::string> load_session_loaded_mcps(const std::string& chat_name) {
     if (is_transient_chat(chat_name))
         return {};
-    json s = load_session_doc(chat_name);
+    const auto sp = load_session_doc(chat_name);
+    const json& s = *sp;
     std::vector<std::string> out;
     if (!s.contains("loaded_mcps") || !s["loaded_mcps"].is_array())
         return out;
@@ -1241,7 +1318,7 @@ long long load_session_pinned_at(const std::string& chat_name) {
         const auto it = transient_usage_states().find(chat_name);
         return it == transient_usage_states().end() ? 0 : it->second.value("pinned_at_ms", 0LL);
     }
-    return load_session_doc(chat_name).value("pinned_at_ms", 0LL);
+    return load_session_doc(chat_name)->value("pinned_at_ms", 0LL);
 }
 
 bool load_session_hooks_paused(const std::string& chat_name) {
@@ -1250,8 +1327,7 @@ bool load_session_hooks_paused(const std::string& chat_name) {
         const auto it = transient_usage_states().find(chat_name);
         return it != transient_usage_states().end() && it->second.value("hooks_paused", false);
     }
-    json s = load_session_doc(chat_name);
-    return s.value("hooks_paused", false);
+    return load_session_doc(chat_name)->value("hooks_paused", false);
 }
 
 static long long usage_token_value(const json& usage, std::initializer_list<const char*> keys) {
@@ -1516,7 +1592,8 @@ json load_session_usage(const std::string& chat_name) {
             out["llm_request_log"] = it->second["llm_request_log"];
         return out;
     }
-    json s = load_session_doc(chat_name);
+    const auto sp = load_session_doc(chat_name);
+    const json& s = *sp;
     json out = s.contains("context_usage") && s["context_usage"].is_object() ? s["context_usage"] : json::object();
     if (s.contains("cumulative_usage") && s["cumulative_usage"].is_object())
         out["cumulative_usage"] = s["cumulative_usage"];
@@ -1551,7 +1628,8 @@ json load_session_compaction(const std::string& chat_name) {
         return it == transient_compaction_states().end() ? json::object() : it->second;
     }
 
-    json s = load_session_doc(chat_name);
+    const auto sp = load_session_doc(chat_name);
+    const json& s = *sp;
     if (!s.is_object() || !s.contains("compact") || !s["compact"].is_object())
         return json::object();
     return s["compact"];
@@ -1622,7 +1700,7 @@ SessionMeta load_session_meta(const std::string& chat_name) {
         const auto it = transient_meta_states().find(chat_name);
         return it == transient_meta_states().end() ? SessionMeta{} : it->second;
     }
-    return meta_from_document(load_session_doc(chat_name));
+    return meta_from_document(*load_session_doc(chat_name));
 }
 std::optional<SessionMeta> update_session_meta(const std::string& chat_name, const std::function<void(SessionMeta&)>& mutate) {
     if (is_transient_chat(chat_name)) {
