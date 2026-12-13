@@ -483,13 +483,11 @@ int Terminal::open_remote(int argc, char** argv) {
 }
 
 int Terminal::run() {
+    tui::TerminalCapture capture;
     for (;;) {
-        {
-            tui::TerminalCapture capture;
-            const int result = tui::run(start);
-            if (result || tui::next_connection.empty())
-                return result;
-        }
+        const int result = tui::run(start);
+        if (result || tui::next_connection.empty())
+            return result;
         auto next = std::exchange(tui::next_connection, {});
         auto drop = std::exchange(tui::disconnect, {});
         auto workspace = std::exchange(tui::next_connection_workspace, {});
