@@ -44,13 +44,13 @@ with tempfile.TemporaryDirectory(prefix='nubols-startup-') as directory:
             raise AssertionError(output[-1000:])
         try:
             # Do not answer terminal queries or send a key before this assertion.
-            wait(lambda: b'\x1b[0Klocal > ' in output)
+            wait(lambda: b'\x1b[0K> ' in output)
             assert b'\x1b[6n' not in output
             header = '\x1b[38;5;244m · \x1b[38;5;244mMock-Model\x1b[38;5;244m · \x1b[38;5;244mMedium\x1b[0m'
             assert header.encode() in output, output[:1500]
             wait(lambda: b'cannot watch' in output and b'webhook hooks are inactive' in output)
-            wait(lambda: output.endswith(b'\x1b[8C'))
-            assert b'\x1b[0Klocal > ' in output[output.rfind(b'cannot watch'):], 'startup diagnostics restore the composer'
+            wait(lambda: output.endswith(b'\x1b[2C'))
+            assert b'\x1b[0K> ' in output[output.rfind(b'cannot watch'):], 'startup diagnostics restore the composer'
             os.write(master, b'draft\x1b\rsecond')
             wait(lambda: b'second' in output)
             changed = str(Path(directory) / ('missing-after-draft-' + str(columns)))

@@ -113,18 +113,18 @@ try:
                 assert process.poll() is None,output[-1000:]
             raise AssertionError(output[-2000:])
         try:
-            wait(lambda: output.endswith(b'\x1b[8C'))
+            wait(lambda: output.endswith(b'\x1b[2C'))
             os.write(master,b'/mcps auth fixture\r')
             wait(lambda:b'Waiting for login' in output)
             url=re.search(rb'http://127\.0\.0\.1:[0-9]+/authorize[^\r\n]+',output).group().decode()
             params=urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
             callback=params['redirect_uri'][0]+'?'+urllib.parse.urlencode({'state':params['state'][0],'code':'code'})
             urllib.request.urlopen(callback,timeout=5).close()
-            wait(lambda:b'MCP authorized: fixture' in output and output.endswith(b'\x1b[8C'))
+            wait(lambda:b'MCP authorized: fixture' in output and output.endswith(b'\x1b[2C'))
             begin=len(output); os.write(master,b'/mcps auth fixture\r')
             wait(lambda:b'Waiting for login' in output[begin:])
             os.write(master,b'\x03')
-            wait(lambda:b'MCP login cancelled' in output[begin:] and output.endswith(b'\x1b[8C'))
+            wait(lambda:b'MCP login cancelled' in output[begin:] and output.endswith(b'\x1b[2C'))
         finally:
             os.write(master,b'/exit\r')
             try: process.wait(timeout=5)

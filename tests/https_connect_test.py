@@ -87,7 +87,7 @@ async def test(root):
                 args = [binary]
             proc = await asyncio.create_subprocess_exec(*args, cwd=local, stdin=slave, stdout=slave, stderr=slave,
                 env=env if trusted else {k: v for k, v in env.items() if k != 'SSL_CERT_FILE'})
-            async def wait(marker):
+            async def wait(marker, following=''):
                 output = b''
                 for _ in range(500):
                     await asyncio.sleep(.02)
@@ -97,7 +97,7 @@ async def test(root):
                         pass
                     text = re.sub(rb'\x1b\[[0-?]*[ -/]*[@-~]', b'', output).decode(errors='replace')
                     assert secret not in text, 'token echoed'
-                    if marker in text:
+                    if marker in text and following in text.split(marker, 1)[1]:
                         return
                 raise AssertionError((marker, text[-350:]))
             try:
@@ -115,7 +115,7 @@ async def test(root):
                     assert await asyncio.wait_for(proc.wait(), 10) == 1
                     assert not (local / '.config').exists()
                     return
-                await wait(('cloud' if destination == 'cloud' else address) + ':' + str(remote))
+                await wait(('cloud' if destination == 'cloud' else address) + ':' + str(remote), '\r> ')
                 os.write(fd, b'hello\r')
                 await wait('HTTPS_ANSWER')
                 await asyncio.sleep(.4)
@@ -125,17 +125,17 @@ async def test(root):
                     os.write(fd, b'local]')
                     await wait('❯ [local]')
                     os.write(fd, b'\r')
-                    await wait('local > ')
+                    await wait('\r> ')
                     os.write(fd, b'/chats\r')
                     await wait('Sessions - All chats')
                     os.write(fd, b'localhost]')
                     await wait('❯ [localhost]')
                     os.write(fd, b'\r')
-                    await wait('localhost > ')
+                    await wait(address + ':' + str(remote), '\r> ')
                     os.write(fd, b'/connect localhost\r')
                     await wait('disconnect selected')
                     os.write(fd, b'\x04')
-                    await wait('local > ')
+                    await wait('\r> ')
                 os.write(fd, b'/exit\r')
                 assert await asyncio.wait_for(proc.wait(), 10) == 0
             finally:

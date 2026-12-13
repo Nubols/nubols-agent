@@ -49,10 +49,10 @@ for enabled in ([False,True]*3 if profile else [True]):
             except (OSError,json.JSONDecodeError):return False
         try:
             wait(lambda:b'Ctrl+Q scope' in output);send('\r')
-            wait(lambda:b'\x1b[24;' in output if enabled else output.endswith(b'\x1b[8C'))
+            wait(lambda:b'\x1b[24;' in output if enabled else output.endswith(b'\x1b[2C'))
             time.sleep(.2);pump();start_rss=rss()
             if enabled:
-                assert b'\x1b[0mlocal > ' in output and b'\x1b[38;5;244mlocal > ' not in output, 'prompt uses the normal terminal foreground'
+                assert b'\x1b[0m> ' in output and b'\x1b[38;5;244m> ' not in output, 'prompt uses the normal terminal foreground'
                 assert output.count(b'\x1b[?1049h')==1 and b'\x1b[?1049l' not in output
                 send('idle-draft');wait(lambda:'> idle-draft' in screen.paragraphs())
                 begin=len(output);send(b'\x1b[5~'*4);wait(lambda:len(output)>begin and '> idle-draft' not in screen.paragraphs())
@@ -71,9 +71,9 @@ for enabled in ([False,True]*3 if profile else [True]):
                 assert commits and all(b'WORK_ROW_' not in part for part in commits), 'completion preserves the frame instead of replaying/scrolling away the response'
                 send('/config\r');wait(lambda:'Full conversation screen' in screen.paragraphs())
                 send(b'\x1b')
-                wait(lambda:len(screen.rows)>23 and ''.join(screen.rows[23]).strip()=='local >' and 'Full conversation screen' not in screen.paragraphs())
+                wait(lambda:len(screen.rows)>23 and ''.join(screen.rows[23]).strip()=='>' and 'Full conversation screen' not in screen.paragraphs())
                 lines=[''.join(row).rstrip() for row in screen.rows[:24]]
-                assert lines[20:24] == ['local > /config', '', '~ · Mock · Medium', 'local >'], ('one blank row before the prompt header',lines)
+                assert lines[20:24] == ['> /config', '', '~ · Mock · Medium', '>'], ('one blank row before the prompt header',lines)
                 begin=len(output);send('draft\x1b\rsecond');wait(lambda:b'draft\r\r\nsecond' in output[begin:] or b'second' in output[begin:])
                 fcntl.ioctl(master,termios.TIOCSWINSZ,struct.pack('HHHH',12,50,0,0));wait(lambda:b'\x1b[12;' in output[begin:]);send(b'\x15')
                 fcntl.ioctl(master,termios.TIOCSWINSZ,struct.pack('HHHH',24,100,0,0))

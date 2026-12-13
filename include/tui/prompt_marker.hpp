@@ -35,7 +35,6 @@ inline const char* prompt_color() {
 
 // "> " for linenoise and redraws; colored only when colors are enabled.
 // Default mode keeps the plain marker, exactly as before.
-inline std::string prompt_runtime;
 inline std::string remote_prompt;
 inline std::string prompt_header_line;
 
@@ -91,8 +90,8 @@ inline const std::string& prompt_header() {
 
 inline std::string prompt_marker() {
     if (!color_ok() || g_prompt_mode.load(std::memory_order_relaxed) == PromptMode::Default)
-        return prompt_runtime + "> ";
-    return prompt_runtime + std::string(prompt_color()) + "> " + kReset;
+        return "> ";
+    return std::string(prompt_color()) + "> " + kReset;
 }
 
 } // namespace tui

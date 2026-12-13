@@ -183,7 +183,7 @@ static size_t linenoise_rendered_rows(const std::string& text) {
     while (pos <= text.size()) {
         const size_t nl = text.find('\n', pos);
         const std::string line = nl == std::string::npos ? text.substr(pos) : text.substr(pos, nl - pos);
-        const size_t width = (first ? 2 + tui::prompt_runtime.size() : 0) + linenoiseDisplayWidth(line.data(), line.size());
+        const size_t width = (first ? 2 : 0) + linenoiseDisplayWidth(line.data(), line.size());
         rows += width == 0 ? 1 : (width + cols - 1) / cols;
         first = false;
         if (nl == std::string::npos)
@@ -534,7 +534,6 @@ int tui::run(const Options& options) {
         }
     } unfollow;
     app.remote = options.remote;
-    prompt_runtime = active + " ";
     register_builtin_commands();
     open_first_chat(app, options);
     setup_line_editor();
