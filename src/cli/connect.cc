@@ -7,6 +7,7 @@
 #include "tui/app.hpp"
 #include "tui/colors.hpp"
 #include "tui/runtime.hpp"
+#include "tui/selector.hpp"
 #include "tui/terminal_capture.hpp"
 #include <cstdlib>
 
@@ -359,8 +360,10 @@ namespace {
 struct Terminal {
     std::unique_ptr<PrivateRuntime> local;
     std::map<std::string, std::unique_ptr<Tunnel>> tunnels;
+    CliOptions cli_defaults;
     tui::Options start;
     void open_local(const CliOptions& cli) {
+        cli_defaults = cli;
         local = std::make_unique<PrivateRuntime>(cli);
         auto ready = local->wait_until_ready();
         if (!ready)
@@ -376,6 +379,105 @@ struct Terminal {
             tui::active = "local";
         }
         start = {cli.agent_name, cli.security_mode, cli.continue_chat, ready->warning};
+    }
+    bool choose_initial_runtime(const CliOptions& cli) {
+        cli_defaults = cli;
+        auto read_line_prompt = [](const char* prompt) -> std::optional<std::string> {
+            char* raw = linenoise(prompt);
+            if (!raw)
+                return std::nullopt;
+            std::string value(raw);
+            linenoiseFree(raw);
+            return value;
+        };
+        for (;;) {
+            std::vector<tui::LiveSelectRow> rows;
+            std::vector<std::string> actions;
+            auto add = [&](std::string action, std::string title, std::string desc) {
+                tui::LiveSelectRow row;
+                row.title = std::move(title);
+                row.suffix = std::string(26 > row.title.size() ? 26 - row.title.size() : 2, ' ') + desc;
+                rows.push_back(std::move(row));
+                actions.push_back(std::move(action));
+            };
+            add("local", "Start Local runtime", "Run Nubols on this computer");
+            add("cloud", "Connect to Nubols Cloud", "Sign in with a browser device code");
+            add("ssh", "Connect via SSH", "user@server over SSH");
+            add("https", "Connect via HTTPS", "https://host with a runtime token");
+            for (const auto& entry : nebula::client::connections())
+                add("saved:" + entry.name, entry.name, entry.address + (entry.workspace.empty() ? "" : "  " + entry.workspace));
+            const int picked = tui::select_rows("No runtime connected", rows, false, {}, nullptr, {}, "Enter select · Esc quit");
+            if (picked < 0)
+                return false;
+            const std::string& act = actions[static_cast<size_t>(picked)];
+            try {
+                if (act == "local") {
+                    open_local(cli);
+                    return true;
+                }
+                if (act == "cloud") {
+                    std::vector<std::string> storage = {"nubols", "connect", "cloud"};
+                    if (!cli.workspace_root.empty()) {
+                        storage.push_back("--workspace");
+                        storage.push_back(cli.workspace_root);
+                    }
+                    if (cli.continue_chat)
+                        storage.push_back("--continue");
+                    std::vector<char*> args;
+                    for (auto& s : storage)
+                        args.push_back(s.data());
+                    if (open_remote(static_cast<int>(args.size()), args.data()) == 0)
+                        return true;
+                } else if (act == "ssh") {
+                    const auto target = read_line_prompt("SSH target (user@server): ");
+                    if (!target || target->empty())
+                        continue;
+                    const auto ws = read_line_prompt("Workspace path (optional): ");
+                    const auto nm = read_line_prompt("Connection name (optional): ");
+                    std::vector<std::string> storage = {"nubols", "connect", *target};
+                    if (ws && !ws->empty()) {
+                        storage.push_back("--workspace");
+                        storage.push_back(*ws);
+                    }
+                    if (nm && !nm->empty()) {
+                        storage.push_back("--name");
+                        storage.push_back(*nm);
+                    }
+                    std::vector<char*> args;
+                    for (auto& s : storage)
+                        args.push_back(s.data());
+                    if (open_remote(static_cast<int>(args.size()), args.data()) == 0)
+                        return true;
+                } else if (act == "https") {
+                    const auto url = read_line_prompt("HTTPS URL (https://host): ");
+                    if (!url || url->empty())
+                        continue;
+                    const auto nm = read_line_prompt("Connection name (optional): ");
+                    std::vector<std::string> storage = {"nubols", "connect", *url};
+                    if (nm && !nm->empty()) {
+                        storage.push_back("--name");
+                        storage.push_back(*nm);
+                    }
+                    std::vector<char*> args;
+                    for (auto& s : storage)
+                        args.push_back(s.data());
+                    if (open_remote(static_cast<int>(args.size()), args.data()) == 0)
+                        return true;
+                } else if (act.rfind("saved:", 0) == 0) {
+                    std::string name = act.substr(6);
+                    std::vector<std::string> storage = {"nubols", "connect", name};
+                    if (cli.continue_chat)
+                        storage.push_back("--continue");
+                    std::vector<char*> args;
+                    for (auto& s : storage)
+                        args.push_back(s.data());
+                    if (open_remote(static_cast<int>(args.size()), args.data()) == 0)
+                        return true;
+                }
+            } catch (const std::exception& e) {
+                std::cerr << "nubols: " << e.what() << "\n";
+            }
+        }
     }
     int open_remote(int argc, char** argv);
     int run();
@@ -524,10 +626,12 @@ int Terminal::run() {
         const auto previous = tui::active;
         start = {};
         try {
-            if (tui::runtime_connections.count(next)) {
+            if (next == "__none__") {
+                // Disconnecting the last remaining runtime drops into the setup picker below.
+            } else if (tui::runtime_connections.count(next)) {
                 tui::active = next;
             } else if (next == "local") {
-                open_local({});
+                open_local(cli_defaults);
             } else {
                 std::vector<std::string> storage = {"nubols", "connect", next};
                 if (!workspace.empty()) {
@@ -557,6 +661,10 @@ int Terminal::run() {
         } catch (const std::exception& e) {
             std::cerr << "nubols: " << e.what() << "\n";
         }
+        if (tui::runtime_connections.empty()) {
+            if (!choose_initial_runtime(cli_defaults))
+                return 0;
+        }
         auto& current = tui::runtime_connections.at(tui::active);
         start.remote = current.address;
         start.show_banner = false;
@@ -574,6 +682,22 @@ int Terminal::run() {
 int local_terminal(const CliOptions& cli) {
     Terminal terminal;
     terminal.open_local(cli);
+    return terminal.run();
+}
+
+int client_terminal(const CliOptions& cli) {
+    Terminal terminal;
+    terminal.cli_defaults = cli;
+    if (auto cloud_ep = try_saved_cloud(true)) {
+        tui::active = "cloud";
+        tui::connect_runtime(std::move(*cloud_ep));
+        tui::runtime_connections.at("cloud").address = "cloud";
+        terminal.start = {cli.agent_name, cli.security_mode, cli.continue_chat, "", "cloud", true, !cli.workspace_root.empty(),
+                          cli.workspace_root};
+        return terminal.run();
+    }
+    if (!terminal.choose_initial_runtime(cli))
+        return 0;
     return terminal.run();
 }
 

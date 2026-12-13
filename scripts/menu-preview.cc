@@ -18,9 +18,9 @@ const Strings menus = {
     "Provider sign-in  /auth", "Tool approval",       "Cloud sign-in",          "Continue  --continue",
     "Terminals  /terminals",   "Agents  /agents",     "Commands  /help",        "Prompt colors",
     "Context  /context",       "Usage  /usage",       "Hooks  /hooks",          "Live turn & queue",
-    "New chat  /new",
+    "New chat  /new",          "No runtime  --client",
 };
-const std::string shortcuts = "1234567890abcdefghijk";
+const std::string shortcuts = "1234567890abcdefghijkl";
 const Strings runtimes = {"Local", "Cloud", "Production"};
 const Strings efforts = {"Low", "Medium", "High", "XHigh", "Max"};
 const Strings effort_help = {
@@ -622,6 +622,17 @@ struct Gallery {
             }
             break;
         }
+        case 'l': {
+            title("No runtime connected");
+            hints = "Enter select · Esc quit";
+            add({"Start Local runtime", "Connect to Nubols Cloud", "Connect via SSH", "Connect via HTTPS", "production"});
+            rows[0].suffix = pad_right(rows[0].title, 26) + "Run Nubols on this computer";
+            rows[1].suffix = pad_right(rows[1].title, 26) + "Sign in with a browser device code";
+            rows[2].suffix = pad_right(rows[2].title, 26) + "user@server over SSH";
+            rows[3].suffix = pad_right(rows[3].title, 26) + "https://host with a runtime token";
+            rows[4].suffix = pad_right(rows[4].title, 26) + "ops@prod.example.com  /srv/app";
+            break;
+        }
         }
         matches = filter_rows(rows, query());
         if (searchable())
@@ -965,6 +976,11 @@ struct Gallery {
             new_chat_rt = i;
             new_chat_dir = defaults[i];
             reset();
+        } else if (menu == 'l' && key == Key::Enter) {
+            if (i == 1)
+                open('a');
+            else
+                note = "Selected " + rows[i].title;
         } else if (key == Key::Enter) {
             note = rows[i].title;
         }
