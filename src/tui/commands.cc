@@ -856,6 +856,8 @@ void register_builtin_commands() {
                      const std::string suffix = "  " + entry.address + (entry.workspace.empty() ? "" : "  " + entry.workspace);
                      add(entry.name, entry.name, suffix, !tui::remote_prompt.empty() && tui::remote_prompt == entry.address);
                  }
+                 if (!tui::remote_prompt.empty() && (args.empty() || args == "disconnect"))
+                     add("local", "Disconnect", "  close " + tui::remote_prompt + " and return to this computer", false);
                  if (names.empty()) {
                      std::cout << "No matching connections. Add one with nubols connect user@server or nubols connect https://host.\n";
                      return CommandResult::Continue;
