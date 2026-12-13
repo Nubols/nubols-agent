@@ -1,5 +1,6 @@
 #include "remote/curl_source.hpp"
 #include "remote/stream_parser.hpp"
+#include "remote/stream_transfer.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -90,7 +91,7 @@ public:
                     return len;
                 });
 
-            CURLcode result = curl_easy_perform(curl);
+            CURLcode result = remote::perform_stream(curl, stop_flag);
             long http_status = 0;
             curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_status);
             long retry_after_seconds = 0;

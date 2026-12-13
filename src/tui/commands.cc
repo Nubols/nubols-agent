@@ -1191,6 +1191,7 @@ void register_builtin_commands() {
 
              std::vector<tui::LiveSelectRow> display;
              std::vector<ModelChoice> choices;
+             int selected_model = 0;
              auto mark = [&](tui::LiveSelectRow& row, const ModelChoice& choice) {
                  row.status.clear();
                  row.status_color.clear();
@@ -1209,6 +1210,8 @@ void register_builtin_commands() {
                  choice.model = model.at("model");
                  choice.clear_override = model.at("default");
                  choice.current = model.at("current");
+                 if (choice.current)
+                     selected_model = static_cast<int>(choices.size());
                  choice.effort = model.at("effort");
                  choice.efforts = model.at("efforts").get<std::vector<std::string>>();
                  tui::LiveSelectRow row;
@@ -1281,7 +1284,7 @@ void register_builtin_commands() {
                                        [&] {
                                            return display;
                                        },
-                                       120, 0, false, {}, set_default, {true, "", {}});
+                                       120, selected_model, false, {}, set_default, {true, "", {}});
              if (!saved_default.empty())
                  tui::print_field("Default model", saved_default);
              if (!notice.empty())

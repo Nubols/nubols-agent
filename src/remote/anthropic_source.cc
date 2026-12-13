@@ -1,5 +1,6 @@
 #include "remote/anthropic_source.hpp"
 #include "remote/provider_headers.hpp"
+#include "remote/stream_transfer.hpp"
 
 #include "config/config.hpp"
 #include "remote/model_catalog.hpp"
@@ -205,7 +206,7 @@ public:
                 });
             curl_easy_setopt(curl, CURLOPT_WRITEDATA, this);
 
-            const CURLcode result = curl_easy_perform(curl);
+            const CURLcode result = remote::perform_stream(curl, stop_flag);
             long status = 0;
             curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
             long retry_after_seconds = 0;

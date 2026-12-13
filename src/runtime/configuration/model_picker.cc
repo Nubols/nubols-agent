@@ -74,7 +74,11 @@ json model_choices(const std::string& chat) {
     if (provider == "codex")
         provider = "openai-chatgpt";
     const std::string current = config_get_model();
-    const json chosen = chat.empty() ? json::object() : load_session_runtime(chat);
+    // A draft's model lives in memory until its first message publishes it.
+    const auto session = SessionManager::instance().get(chat);
+    const auto chosen = session        ? json{{"model", session->model}, {"provider", session->provider}}
+                        : chat.empty() ? json::object()
+                                       : load_session_runtime(chat);
 
     json warnings = json::array(), rows = json::array();
     const auto models = discover_models(warnings);
@@ -85,7 +89,6 @@ json model_choices(const std::string& chat) {
         names.emplace_back(model.slug, model.display_name);
     remember_model_names(names);
 
-    const auto session = SessionManager::instance().get(chat);
     const std::string session_effort =
         session ? session->effective_reasoning_effort() : configuration_defaults().value("reasoning_effort", "medium");
     auto append = [&](const std::string& name, const std::string& provider_id, const std::string& url, const std::string& model,
