@@ -173,8 +173,8 @@ the hostname. Use `--name` for another user or project on the same host.
 Removing a connection leaves the remote chats untouched.
 
 Use `/connect` in the TUI to choose a saved connection or return to this
-computer. Connections stay open until you disconnect or exit. The prompt
-shows the destination, for example `local >` or `cloud >`. Use `/chats`
+computer. Connections stay open until you disconnect or exit. The header
+shows the folder and, for remote chats, the runtime. Use `/chats`
 to open a chat on any connected runtime. Titles and runtime names filter
 across connections. Transcript searches stay on the current runtime.
 

@@ -41,9 +41,9 @@ def prompt_bytes(mode):
 
 green, red = b'\x1b[38;5;120m> ', b'\x1b[38;5;210m> '
 sandbox = prompt_bytes('sandbox')
-assert green in sandbox and red not in sandbox, sandbox[-400:]
+assert b'\x1b[0K' + green in sandbox and red not in sandbox, sandbox[-400:]
 full = prompt_bytes('full')
-assert red in full and green not in full, full[-400:]
+assert b'\x1b[0K' + red in full and green not in full, full[-400:]
 default = prompt_bytes(None)
-assert b'> ' in default and green not in default and red not in default, default[-400:]
+assert b'\x1b[0K> ' in default and green not in default and red not in default, default[-400:]
 print('PASS: prompt marker shows the security mode')

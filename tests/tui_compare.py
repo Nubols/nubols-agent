@@ -109,7 +109,7 @@ def capture(binary, args):
 
         try:
             checkpoint('prompt', ['>', 'Tip: '])
-            assert any(row['text'] == 'local > ' for row in frames['prompt']['lines']), [row['text'] for row in frames['prompt']['lines']]
+            assert any(row['text'] == '> ' for row in frames['prompt']['lines']), [row['text'] for row in frames['prompt']['lines']]
             send('/help\r')
             checkpoint('help', ['Commands:', '/exit'])
             send('Compare\r')
@@ -117,9 +117,9 @@ def capture(binary, args):
             send('Later\r')
             checkpoint('queue', ['  1 Later'], True)
             send('\x19')
-            checkpoint('restore', ['local > Later'], True)
+            checkpoint('restore', ['> Later'], True)
             send('\x15\x1b[200~draft\nsecond row\x1b[201~')
-            checkpoint('draft', ['local > draft', 'second row'], True)
+            checkpoint('draft', ['> draft', 'second row'], True)
             for cols in (72, 112):
                 update(cols=cols, rows=30)
                 size(cols)

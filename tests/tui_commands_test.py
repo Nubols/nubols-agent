@@ -93,12 +93,12 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
     def send(text): os.write(master, text.encode() if isinstance(text, str) else text)
     def command(line):
         begin = len(output); send(line + '\r')
-        wait(lambda: output[begin:].endswith(b'\x1b[8C'))
+        wait(lambda: output[begin:].endswith(b'\x1b[2C'))
         return ANSI.sub('', output[begin:].decode()).replace('\r', '')
     try:
         wait(lambda: b'Ctrl+Q scope' in output)
         send('\r')
-        wait(lambda: output.endswith(b'\x1b[8C'))
+        wait(lambda: output.endswith(b'\x1b[2C'))
         (state / 'chats' / 'usage-demo.json').write_text('[]')
         usage_record = {'started_at': int(time.time()) - 1, 'status': 'success',
             'tokens': {'measured': True, 'input': 1000, 'output': 200, 'cached': 400, 'total': 1200},
@@ -257,7 +257,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         write_config(state / 'config.json', json.dumps(model_config))
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 100, 130, 0, 0))
         begin = len(output); send('/models\r')
-        wait(lambda: b'Configure a provider with /auth' in output[begin:] and output.endswith(b'\x1b[8C'))
+        wait(lambda: b'Configure a provider with /auth' in output[begin:] and output.endswith(b'\x1b[2C'))
         assert b'Second Model' not in output[begin:], 'unconfigured provider must not expose cached models'
         write_config(state / 'config.json', json.dumps(config))
         for cmd, prompt, description in (
@@ -269,12 +269,12 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
             assert b'\x1b[38;5;117mDefault' in picker and description in picker
             assert b'\x1b[38;5;214m  [Current]' in picker
             assert b'(current session)' not in picker and b'Default -' not in picker
-            send('\x03'); wait(lambda: output.endswith(b'\x1b[8C'))
+            send('\x03'); wait(lambda: output.endswith(b'\x1b[2C'))
         # Picking a value leaves one summary line: a short label and the chosen row.
         for cmd, label, echoed in (('/effort', b'Effort', b'Effort    '), ('/security', b'Security', b'Security  default')):
             begin = len(output); send(cmd + '\r')
             wait(lambda: b'[Current]' in output[begin:])
-            send('\r'); wait(lambda: output.endswith(b'\x1b[8C'))
+            send('\r'); wait(lambda: output.endswith(b'\x1b[2C'))
             # Everything after the picker clears itself is what stays on screen.
             chosen = output[begin:]
             # Live pickers restore line wrap and the cursor once they clear.
@@ -287,7 +287,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         send('\x1b[B' * 5 + '\x04')  # default, none, minimal, low, medium, high
         default_agent = lambda: (state / 'agents' / 'default.md').read_text()
         wait(lambda: 'reasoning_effort: high' in default_agent())
-        send('\x1b'); wait(lambda: output.endswith(b'\x1b[8C'))
+        send('\x1b'); wait(lambda: output.endswith(b'\x1b[2C'))
         # /config sets the global security mode and hides thinking.
         command('/config security full hide-thinking on')
         saved = json.loads((state / 'config.json').read_text())
@@ -302,7 +302,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         key = 'sk-local-command-test'
         send(key + '\r')
         token = state / 'oauth' / 'opencode-go.json'
-        wait(lambda: token.exists() and output.endswith(b'\x1b[8C'))
+        wait(lambda: token.exists() and output.endswith(b'\x1b[2C'))
         assert json.loads(token.read_text())['api_key'] == key
         assert stat.S_IMODE(token.stat().st_mode) == 0o600
         assert key.encode() not in output, 'API key is masked, including its submitted line'
@@ -311,7 +311,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         begin = len(output); send('/auth opencode\r')
         wait(lambda: b'already configured (saved with /auth)' in output[begin:] and b'No, keep the current sign-in' in output[begin:])
         send('\r')
-        wait(lambda: b'Kept the current sign-in.' in output[begin:] and output.endswith(b'\x1b[8C'))
+        wait(lambda: b'Kept the current sign-in.' in output[begin:] and output.endswith(b'\x1b[2C'))
         assert b'OpenCode API key: ' not in output[begin:], 'No never prompts for a replacement key'
         # Yes, then cancelling the key prompt, also keeps the existing key.
         begin = len(output); send('/auth opencode\r')
@@ -319,14 +319,14 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         send('\x1b[B\r')
         wait(lambda: b'OpenCode API key: ' in output[begin:])
         send('\r')
-        wait(lambda: b'No key entered; nothing changed.' in output[begin:] and output.endswith(b'\x1b[8C'))
+        wait(lambda: b'No key entered; nothing changed.' in output[begin:] and output.endswith(b'\x1b[2C'))
         assert json.loads(token.read_text())['api_key'] == key, 'cancelling a replacement keeps the saved key'
         send('/auth firecrawl\r')
         wait(lambda: b'Firecrawl API key: ' in output)
         firecrawl_key = 'fc-local-command-test'
         send(firecrawl_key + '\r')
         firecrawl_token = state / 'oauth' / 'firecrawl.json'
-        wait(lambda: firecrawl_token.exists() and output.endswith(b'\x1b[8C'))
+        wait(lambda: firecrawl_token.exists() and output.endswith(b'\x1b[2C'))
         assert json.loads(firecrawl_token.read_text())['api_key'] == firecrawl_key
         assert stat.S_IMODE(firecrawl_token.stat().st_mode) == 0o600
         assert firecrawl_key.encode() not in output, 'Firecrawl key is masked'
@@ -347,7 +347,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         assert re.search(r'❯ gpt-5.6-luna .*\[Current\]', frame), frame
         send('\x1b[B\r')
         wait(lambda: json.loads(location_path.read_text()).get('model') == 'opencode-go/kimi-first'
-             and output.endswith(b'\x1b[8C'))
+             and output.endswith(b'\x1b[2C'))
         assert (state / 'agents' / 'default.md').read_text() == default_before, 'a chat pick keeps the default model'
 
         # Changing only effort must confirm the new value after the picker closes.
@@ -356,7 +356,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
             begin = len(output)
             send(keys + '\r')
             wait(lambda: json.loads(location_path.read_text()).get('reasoning_effort') == expected
-                 and output.endswith(b'\x1b[8C'))
+                 and output.endswith(b'\x1b[2C'))
             saved = json.loads(location_path.read_text())
             assert saved['model'] == 'opencode-go/kimi-first'
             result = output[begin:]
@@ -384,9 +384,9 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
             frames = ANSI.sub('', output[begin:].decode(errors='replace')).replace('\r', '')
             return 'Default Second Test Model · ' in frames and '❯ Second Test Model' in frames
         wait(default_repainted)
-        assert not output.endswith(b'\x1b[8C'), 'Ctrl+D keeps the model picker open'
+        assert not output.endswith(b'\x1b[2C'), 'Ctrl+D keeps the model picker open'
         send('\x1b')
-        wait(lambda: output.endswith(b'\x1b[8C') and b'Default model' in output[begin:])
+        wait(lambda: output.endswith(b'\x1b[2C') and b'Default model' in output[begin:])
         assert 'Default model Second Test Model · Effort Medium' in ANSI.sub('', output[begin:].decode())
         saved = json.loads((state / 'config.json').read_text())
         assert saved['provider'] == 'opencode-go' and saved['url'].endswith('/chat/completions')
@@ -397,7 +397,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         assert 'Default Second Test Model · ' in picker and '[Default]' not in picker, picker
         assert re.search(r'❯ First Test Model .*\[Current\]', picker), picker
         send('\x1b')
-        wait(lambda: output.endswith(b'\x1b[8C'))
+        wait(lambda: output.endswith(b'\x1b[2C'))
         assert json.loads(location_path.read_text())['model'] == 'opencode-go/kimi-first'
 
         # Typing filters; Enter ignores an empty result and Esc clears the query first.
@@ -407,14 +407,14 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         send('\r\x1b')
         wait(lambda: b'type to filter' in output[begin:])
         send('\x1b')
-        wait(lambda: output.endswith(b'\x1b[8C'))
+        wait(lambda: output.endswith(b'\x1b[2C'))
         assert json.loads(location_path.read_text())['model'] == 'opencode-go/kimi-first'
 
         open_model_picker()
         begin = len(output); send('SECOND test')
         wait(lambda: b'Search: SECOND test' in output[begin:] and b'(1/' in output[begin:])
         send('\r')
-        wait(lambda: 'model' not in json.loads(location_path.read_text()) and output.endswith(b'\x1b[8C'))
+        wait(lambda: 'model' not in json.loads(location_path.read_text()) and output.endswith(b'\x1b[2C'))
         write_config(state / 'config.json', json.dumps(config))
         project = root / 'menu-project'
         command('/cwd ' + str(root))
@@ -428,10 +428,10 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
             {'name':'menu-mcp','command':['python3',str(Path(__file__).parent.resolve() / 'mcp_fixture.py'),'menu']}]}))
         begin = len(output); send('/skills\r')
         wait(lambda: b'menu-skill' in output[begin:])
-        send('\x1b'); wait(lambda: output.endswith(b'\x1b[8C'))
+        send('\x1b'); wait(lambda: output.endswith(b'\x1b[2C'))
         begin = len(output); send('/mcps\r')
         wait(lambda: b'menu-mcp' in output[begin:])
-        send('\x1b'); wait(lambda: output.endswith(b'\x1b[8C'))
+        send('\x1b'); wait(lambda: output.endswith(b'\x1b[2C'))
         # A peer changes settings after the TUI cached its session. A history
         # save must not flush the old cached values back over those changes.
         peer_settings = json.loads(location_path.read_text())
@@ -482,12 +482,12 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
             'fi\n')
         claude.chmod(0o700)
         begin = len(output); send('/auth claude\r')
-        wait(lambda: b'Claude Code connected.' in output[begin:] and output.endswith(b'\x1b[8C'))
+        wait(lambda: b'Claude Code connected.' in output[begin:] and output.endswith(b'\x1b[2C'))
         assert b'FAKE_LOGIN_DONE' in output[begin:] and (root / 'missing-claude.logins').read_text() == 'login\n'
         begin = len(output); send('/auth claude\r')
         wait(lambda: b'Claude Code is already connected.' in output[begin:] and b'No, keep the current sign-in' in output[begin:])
         send('\x1b')
-        wait(lambda: b'Kept the current sign-in.' in output[begin:] and output.endswith(b'\x1b[8C'))
+        wait(lambda: b'Kept the current sign-in.' in output[begin:] and output.endswith(b'\x1b[2C'))
         assert (root / 'missing-claude.logins').read_text() == 'login\n', 'keeping the sign-in does not rerun login'
         send('/exit\r')
         wait(lambda: process.poll() is not None)

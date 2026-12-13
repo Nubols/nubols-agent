@@ -57,22 +57,22 @@ for enabled in (False,True):
                     idle_start=output.index(idle_frame,handoff)
                     wait(lambda:b'\x1b[?2026l' in output[idle_start:])
 
-                wait(lambda:[line for row in screen.rows if (line:=''.join(row).rstrip())][-1]=='local >')
+                wait(lambda:[line for row in screen.rows if (line:=''.join(row).rstrip())][-1]=='>')
                 if not enabled:
                     handoff=output.index(b'\x1b[?1000l',active_begin)
                     wait(lambda:b'\x1b[?2026l' in output[handoff:])
                     end_handoff=output.index(b'\x1b[?2026l',handoff)+len(b'\x1b[?2026l')
                     handoff_screen=Screen(100,120)
                     handoff_screen.feed(bytes(output[:end_handoff]).decode('utf-8'))
-                    assert handoff_screen.col==8 and ''.join(handoff_screen.rows[handoff_screen.row]).startswith('local > '), 'handoff cursor stays after the prompt'
+                    assert handoff_screen.col==2 and ''.join(handoff_screen.rows[handoff_screen.row]).startswith('> '), 'handoff cursor stays after the prompt'
 
             if enabled:
                 send('\x1b[5~'*12);time.sleep(.2);pump()
             lines=[''.join(row).rstrip() for row in screen.rows]
             assert 'END_2' in lines, repr(lines)
-            begin=lines.index('local > WORK_0');end=lines.index('END_2')
+            begin=lines.index('> WORK_0');end=lines.index('END_2')
             view=lines[begin:end+1]
-            for i in range(3):assert view.count(f'local > WORK_{i}')==1 and view.count(f'END_{i}')==1,view
+            for i in range(3):assert view.count(f'> WORK_{i}')==1 and view.count(f'END_{i}')==1,view
             views.append(view)
             send('/config conversation-screen '+('off' if enabled else 'on')+'\r')
             wait(lambda:json.loads((state/'config.json').read_text())['conversation_screen'] is (not enabled))
@@ -84,7 +84,7 @@ for enabled in (False,True):
             master,slave=pty.openpty();fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',120,100,0,0))
             output.clear();decoder.reset();screen=Screen(100,120)
             proc=subprocess.Popen([binary,'--workspace',directory,'--nubols-dir',str(state)],stdin=slave,stdout=slave,stderr=slave,env=env,start_new_session=True);os.close(slave)
-            wait(lambda:b'\x1b[120;' in output if not enabled else output.endswith(b'\x1b[8C'))
+            wait(lambda:b'\x1b[120;' in output if not enabled else output.endswith(b'\x1b[2C'))
             assert (b'\x1b[?1049h' in output) is (not enabled), 'screen preference survives restart in a new chat'
             send('/exit\r');wait(lambda:b'Exiting...' in output);assert proc.wait(timeout=5)==0
         finally:

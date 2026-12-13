@@ -56,12 +56,12 @@ else:
         try:
             if expected == 0:
                 prompt = f'tester@box:{project}'.encode()
-                until(prompt, b'> ')
+                until(prompt, b'\r> ')
                 os.write(master, b'!touch proof && echo proof$((1+2))\r')
                 until(b'proof3', prompt)
                 assert (project / 'proof').exists()
                 os.write(master, b'/cwd ..\r')
-                until(f'tester@box:{remote}'.encode(), b'> ')
+                until(f'tester@box:{remote}'.encode(), b'\r> ')
                 os.write(master, b'!touch moved && echo moved$((2+3))\r')
                 until(b'moved5', f'tester@box:{remote}'.encode())
                 assert (remote / 'moved').exists()

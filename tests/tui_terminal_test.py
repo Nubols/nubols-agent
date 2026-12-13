@@ -94,7 +94,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-terminal-') as directory:
     def send(text): os.write(master, text.encode() if isinstance(text, str) else text)
     def plain(data):
         return re.sub(rb'\x1b\[[0-9;]*m', b'', data)
-    idle = lambda: raw.endswith(b'\x1b[8C')
+    idle = lambda: raw.endswith(b'\x1b[2C')
     try:
         wait(lambda: b'Tip:' in raw and idle(), 'startup')
         send('open a calculator\r')
