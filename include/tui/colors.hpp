@@ -18,20 +18,20 @@ inline bool color_ok() {
 
 static constexpr const char* kReset = "\033[0m";
 static constexpr const char* kDim = "\033[2m";
-static constexpr const char* kBlue = "\033[38;5;75m";   // cornflower blue — banner, tools
-static constexpr const char* kCyan = "\033[38;5;116m";  // soft cyan — events
-static constexpr const char* kSlate = "\033[38;5;67m";  // muted steel blue — system
+static constexpr const char* kBlue = "\033[38;5;75m";       // cornflower blue — banner, tools
+static constexpr const char* kCyan = "\033[38;5;116m";      // soft cyan — events
+static constexpr const char* kSlate = "\033[38;5;67m";      // muted steel blue — system
 static constexpr const char* kGray = "\033[38;5;244m";      // medium gray — secondary
 static constexpr const char* kLightGray = "\033[38;5;250m"; // soft light gray — queued prompt text, subtle emphasis
-static constexpr const char* kPrompt = "\033[39m";      // terminal foreground, matching the normal composer
-static constexpr const char* kUser = "\033[38;5;153m";  // pale blue — user messages
-static constexpr const char* kWarn = "\033[38;5;214m";  // warm orange — input needed
-static constexpr const char* kBeige = "\033[38;5;229m"; // soft beige — selected metadata
-static constexpr const char* kStop = "\033[38;5;203m";  // muted coral — paused/stopped
-static constexpr const char* kError = "\033[38;5;217m"; // pastel red — error messages
-static constexpr const char* kWhite = "\033[97m";       // primary tool arguments
-static constexpr const char* kRed = "\033[31m";         // removed diff lines
-static constexpr const char* kGreen = "\033[32m";       // added diff lines
+static constexpr const char* kPrompt = "\033[39m";          // terminal foreground, matching the normal composer
+static constexpr const char* kUser = "\033[38;5;153m";      // pale blue — user messages
+static constexpr const char* kWarn = "\033[38;5;214m";      // warm orange — input needed
+static constexpr const char* kBeige = "\033[38;5;229m";     // soft beige — selected metadata
+static constexpr const char* kStop = "\033[38;5;203m";      // muted coral — paused/stopped
+static constexpr const char* kError = "\033[38;5;217m";     // pastel red — error messages
+static constexpr const char* kWhite = "\033[97m";           // primary tool arguments
+static constexpr const char* kRed = "\033[31m";             // removed diff lines
+static constexpr const char* kGreen = "\033[32m";           // added diff lines
 
 // Semantic renderer roles. Keep palette choices here rather than in adapters.
 static constexpr const char* kHeading = "\033[38;5;117m"; // light sky
