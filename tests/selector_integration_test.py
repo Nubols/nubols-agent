@@ -2,7 +2,7 @@
 """Exercise every picker through a small real terminal, without provider access."""
 import fcntl, os, pty, select, signal, struct, subprocess, sys, time, termios
 binary = os.path.abspath(sys.argv[1])
-for mode, cancel in [('single', False), ('live', False), ('multi', False), ('multi', True), ('multi', None)]:
+for mode, cancel in [('single', False), ('live', False), ('multi', None), ('multi', True)]:
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 8, 40, 0, 0))
     process = subprocess.Popen([binary, mode], stdin=slave, stdout=slave, stderr=slave)
@@ -27,7 +27,7 @@ for mode, cancel in [('single', False), ('live', False), ('multi', False), ('mul
             os.write(master, b' ')
             wait('[×]')
         os.write(master, b'\x1b[B' * 25)
-        wait('↑ 21 more')
+        wait('↑ 22 more')
         assert '↓ 14 more' in output.decode(), 'all picker types share viewport accounting'
         if mode == 'live':
             for key, text in ((b's', 'Paused Option 25'), (b'x', 'Stopped Option 25')):
@@ -36,11 +36,11 @@ for mode, cancel in [('single', False), ('live', False), ('multi', False), ('mul
                 frame = bytes(output[begin:])
                 assert b'\x1b[?25h' not in frame and b'\x1b[?7h' not in frame, 'actions keep picker mounted'
                 assert b'A\x1b[J' not in frame, 'actions paint before clearing unused tail'
-                assert '↑ 21 more' in frame.decode(), 'actions preserve viewport'
+                assert '↑ 22 more' in frame.decode(), 'actions preserve viewport'
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 4, 24, 0, 0))
         os.kill(process.pid, signal.SIGWINCH)
         wait('↑ 25 more')
-        if mode == 'multi': os.write(master, b' ')
+        if mode == 'multi': os.write(master, b'\r')
         os.write(master, b'\x03' if cancel else b'\x1b' if cancel is None else b'\r')
         wait('RESULT:')
         process.wait(timeout=5); pump()
@@ -74,7 +74,7 @@ for keys, expected in ((b' ' + b'\x1b[D'*30, 'RESULT:1:50000:100000'),
         while b'\x1b[38;5;244m    100k tokens >' not in output[begin:]:
             pump(); assert time.monotonic() < deadline; time.sleep(.01)
         assert b'OFF' not in output and b'ON' not in output, 'checkbox is the only enabled-state indicator'
-        os.write(master, keys + b'\r')
+        os.write(master, keys + b'\x1b')
         wait('RESULT:'); process.wait(timeout=5); pump()
         assert expected in output.decode(), (expected, output[-400:])
         if ':1050000:' in expected: assert '1,05M tokens' in output.decode()

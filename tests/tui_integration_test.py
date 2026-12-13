@@ -317,13 +317,13 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         assert sum(line.strip() == 'Allow Bash?' for line in terminal_lines(output())) == 1, 'approval title is printed once'
         assert 'Allow tool: Bash' not in output(), 'legacy approval title stays hidden'
         send(b'\x1b[B\x1b[B'); pump()
-        until(lambda: '\x1b[38;5;117m3. ' in output(), pump)
+        until(lambda: '\x1b[38;5;117m3 ' in output(), pump)
         assert '\x1b[38;5;117mNo' in output(), 'selected approval number and label are blue'
         assert not visible('> approval-draft'), 'composer is hidden while the picker owns focus'
         assert 'Use /approve' not in output(), 'approval has no slash command tip'
         send(b'\x1b[<0;1;1M\x1b[<65;2;1M')
         time.sleep(.15); pump()
-        assert visible('3. No'), 'in-flight mouse coordinates cannot approve a tool'
+        assert visible('3 No'), 'in-flight mouse coordinates cannot approve a tool'
         send('2')
         until(lambda: visible('> approval-draft'), pump)
         assert "printf *" not in json.loads((state / 'config.json').read_text()).get('safe_commands', []), 'turn approval does not persist safe rules'
@@ -417,7 +417,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         header_count = '\n'.join(terminal_lines(output(), normal=True)).count('ListFiles(')
         send('LIST_RUN\r'); until(lambda: visible('LIST_DONE'), pump); until(idle, pump)
         assert '\n'.join(terminal_lines(output(), normal=True)).count('ListFiles(') == header_count + 1, 'file listing header is printed once'
-        send('DECLINE_RUN\r'); until(lambda: visible('3. No'), pump)
+        send('DECLINE_RUN\r'); until(lambda: visible('3 No'), pump)
         send('3'); until(lambda: 'What should Nubols do instead?' in output(), pump); until(idle, pump)
         assert not (root / 'declined.txt').exists(), 'No does not execute the shell command'
         send('CANCEL_APPROVAL\r'); until(lambda: visible('3. No'), pump)

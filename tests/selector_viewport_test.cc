@@ -68,6 +68,8 @@ int main(int argc, char** argv) {
                 }
                 return result;
             };
+            tui::LiveSelectSearch search;
+            search.enabled = (mode == "search");
             const int choice = tui::live_select_rows("Choose:", rows, 120, 0, false, {},
                                                      [&](int index, char action) {
                                                          if (action == 's')
@@ -75,7 +77,7 @@ int main(int argc, char** argv) {
                                                          if (action == 'x')
                                                              stopped[size_t(index)] = true;
                                                      },
-                                                     {mode == "search", "", {}})
+                                                     search)
                                    .index;
             std::cout << "RESULT:" << choice << "\n";
         }

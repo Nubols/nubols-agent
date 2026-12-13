@@ -123,7 +123,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         command('/cwd')
         assert global_config()['auto_summarize'] is False
         start = len(output); send('/config\r'); wait(lambda: b'Auto-compact' in output[start:])
-        send(' '); send('\x1b[B'); send(' '); send('\r')
+        send('\r'); send('\x1b[B'); send('\r'); send('\x1b')
         wait(lambda: global_config().get('auto_summarize') is True and
                          global_config().get('hooks_enabled') is True)
         start = len(output); send('/config\r')
@@ -135,7 +135,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         send('\x1b[B\x1b[B '); send('\x1b')
         wait(lambda: global_config().get('run_token_budget_enabled') is False)
         start = len(output); send('/mcps\r')
-        wait(lambda: b'Select MCPs' in output[start:] and b'noisy' in output[start:])
+        wait(lambda: b'MCP servers' in output[start:] and b'noisy' in output[start:])
         send('\x1b')
         wait(lambda: 'noisy' in json.loads(location_path.read_text()).get('loaded_mcps', []))
         command('/cwd')
@@ -260,34 +260,38 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         wait(lambda: b'Configure a provider with /auth' in output[begin:] and output.endswith(b'\x1b[2C'))
         assert b'Second Model' not in output[begin:], 'unconfigured provider must not expose cached models'
         write_config(state / 'config.json', json.dumps(config))
-        for cmd, prompt, description in (
-            ('/effort', b'Ctrl+D set default', b'medium'),
-            ('/security', b'Select security mode:', b'agent permissions')):
-            begin = len(output); send(cmd + '\r')
-            wait(lambda: prompt in output[begin:] and b'[Current]' in output[begin:])
-            picker = output[begin:]
-            assert b'\x1b[38;5;117mDefault' in picker and description in picker
-            assert b'\x1b[38;5;214m  [Current]' in picker
-            assert b'(current session)' not in picker and b'Default -' not in picker
-            send('\x03'); wait(lambda: output.endswith(b'\x1b[2C'))
+        # /effort uses the horizontal slider; /security uses a list picker.
+        begin = len(output); send('/effort\r')
+        wait(lambda: b'Ctrl+D set default' in output[begin:] and b'Faster' in output[begin:])
+        picker = output[begin:]
+        assert b'Low' in picker and b'Medium' in picker and b'High' in picker and b'Smarter' in picker
+        send('\x03'); wait(lambda: output.endswith(b'\x1b[2C'))
+        begin = len(output); send('/security\r')
+        wait(lambda: b'Security' in output[begin:] and b'[Current]' in output[begin:])
+        picker = output[begin:]
+        assert b'\x1b[38;5;117mDefault' in picker and b'agent permissions' in picker
+        assert b'\x1b[38;5;214m  [Current]' in picker
+        assert b'(current session)' not in picker and b'Default -' not in picker
+        send('\x03'); wait(lambda: output.endswith(b'\x1b[2C'))
         # Picking a value leaves one summary line: a short label and the chosen row.
-        for cmd, label, echoed in (('/effort', b'Effort', b'Effort    '), ('/security', b'Security', b'Security  default')):
+        for cmd, marker, prefix, echoed in (
+            ('/effort', b'Faster', b'\x1b[J\x1b[38;5;244mEffort\x1b[0m \x1b[97mMedium', b'Effort    '),
+            ('/security', b'[Current]', b'\x1b[J\x1b[38;5;244mSecurity  \x1b[0m\x1b[97mDefault', b'Security  default')):
             begin = len(output); send(cmd + '\r')
-            wait(lambda: b'[Current]' in output[begin:])
+            wait(lambda: marker in output[begin:])
             send('\r'); wait(lambda: output.endswith(b'\x1b[2C'))
             # Everything after the picker clears itself is what stays on screen.
             chosen = output[begin:]
             # Live pickers restore line wrap and the cursor once they clear.
             summary = chosen[chosen.rfind(b'\x1b[J'):].replace(b'\x1b[?7h\x1b[?25h', b'')
-            assert summary.startswith(b'\x1b[J\x1b[38;5;244m' + label + b'  \x1b[0m\x1b[97mDefault'), summary
+            assert summary.startswith(prefix), summary
             assert b'Select ' not in summary and b'[Current]' not in summary, summary
             assert echoed not in chosen, 'the runtime result is not printed a second time'
         # Ctrl+D in /effort saves the global default, like /models.
-        begin = len(output); send('/effort\r'); wait(lambda: b'[Current]' in output[begin:])
-        send('\x1b[B' * 5 + '\x04')  # default, none, minimal, low, medium, high
+        begin = len(output); send('/effort\r'); wait(lambda: b'Faster' in output[begin:])
+        send('\x1b[C\x04')  # Medium -> High, then Ctrl+D
         default_agent = lambda: (state / 'agents' / 'default.md').read_text()
-        wait(lambda: 'reasoning_effort: high' in default_agent())
-        send('\x1b'); wait(lambda: output.endswith(b'\x1b[2C'))
+        wait(lambda: 'reasoning_effort: high' in default_agent() and output.endswith(b'\x1b[2C'))
         # /config sets the global security mode and hides thinking.
         command('/config security full hide-thinking on')
         saved = json.loads((state / 'config.json').read_text())
@@ -331,7 +335,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         assert stat.S_IMODE(firecrawl_token.stat().st_mode) == 0o600
         assert firecrawl_key.encode() not in output, 'Firecrawl key is masked'
         assert firecrawl_key not in (state / 'history').read_text(), 'Firecrawl key does not enter command history'
-        model_header = 'Models (↕) [Type to search · ←/→ effort · Enter select · Ctrl+D set default · Esc to exit]:'.encode()
+        model_header = '←/→ effort · Enter select · Ctrl+D set default · Esc to exit'.encode()
         def open_model_picker():
             begin = len(output)
             send('/models\r')
@@ -351,7 +355,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         assert (state / 'agents' / 'default.md').read_text() == default_before, 'a chat pick keeps the default model'
 
         # Changing only effort must confirm the new value after the picker closes.
-        for keys, expected in [('\x1b[D\x1b[D', 'low'), ('\x1b[C', 'medium')]:
+        for keys, expected in [('\x1b[D', 'low'), ('\x1b[C', 'medium')]:
             open_model_picker()
             begin = len(output)
             send(keys + '\r')
