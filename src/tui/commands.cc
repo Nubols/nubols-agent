@@ -1224,6 +1224,7 @@ void register_builtin_commands() {
                          }
                          if (kind == 0) {
                              tui::print_status("Runtime", "Nubols Cloud", "connecting…");
+                             tui::keep_active = true;
                              tui::next_connection = "cloud";
                              return CommandResult::Exit;
                          }
@@ -1235,6 +1236,7 @@ void register_builtin_commands() {
                              }
                              const auto ws = read_line_prompt("Workspace path (optional): ");
                              const auto nm = read_line_prompt("Connection name (optional): ");
+                             tui::keep_active = true;
                              tui::next_connection = *target;
                              tui::next_connection_workspace = ws.value_or("");
                              tui::next_connection_name = nm.value_or("");
@@ -1247,6 +1249,7 @@ void register_builtin_commands() {
                              return CommandResult::Continue;
                          }
                          const auto nm = read_line_prompt("Connection name (optional): ");
+                         tui::keep_active = true;
                          tui::next_connection = *url;
                          tui::next_connection_name = nm.value_or("");
                          tui::print_status("Runtime", nm && !nm->empty() ? *nm : *url, "connecting…");
@@ -1272,7 +1275,12 @@ void register_builtin_commands() {
                          tui::print_status("Runtime", "unchanged", "", tui::kGray);
                          return CommandResult::Continue;
                      }
-                     tui::print_status("Runtime", rows.at(index).title, "switching…");
+                     if (tui::runtime_connections.count(id)) {
+                         tui::print_status("Runtime", rows.at(index).title, "already connected · use /new or /chats", tui::kGray);
+                         return CommandResult::Continue;
+                     }
+                     tui::print_status("Runtime", rows.at(index).title, "connecting…");
+                     tui::keep_active = true;
                      tui::next_connection = names.at(index);
                      return CommandResult::Exit;
                  }

@@ -934,10 +934,11 @@ struct Gallery {
                 if (i == 4) {
                     add_conn = true;
                     reset();
-                } else {
+                } else if (!connected[i]) {
                     connected[i] = true;
-                    active = i;
-                    note = "Connected to " + rows[i].title;
+                    note = rows[i].title + " connected · use /new or /chats";
+                } else {
+                    note = rows[i].title + " already connected · use /new or /chats";
                 }
             }
         } else if (menu == '6' && key == Key::Enter) {

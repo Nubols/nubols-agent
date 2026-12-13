@@ -285,9 +285,11 @@ Endpoint cloud_login() {
             break;
         if (tty)
             std::cout << "\r\033[2K";
+        const std::string runtime_url = origin + "/api/workspaces/" + workspace + "/runtime";
+        save_cloud_session({origin, workspace, token, runtime_url, true});
         std::cout << white << "Cloud" << gray << " connected, Open a new chat on this runtime with " << white << "/new" << gray
                   << " or switch to a chat with " << white << "/chats" << reset << "\n";
-        return {"", "", 0, token, origin + "/api/workspaces/" + workspace + "/runtime"};
+        return {"", "", 0, token, runtime_url};
     }
     if (tty)
         std::cout << "\r\033[2K" << std::flush;
@@ -307,6 +309,27 @@ void check_endpoint(const Endpoint& endpoint) {
         if (e.status != 0)
             throw std::runtime_error("Runtime check failed (HTTP " + std::to_string(e.status) + ")");
         throw;
+    }
+}
+
+std::optional<Endpoint> try_saved_cloud(bool auto_only) {
+    const auto saved = load_cloud_session();
+    if (!saved || (auto_only && !saved->auto_connect))
+        return std::nullopt;
+    const auto* configured = std::getenv("NUBOLS_CLOUD_URL");
+    const std::string origin = configured && *configured ? configured : "https://nubols.com";
+    if (!saved->origin.empty() && saved->origin != origin)
+        return std::nullopt;
+    Endpoint ep{"", "", 0, saved->token, saved->url};
+    try {
+        check_endpoint(ep);
+        return ep;
+    } catch (const RuntimeError& e) {
+        if (e.status == 401 || e.status == 403)
+            clear_cloud_session();
+        return std::nullopt;
+    } catch (const std::exception&) {
+        return std::nullopt;
     }
 }
 } // namespace
@@ -345,6 +368,13 @@ struct Terminal {
         (void)!chdir(ready->workspace.c_str());
         tui::active = "local";
         tui::connect_runtime(ready->endpoint);
+        // Restore saved Cloud connection silently if previously connected.
+        if (auto cloud_ep = try_saved_cloud(true)) {
+            tui::active = "cloud";
+            tui::connect_runtime(std::move(*cloud_ep));
+            tui::runtime_connections.at("cloud").address = "cloud";
+            tui::active = "local";
+        }
         start = {cli.agent_name, cli.security_mode, cli.continue_chat, ready->warning};
     }
     int open_remote(int argc, char** argv);
@@ -375,8 +405,19 @@ int Terminal::open_remote(int argc, char** argv) {
     if (entry.address == "cloud" && !saved && isatty(STDIN_FILENO)) {
         if (!entry.name.empty())
             throw std::runtime_error("Usage: nubols connect cloud [--continue] [--workspace path]");
-        auto endpoint = cloud_login();
-        check_endpoint(endpoint);
+        Endpoint endpoint;
+        if (auto cached = try_saved_cloud(false)) {
+            endpoint = std::move(*cached);
+            set_cloud_auto_connect(true);
+            const char* gray = tui::c(tui::kGray);
+            const char* white = tui::c(tui::kWhite);
+            const char* reset = tui::c(tui::kReset);
+            std::cout << white << "Cloud" << gray << " connected, Open a new chat on this runtime with " << white << "/new" << gray
+                      << " or switch to a chat with " << white << "/chats" << reset << "\n";
+        } else {
+            endpoint = cloud_login();
+            check_endpoint(endpoint);
+        }
         tui::active = "cloud";
         tui::connect_runtime(std::move(endpoint));
         tui::runtime_connections.at(tui::active).address = "cloud";
@@ -482,6 +523,8 @@ int Terminal::run() {
             if (keep && tui::runtime_connections.count(previous))
                 tui::active = previous;
             if (!drop.empty()) {
+                if (drop == "cloud")
+                    set_cloud_auto_connect(false);
                 tui::runtime_connections.erase(drop);
                 tunnels.erase(drop);
             }
