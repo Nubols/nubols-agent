@@ -695,8 +695,23 @@ private:
                 return false;
             }
             err = nullptr;
-            const auto created =
-                rpc_call(*warm_->proc, "session/new", {{"cwd", cwd}, {"mcpServers", mcp_servers}}, kStartupLimit, stop_flag_, &err);
+            json session_params = {{"cwd", cwd}, {"mcpServers", mcp_servers}};
+            if (init->contains("agentCapabilities") && (*init)["agentCapabilities"].is_object()) {
+                const auto& caps = (*init)["agentCapabilities"];
+                if (caps.contains("_meta") && caps["_meta"].is_object() && caps["_meta"].contains("antigravity") &&
+                    caps["_meta"]["antigravity"].is_object() && caps["_meta"]["antigravity"].contains("systemPrompt") &&
+                    caps["_meta"]["antigravity"]["systemPrompt"].is_object() &&
+                    caps["_meta"]["antigravity"]["systemPrompt"].value("append", false)) {
+                    session_params["_meta"] = {
+                        {"antigravity",
+                         {{"systemPrompt",
+                           {{"append",
+                             "You are running inside Nubols over ACP. Ask clarifying questions directly in plain text instead of "
+                             "calling ask_question. Do not call update_steps or swarm, as this host does not render checklist or "
+                             "swarm UIs."}}}}}};
+                }
+            }
+            const auto created = rpc_call(*warm_->proc, "session/new", session_params, kStartupLimit, stop_flag_, &err);
             if (!created || !created->contains("sessionId") || !(*created)["sessionId"].is_string()) {
                 drop_warm_session(chat_key_);
                 pending_.push_back(Event::error_event(is_auth_error(err) ? "Sign in with /auth antigravity first."
