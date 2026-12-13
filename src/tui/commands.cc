@@ -1203,58 +1203,56 @@ void register_builtin_commands() {
                      names.push_back("__add__");
                  }
                  char action = '\n';
-                 const auto index = tui::select_rows("Connections", rows, false, {}, &action, {},
-                                                     "Enter select · Ctrl+D toggle connection · Esc to exit");
-                 if (index >= 0) {
-                     const auto& id = names.at(index);
-                     if (id == "__add__") {
-                         if (action == 'd')
-                             return CommandResult::Continue;
-                         std::vector<tui::LiveSelectRow> add_rows(3);
-                         add_rows[0].title = "Nubols Cloud";
-                         add_rows[0].suffix = "  Sign in with a browser device code";
-                         add_rows[1].title = "SSH";
-                         add_rows[1].suffix = "           Connect to user@server over SSH";
-                         add_rows[2].title = "HTTPS";
-                         add_rows[2].suffix = "         Connect to https://host with a runtime token";
-                         const int kind = tui::select_rows("Add connection", add_rows, false, {}, nullptr, {}, "Enter select · Esc cancel");
-                         if (kind < 0) {
-                             tui::print_status("Runtime", "unchanged", "", tui::kGray);
-                             return CommandResult::Continue;
-                         }
-                         if (kind == 0) {
-                             tui::print_status("Runtime", "Nubols Cloud", "connecting…");
-                             tui::keep_active = true;
-                             tui::next_connection = "cloud";
-                             return CommandResult::Exit;
-                         }
-                         if (kind == 1) {
-                             const auto target = read_line_prompt("SSH target (user@server): ");
-                             if (!target || target->empty()) {
-                                 tui::print_status("Runtime", "cancelled", "", tui::kGray);
-                                 return CommandResult::Continue;
-                             }
-                             const auto ws = read_line_prompt("Workspace path (optional): ");
-                             const auto nm = read_line_prompt("Connection name (optional): ");
-                             tui::keep_active = true;
-                             tui::next_connection = *target;
-                             tui::next_connection_workspace = ws.value_or("");
-                             tui::next_connection_name = nm.value_or("");
-                             tui::print_status("Runtime", nm && !nm->empty() ? *nm : *target, "connecting…");
-                             return CommandResult::Exit;
-                         }
-                         const auto url = read_line_prompt("HTTPS URL (https://host): ");
-                         if (!url || url->empty()) {
-                             tui::print_status("Runtime", "cancelled", "", tui::kGray);
-                             return CommandResult::Continue;
-                         }
-                         const auto nm = read_line_prompt("Connection name (optional): ");
+                 int index = -1;
+                 while (true) {
+                     action = '\n';
+                     index = tui::select_rows("Connections", rows, false, {}, &action, {},
+                                              "Enter select · Ctrl+D toggle connection · Esc to exit");
+                     if (index < 0 || names.at(index) != "__add__")
+                         break;
+                     if (action == 'd')
+                         continue;
+                     std::vector<tui::LiveSelectRow> add_rows(3);
+                     add_rows[0].title = "Nubols Cloud";
+                     add_rows[0].suffix = "  Sign in with a browser device code";
+                     add_rows[1].title = "SSH";
+                     add_rows[1].suffix = "           Connect to user@server over SSH";
+                     add_rows[2].title = "HTTPS";
+                     add_rows[2].suffix = "         Connect to https://host with a runtime token";
+                     const int kind = tui::select_rows("Add connection", add_rows, false, {}, nullptr, {}, "Enter select · Esc back");
+                     if (kind < 0)
+                         continue;
+                     if (kind == 0) {
+                         tui::print_status("Runtime", "Nubols Cloud", "connecting…");
                          tui::keep_active = true;
-                         tui::next_connection = *url;
-                         tui::next_connection_name = nm.value_or("");
-                         tui::print_status("Runtime", nm && !nm->empty() ? *nm : *url, "connecting…");
+                         tui::next_connection = "cloud";
                          return CommandResult::Exit;
                      }
+                     if (kind == 1) {
+                         const auto target = read_line_prompt("SSH target (user@server): ");
+                         if (!target || target->empty())
+                             continue;
+                         const auto ws = read_line_prompt("Workspace path (optional): ");
+                         const auto nm = read_line_prompt("Connection name (optional): ");
+                         tui::keep_active = true;
+                         tui::next_connection = *target;
+                         tui::next_connection_workspace = ws.value_or("");
+                         tui::next_connection_name = nm.value_or("");
+                         tui::print_status("Runtime", nm && !nm->empty() ? *nm : *target, "connecting…");
+                         return CommandResult::Exit;
+                     }
+                     const auto url = read_line_prompt("HTTPS URL (https://host): ");
+                     if (!url || url->empty())
+                         continue;
+                     const auto nm = read_line_prompt("Connection name (optional): ");
+                     tui::keep_active = true;
+                     tui::next_connection = *url;
+                     tui::next_connection_name = nm.value_or("");
+                     tui::print_status("Runtime", nm && !nm->empty() ? *nm : *url, "connecting…");
+                     return CommandResult::Exit;
+                 }
+                 if (index >= 0) {
+                     const auto& id = names.at(index);
                      if (action == 'd') {
                          if (id == "local") {
                              tui::print_status("Runtime", "Local runtime stays connected", "", tui::kGray);
