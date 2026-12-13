@@ -118,7 +118,7 @@ async def test(root):
                 if switch:
                     await wait('\r> ')
                     os.write(fd, b'/new localhost\r')
-                await wait(('cloud' if destination == 'cloud' else address) + ':' + str(remote), '\r> ')
+                await wait(('Cloud' if destination == 'cloud' else address) + ' ' + str(remote), '\r> ')
                 os.write(fd, b'hello\r')
                 await wait('HTTPS_ANSWER')
                 await asyncio.sleep(.4)
@@ -134,7 +134,7 @@ async def test(root):
                     os.write(fd, b'\x1b[C')
                     await wait('Runtime localhost (2/2)')
                     os.write(fd, b'\r')
-                    await wait(address + ':' + str(remote), '\r> ')
+                    await wait(address + ' ' + str(remote), '\r> ')
                     os.write(fd, b'/connect localhost\r')
                     await wait('Ctrl+D toggle connection')
                     os.write(fd, b'\x04')

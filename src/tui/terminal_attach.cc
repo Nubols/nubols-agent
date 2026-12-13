@@ -346,7 +346,7 @@ void attach(const std::string& chat, const std::string& name, bool interactive) 
         terminal.resize(40, 160); // the size the agent reads at
     tcsetattr(STDIN_FILENO, TCSANOW, &saved);
     // Back to the conversation's screen (the program's own modes are reset first).
-    write_all("\033[?1000l\033[?1006l\033[0m\033[?7h\033[?25h\033[?2004l\033[?1049l");
+    write_all("\033[>4;0m\033[?1000l\033[?1006l\033[0m\033[?7h\033[?25h\033[?2004l\033[?1049l");
 }
 
 } // namespace

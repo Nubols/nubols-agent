@@ -61,11 +61,12 @@ inline void set_prompt_header(const std::string& remote, const std::string& cwd,
                               const std::string& model_title, const std::string& effort) {
     const std::string clean_cwd = sanitize_prompt_field(cwd);
     const std::string clean_remote = sanitize_prompt_field(remote);
-    remote_prompt = clean_remote.empty() ? "" : clean_remote + ":" + clean_cwd;
-    const std::string display_cwd = clean_remote.empty() ? shorten_local_home(clean_cwd) : clean_cwd;
+    const std::string display_remote = clean_remote == "cloud" ? "Cloud" : clean_remote;
+    remote_prompt = display_remote.empty() ? "" : display_remote + " " + clean_cwd;
+    const std::string display_cwd = display_remote.empty() ? shorten_local_home(clean_cwd) : clean_cwd;
     std::string line;
-    if (!clean_remote.empty())
-        line += std::string(c(kBlue)) + clean_remote + ":" + c(kGray) + display_cwd;
+    if (!display_remote.empty())
+        line += std::string(c(kBlue)) + display_remote + " " + c(kGray) + display_cwd;
     else if (!display_cwd.empty())
         line += std::string(c(kBlue)) + display_cwd;
     auto append_meta = [&](const std::string& value, const char* color = kGray) {

@@ -44,7 +44,7 @@ struct TerminalGuard {
     ~TerminalGuard() {
         if (active)
             tcsetattr(STDIN_FILENO, TCSANOW, &saved);
-        std::cout << alternate << "\033[?7h\033[?25h\033[?2004l\033[?1000l\033[?1006l\033[0m\r\n" << std::flush;
+        std::cout << alternate << "\033[>4;0m\033[?7h\033[?25h\033[?2004l\033[?1000l\033[?1006l\033[0m\r\n" << std::flush;
     }
 };
 

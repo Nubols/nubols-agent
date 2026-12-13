@@ -807,13 +807,23 @@ void register_builtin_commands() {
                      return CommandResult::Continue;
                  }
                  target_rt = runtime_ids[static_cast<size_t>(picked)];
-                 char* raw = linenoise("Directory (Enter for default): ");
+                 std::string default_dir;
+                 try {
+                     const auto& client = *tui::runtime_connections.at(target_rt).client;
+                     default_dir = client.get("/chats", {{"view", "selection"}, {"details", "false"}}).value("runtime_project", "");
+                 } catch (const std::exception&) {
+                 }
+                 if (!default_dir.empty())
+                     linenoiseSetInitialText(default_dir.c_str());
+                 char* raw = linenoise("Directory (Enter to confirm): ");
                  if (!raw) {
                      tui::print_status("Chat", "cancelled", "", tui::kGray);
                      return CommandResult::Continue;
                  }
                  target_cwd = trim(std::string(raw));
                  linenoiseFree(raw);
+                 if (target_cwd == default_dir)
+                     target_cwd.clear();
              }
              if (target_rt != tui::active) {
                  tui::next_connection = target_rt;
