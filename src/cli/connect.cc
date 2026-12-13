@@ -483,13 +483,37 @@ int Terminal::open_remote(int argc, char** argv) {
 }
 
 int Terminal::run() {
-    for (;;) {
-        {
-            tui::TerminalCapture capture;
-            const int result = tui::run(start);
-            if (result || tui::next_connection.empty())
-                return result;
+    tui::TerminalCapture capture;
+    tui::on_disconnect_runtime = [&](const std::string& id) {
+        if (id == "cloud")
+            set_cloud_auto_connect(false);
+        tui::runtime_connections.erase(id);
+        tunnels.erase(id);
+        if (id == "local")
+            local.reset();
+    };
+    tui::on_reconnect_cloud = [&]() -> bool {
+        auto cached = try_saved_cloud(false);
+        if (!cached)
+            return false;
+        set_cloud_auto_connect(true);
+        const std::string prev = tui::active;
+        tui::active = "cloud";
+        tui::connect_runtime(std::move(*cached));
+        tui::runtime_connections.at("cloud").address = "cloud";
+        tui::active = prev;
+        return true;
+    };
+    struct ClearHooks {
+        ~ClearHooks() {
+            tui::on_disconnect_runtime = nullptr;
+            tui::on_reconnect_cloud = nullptr;
         }
+    } clear_hooks;
+    for (;;) {
+        const int result = tui::run(start);
+        if (result || tui::next_connection.empty())
+            return result;
         auto next = std::exchange(tui::next_connection, {});
         auto drop = std::exchange(tui::disconnect, {});
         auto workspace = std::exchange(tui::next_connection_workspace, {});
@@ -527,6 +551,8 @@ int Terminal::run() {
                     set_cloud_auto_connect(false);
                 tui::runtime_connections.erase(drop);
                 tunnels.erase(drop);
+                if (drop == "local")
+                    local.reset();
             }
         } catch (const std::exception& e) {
             std::cerr << "nubols: " << e.what() << "\n";

@@ -453,15 +453,15 @@ struct Gallery {
             hints = "Security mode is shown by > color only";
             title("");
             const Strings modes = {"default", "sandbox", "full"};
-            const Strings prefixes = {"~", "cloud:~", "production:/srv/app"};
+            const Strings prefixes = {"~", "Cloud ~", "production /srv/app"};
             const Strings agents = {"", "Reviewer", ""};
             for (size_t i = 0; i < modes.size(); ++i) {
                 set_prompt_mode(modes[i]);
                 Line hdr;
-                const auto colon = prefixes[i].find(':');
-                if (colon != std::string::npos) {
-                    hdr.push_back({prefixes[i].substr(0, colon + 1), c(kBlue)});
-                    hdr.push_back({prefixes[i].substr(colon + 1), c(kGray)});
+                const auto space = prefixes[i].find(' ');
+                if (space != std::string::npos) {
+                    hdr.push_back({prefixes[i].substr(0, space + 1), c(kBlue)});
+                    hdr.push_back({prefixes[i].substr(space + 1), c(kGray)});
                 } else {
                     hdr.push_back({prefixes[i], c(kBlue)});
                 }
@@ -597,8 +597,8 @@ struct Gallery {
             lines.push_back({{"    1 ", c(kGray)}, {"refactor the ACP permission prompt", c(kLightGray)}});
             lines.push_back({{"    2 ", c(kGray)}, {"[hook]", c(kCyan)}, {" on-build-done", c(kLightGray)}});
             title("");
-            lines.push_back({{"  cloud:", c(kBlue)},
-                             {"~/workspace/tui-test", c(kGray)},
+            lines.push_back({{"  Cloud ", c(kBlue)},
+                             {"/home/nebula/workspace/tui-test", c(kGray)},
                              {" · ", c(kGray)},
                              {"Reviewer", c(kLightGray)},
                              {" · Gemini 4 Neon · Medium", c(kGray)}});
@@ -617,11 +617,8 @@ struct Gallery {
                 }
             } else {
                 lines.push_back({{"New chat · ", c(kGray)}, {runtimes[new_chat_rt], c(kWhite)}});
-                const Strings defaults = {"~/nubols-agent", "/home/nebula/workspace", "/srv/app"};
-                lines.push_back({{"Directory: ", c(kGray)},
-                                 {new_chat_dir.empty() ? defaults[new_chat_rt] + " (default)" : new_chat_dir + "▏",
-                                  c(new_chat_dir.empty() ? kGray : kWhite)}});
-                hints = "Type path · Enter create · Esc back";
+                lines.push_back({{"Directory (Enter to confirm): ", c(kGray)}, {new_chat_dir + "▏", c(kWhite)}});
+                hints = "Edit path · Enter confirm · Esc back";
             }
             break;
         }
@@ -964,8 +961,9 @@ struct Gallery {
         } else if (menu == 'i' && (key == Key::Enter || key == Key::Toggle)) {
             hook_enabled[i] = !hook_enabled[i];
         } else if (menu == 'k' && key == Key::Enter) {
+            const Strings defaults = {"~/nubols-agent", "/home/nebula/workspace", "/srv/app"};
             new_chat_rt = i;
-            new_chat_dir.clear();
+            new_chat_dir = defaults[i];
             reset();
         } else if (key == Key::Enter) {
             note = rows[i].title;

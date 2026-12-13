@@ -1822,7 +1822,7 @@ int linenoiseEditStart(struct linenoiseState* l, int stdin_fd, int stdout_fd, ch
         free(initial_text);
         initial_text = NULL;
     }
-    if (linenoiseWrite(l->ofd, "\033[?2004h", 8) < 0)
+    if (linenoiseWrite(l->ofd, "\033[?2004h\033[>4;2m", 15) < 0)
         return -1;
     installWinchHandler();
 
@@ -2305,7 +2305,7 @@ char* linenoiseEditFeed(struct linenoiseState* l) {
 void linenoiseSetContinuousMode(int active) {
     continuous_mode = active;
     if (!active) {
-        if (linenoiseWrite(STDOUT_FILENO, "\033[?2004l", 8) < 0) {
+        if (linenoiseWrite(STDOUT_FILENO, "\033[>4;0m\033[?2004l", 15) < 0) {
         }
         disableRawMode(STDIN_FILENO);
     }
@@ -2324,7 +2324,7 @@ void linenoiseEditStop(struct linenoiseState* l) {
     if (!isatty(l->ifd) && !getenv("LINENOISE_ASSUME_TTY"))
         return;
     if (!continuous_mode) {
-        if (linenoiseWrite(l->ofd, "\033[?2004l", 8) < 0) {
+        if (linenoiseWrite(l->ofd, "\033[>4;0m\033[?2004l", 15) < 0) {
         }
         disableRawMode(l->ifd);
     }
