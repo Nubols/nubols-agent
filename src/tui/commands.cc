@@ -450,8 +450,7 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
         return it != tui::runtime_connections.end() ? it->second.chat : std::string{};
     };
     std::map<std::string, std::string> project_by_rt;
-    auto fetch = [&] {
-        const std::string rt_id = current_rt();
+    auto make_query = [&](const std::string& rt_id) {
         nebula::client::Query query = {{"view", "selection"}, {"details", "false"}};
         if (!options.all)
             query.emplace_back("scope", "project");
@@ -460,8 +459,9 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
         if (options.recent_first)
             query.emplace_back("order", "recent");
         query.emplace_back("current", current_chat_for(rt_id));
-        auto result = current_client().get("/chats", query);
-        project_by_rt[rt_id] = result.value("runtime_project", std::string{});
+        return query;
+    };
+    auto annotate = [](json result, const std::string& rt_id) {
         auto& chats = result.at("chats");
         for (auto& chat : chats) {
             chat["_runtime"] = rt_id;
@@ -470,21 +470,83 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
         }
         return result;
     };
-    auto selection = fetch();
+    auto fetch_sync = [&] {
+        const std::string rt_id = current_rt();
+        auto result = annotate(current_client().get("/chats", make_query(rt_id)), rt_id);
+        project_by_rt[rt_id] = result.value("runtime_project", std::string{});
+        return result;
+    };
+
+    struct AsyncRefresh {
+        std::atomic<bool> stop{false};
+        std::future<json> future;
+        std::string rt_id;
+        bool scope_all = false;
+        void cancel() {
+            stop = true;
+            if (future.valid())
+                future.wait();
+            stop = false;
+        }
+        ~AsyncRefresh() {
+            cancel();
+        }
+    } bg_refresh;
+
+    auto selection = fetch_sync();
+    auto last_fetch = std::chrono::steady_clock::now();
+    bool need_sync = false;
+    bool force_bg = false;
     // live_select_rows reports indices into the rows it last painted, which
     // can be one refresh older than `entries`; keep that list for lookups.
-    std::vector<json> entries, painted;
+    std::vector<json> entries = selection.at("chats").get<std::vector<json>>();
+    std::vector<json> painted = entries;
     auto load = [&] {
-        if (selection.is_null()) {
+        const std::string rt_id = current_rt();
+        const auto now = std::chrono::steady_clock::now();
+        if (need_sync) {
+            need_sync = false;
+            force_bg = false;
+            bg_refresh.cancel();
             try {
-                selection = fetch();
+                selection = fetch_sync();
+                entries = selection.at("chats").get<std::vector<json>>();
             } catch (const std::exception&) {
-                selection = {{"chats", json::array()}};
+                entries.clear();
+            }
+            last_fetch = now;
+        } else {
+            if (bg_refresh.future.valid() && bg_refresh.future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                auto fresh = bg_refresh.future.get();
+                if (fresh.is_object() && fresh.contains("chats") && bg_refresh.rt_id == rt_id && bg_refresh.scope_all == options.all) {
+                    project_by_rt[rt_id] = fresh.value("runtime_project", project_by_rt[rt_id]);
+                    entries = fresh.at("chats").get<std::vector<json>>();
+                }
+                last_fetch = now;
+            }
+            const auto poll_interval = rt_id == "local" ? std::chrono::milliseconds(400) : std::chrono::milliseconds(1000);
+            if (!bg_refresh.future.valid() && (force_bg || now - last_fetch >= poll_interval)) {
+                force_bg = false;
+                auto it = tui::runtime_connections.find(rt_id);
+                if (it != tui::runtime_connections.end() && it->second.client) {
+                    bg_refresh.rt_id = rt_id;
+                    bg_refresh.scope_all = options.all;
+                    auto client = it->second.client;
+                    auto query = make_query(rt_id);
+                    bg_refresh.future = std::async(std::launch::async, [client, query, rt_id, annotate, &bg_refresh]() -> json {
+                        try {
+                            auto res = client->get("/chats", query, [&] {
+                                return bg_refresh.stop.load();
+                            });
+                            return annotate(std::move(res), rt_id);
+                        } catch (const std::exception&) {
+                            return json(nullptr);
+                        }
+                    });
+                }
             }
         }
-        painted = std::move(entries);
-        entries = selection.at("chats").get<std::vector<json>>();
-        selection = nullptr;
+        painted = entries;
         auto rows = chat_picker_rows(entries);
         for (size_t i = 0; i < entries.size(); ++i) {
             if (!entries[i].value("saved", false))
@@ -565,7 +627,7 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
         prompt(), load, 120, 0, true,
         [&] {
             options.all = !options.all;
-            selection = nullptr;
+            need_sync = true;
             return prompt();
         },
         [&](int index, char action) {
@@ -574,7 +636,7 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
                 searched_query.clear();
                 searched_rt.clear();
                 searched_names.clear();
-                selection = nullptr;
+                need_sync = true;
                 return;
             }
             // Actions run before the next refresh, so `entries` is what is painted.
@@ -585,10 +647,13 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
             const auto& owner = *tui::runtime_connections.at(id).client;
             const auto run = chosen.value("run", json());
             try {
-                if (action == 's' && !chosen.value("transient", false) && chosen.value("has_hooks", false))
+                if (action == 's' && !chosen.value("transient", false) && chosen.value("has_hooks", false)) {
                     owner.put(route({"chat", chosen.at("name"), "hooks"}), {{"paused", !chosen.value("hooks_paused", false)}});
-                else if (action == 'x' && run.is_object() && run.value("cancellable", false))
+                    need_sync = true;
+                } else if (action == 'x' && run.is_object() && run.value("cancellable", false)) {
                     owner.post(route({"runs", run.at("id"), "cancel"}));
+                    need_sync = true;
+                }
             } catch (const RuntimeError&) {
                 // It ended or was deleted meanwhile; the next refresh shows it.
             }
@@ -1683,33 +1748,40 @@ void register_builtin_commands() {
                      {"firecrawl", "Firecrawl", "/auth/firecrawl"},
                      {"ollama", "Ollama", "/auth/ollama"},
                  };
-                 std::vector<tui::LiveSelectRow> rows;
+                 std::vector<std::future<json>> futures;
+                 auto client = tui::runtime_connections.at(tui::active).client;
                  for (const auto& spec : specs) {
+                     futures.push_back(std::async(std::launch::async, [client, path = std::string(spec.path)]() -> json {
+                         try {
+                             return client->get(path);
+                         } catch (const std::exception&) {
+                             return json::object();
+                         }
+                     }));
+                 }
+                 std::vector<tui::LiveSelectRow> rows;
+                 for (size_t i = 0; i < std::size(specs); ++i) {
+                     const auto& spec = specs[i];
                      tui::LiveSelectRow row;
                      row.title = spec.label;
                      row.suffix = std::string(20 > row.title.size() ? 20 - row.title.size() : 2, ' ');
-                     try {
-                         const auto info = tui::runtime().get(spec.path);
-                         if (std::string(spec.id) == "chatgpt") {
-                             const bool ok = info.value("authenticated", false);
-                             row.status = ok ? "Connected" : "Signed out";
-                             row.status_color = tui::c(ok ? tui::kSuccess : tui::kGray);
-                         } else if (std::string(spec.id) == "claude" || std::string(spec.id) == "antigravity") {
-                             const std::string st = info.value("status", "");
-                             row.status = st == "connected" ? "Connected" : st == "missing" ? "Not installed" : "Signed out";
-                             row.status_color = tui::c(st == "connected" ? tui::kSuccess : tui::kGray);
-                         } else if (std::string(spec.id) == "ollama") {
-                             const bool ok = info.value("models", 0) > 0;
-                             row.status = ok ? "Connected" : "Offline";
-                             row.status_color = tui::c(ok ? tui::kSuccess : tui::kGray);
-                         } else {
-                             const bool ok = !info.value("source", std::string{}).empty();
-                             row.status = ok ? "Connected" : "Signed out";
-                             row.status_color = tui::c(ok ? tui::kSuccess : tui::kGray);
-                         }
-                     } catch (const std::exception&) {
-                         row.status = "Signed out";
-                         row.status_color = tui::c(tui::kGray);
+                     const auto info = futures[i].get();
+                     if (std::string(spec.id) == "chatgpt") {
+                         const bool ok = info.value("authenticated", false);
+                         row.status = ok ? "Connected" : "Signed out";
+                         row.status_color = tui::c(ok ? tui::kSuccess : tui::kGray);
+                     } else if (std::string(spec.id) == "claude" || std::string(spec.id) == "antigravity") {
+                         const std::string st = info.value("status", "");
+                         row.status = st == "connected" ? "Connected" : st == "missing" ? "Not installed" : "Signed out";
+                         row.status_color = tui::c(st == "connected" ? tui::kSuccess : tui::kGray);
+                     } else if (std::string(spec.id) == "ollama") {
+                         const bool ok = info.value("models", 0) > 0;
+                         row.status = ok ? "Connected" : "Offline";
+                         row.status_color = tui::c(ok ? tui::kSuccess : tui::kGray);
+                     } else {
+                         const bool ok = !info.value("source", std::string{}).empty();
+                         row.status = ok ? "Connected" : "Signed out";
+                         row.status_color = tui::c(ok ? tui::kSuccess : tui::kGray);
                      }
                      rows.push_back(std::move(row));
                  }

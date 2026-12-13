@@ -212,7 +212,7 @@ void prune_finished(const std::string& chat) {
         }
     }
     if (spec.one_shot)
-        execlp("env", "env", term, "bash", "-lc", spec.command.c_str(), static_cast<char*>(nullptr));
+        execlp("env", "env", term, "COLORTERM=truecolor", "bash", "-lc", spec.command.c_str(), static_cast<char*>(nullptr));
     // Nothing should stop to page output nobody is looking at. `env` sets
     // these without allocating in this forked child.
     if (spec.command.empty())
