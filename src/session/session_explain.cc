@@ -7,6 +7,48 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <map>
+#include <optional>
+
+struct SessionExplainBatch {
+    bool initialized = false;
+    bool hooks_enabled = true;
+    std::string config_model;
+    SecurityMode default_sec = SecurityMode::Default;
+    std::map<std::pair<std::string, std::string>, std::string> resolved_cwds;
+    std::map<std::string, std::optional<AgentDef>> default_agents;
+    std::map<std::string, size_t> default_tools_counts;
+    std::map<std::string, std::string> default_providers;
+    std::map<std::string, std::string> default_urls;
+    std::map<std::string, std::string> default_efforts;
+
+    void ensure_config() {
+        if (initialized)
+            return;
+        hooks_enabled = load_config().value("hooks_enabled", true);
+        config_model = config_get_model();
+        default_sec = default_security_mode();
+        initialized = true;
+    }
+
+    const std::string& resolve_cwd(const std::string& raw_cwd, const std::string& workspace_root) {
+        auto [it, added] = resolved_cwds.try_emplace({raw_cwd, workspace_root});
+        if (added)
+            it->second = resolve_session_cwd_string(raw_cwd, workspace_root);
+        return it->second;
+    }
+
+    const std::optional<AgentDef>& default_agent(const std::string& cwd) {
+        auto [it, added] = default_agents.try_emplace(cwd);
+        if (added)
+            it->second = load_default_agent_file(cwd);
+        return it->second;
+    }
+};
+
+std::shared_ptr<SessionExplainBatch> make_session_explain_batch() {
+    return std::make_shared<SessionExplainBatch>();
+}
 
 namespace {
 
@@ -18,82 +60,94 @@ json value_json(const SessionValueExplanation& value) {
     return {{"value", value.value}, {"source", value.source}};
 }
 
-std::vector<std::string> json_string_vector(const json& value) {
-    std::vector<std::string> out;
-    if (!value.is_array())
-        return out;
-    for (const auto& item : value) {
-        if (item.is_string())
-            out.push_back(item.get<std::string>());
-    }
-    return out;
-}
-
-Session persisted_session_snapshot(const std::string& chat_name) {
+Session persisted_session_snapshot(const std::string& chat_name, const SessionSummary& summary, SessionExplainBatch* batch) {
     Session snapshot;
     snapshot.chat_name = chat_name;
 
-    json runtime = load_session_runtime(chat_name);
-    snapshot.provider = runtime.value("provider", "");
-    snapshot.url = runtime.value("url", "");
-    snapshot.model = runtime.value("model", "");
+    snapshot.provider = summary.provider;
+    snapshot.url = summary.url;
+    snapshot.model = summary.model;
     if (snapshot.model == "default") {
         snapshot.provider.clear();
         snapshot.url.clear();
         snapshot.model.clear();
     }
-    snapshot.reasoning_effort = runtime.value("reasoning_effort", "");
-    snapshot.security_mode = load_session_security_mode(chat_name);
+    snapshot.reasoning_effort = summary.reasoning_effort;
+    snapshot.security_mode = summary.security_mode;
     snapshot.inherited_security = snapshot.security_mode == SecurityMode::Default;
     snapshot.workspace_root = nebula_workspace_root();
-    snapshot.cwd = load_session_cwd(chat_name);
-    snapshot.cwd_updated_at_ms = load_session_cwd_updated_at_ms(chat_name);
+    snapshot.cwd = batch ? batch->resolve_cwd(summary.raw_cwd, summary.workspace_root)
+                         : resolve_session_cwd_string(summary.raw_cwd, summary.workspace_root);
+    snapshot.cwd_updated_at_ms = summary.cwd_updated_at_ms;
+    snapshot.selected_skills = summary.selected_skills;
+    snapshot.selected_mcps = summary.selected_mcps;
 
-    json filters = load_session_filters(chat_name);
-    if (filters.contains("skills"))
-        snapshot.selected_skills = json_string_vector(filters["skills"]);
-    if (filters.contains("mcps"))
-        snapshot.selected_mcps = json_string_vector(filters["mcps"]);
-
-    auto [agent_name, agent_md] = load_session_agent(chat_name);
-    if (!agent_name.empty())
-        snapshot.agent = load_agent_file(agent_name, snapshot.cwd);
-    else if (!agent_md.empty())
-        snapshot.agent = parse_agent_md(agent_md);
+    if (!summary.agent.empty())
+        snapshot.agent = load_agent_file(summary.agent, snapshot.cwd);
+    else if (!summary.agent_md.empty())
+        snapshot.agent = parse_agent_md(summary.agent_md);
     else {
-        snapshot.agent = load_default_agent_file(snapshot.cwd);
+        snapshot.agent = batch ? batch->default_agent(snapshot.cwd) : load_default_agent_file(snapshot.cwd);
         snapshot.default_profile = snapshot.agent.has_value();
     }
 
-    if (snapshot.inherited_security)
-        snapshot.security_mode =
-            snapshot.agent ? snapshot.agent->security_mode.value_or(default_security_mode()) : default_security_mode();
+    if (snapshot.inherited_security) {
+        const SecurityMode fallback = batch ? batch->default_sec : default_security_mode();
+        snapshot.security_mode = snapshot.agent ? snapshot.agent->security_mode.value_or(fallback) : fallback;
+    }
 
-    snapshot.meta = load_session_meta(chat_name);
+    snapshot.meta = summary.meta;
     return snapshot;
 }
 
 } // namespace
 
-SessionExplanation explain_session(const std::string& chat_name, bool include_tools) {
+SessionExplanation explain_session(const std::string& chat_name, bool include_tools, SessionExplainBatch* batch) {
+    if (batch)
+        batch->ensure_config();
+
     SessionExplanation out;
     out.chat = chat_name;
 
     auto live = SessionManager::instance().get(chat_name);
     Session persisted;
+    std::optional<SessionSummary> persisted_summary;
     const Session* sess = live ? &*live : nullptr;
     out.live = live.has_value();
     if (!sess) {
-        persisted = persisted_session_snapshot(chat_name);
+        persisted_summary = load_session_summary(chat_name);
+        persisted = persisted_session_snapshot(chat_name, *persisted_summary, batch);
         sess = &persisted;
     }
 
-    out.provider = value_from(sess->effective_provider(), sess->provider.empty() ? "config" : "session");
-    out.url = value_from(sess->effective_url(), sess->url.empty() ? "config" : "session");
+    const bool inherited_model =
+        sess->provider.empty() && sess->url.empty() && sess->model.empty() && (!sess->agent || sess->default_profile);
+
+    std::string eff_provider;
+    if (batch && inherited_model) {
+        auto [it, added] = batch->default_providers.try_emplace(sess->cwd);
+        if (added)
+            it->second = sess->effective_provider();
+        eff_provider = it->second;
+    } else {
+        eff_provider = sess->effective_provider();
+    }
+    out.provider = value_from(eff_provider, sess->provider.empty() ? "config" : "session");
+
+    std::string eff_url;
+    if (batch && inherited_model) {
+        auto [it, added] = batch->default_urls.try_emplace(sess->cwd);
+        if (added)
+            it->second = sess->effective_url();
+        eff_url = it->second;
+    } else {
+        eff_url = sess->effective_url();
+    }
+    out.url = value_from(eff_url, sess->url.empty() ? "config" : "session");
 
     // "config" keeps meaning the inherited default, now the Default agent's.
     std::string model_source = "config";
-    std::string model = config_get_model();
+    std::string model = batch ? batch->config_model : config_get_model();
     const char* env_model = std::getenv("NUBOLS_MODEL");
     if (sess->default_profile && sess->agent && sess->agent->model && !(env_model && *env_model))
         model = *sess->agent->model;
@@ -112,15 +166,20 @@ SessionExplanation explain_session(const std::string& chat_name, bool include_to
         out.reasoning_effort = value_from(sess->reasoning_effort, "session");
     } else if (sess->agent && sess->agent->reasoning_effort && !sess->default_profile) {
         out.reasoning_effort = value_from(*sess->agent->reasoning_effort, "agent");
+    } else if (batch && (!sess->agent || sess->default_profile)) {
+        auto [it, added] = batch->default_efforts.try_emplace(sess->cwd);
+        if (added)
+            it->second = sess->effective_reasoning_effort();
+        out.reasoning_effort = value_from(it->second, "config");
     } else {
         out.reasoning_effort = value_from(sess->effective_reasoning_effort(), "config");
     }
 
     out.security_mode = security_mode_name(sess->security_mode);
     out.workspace_root = sess->workspace_root.empty() ? nebula_workspace_root() : sess->workspace_root;
-    // Resolve persisted state on every read. The selected directory may have
-    // been deleted after the session entered the in-memory cache.
-    out.cwd = load_session_cwd(chat_name);
+    // Resolve persisted state on every read for live sessions (the directory
+    // may have been deleted after entering cache); persisted snapshots just resolved it.
+    out.cwd = live ? load_session_cwd(chat_name) : sess->cwd;
     out.cwd_updated_at_ms = sess->cwd_updated_at_ms;
 
     if (sess->agent && !sess->default_profile) {
@@ -143,9 +202,20 @@ SessionExplanation explain_session(const std::string& chat_name, bool include_to
     out.purpose = sess->meta.purpose;
     out.status = sess->meta.status;
     out.terminal = sess->meta.terminal;
-    out.hooks_paused = !load_config().value("hooks_enabled", true) || (!chat_name.empty() && load_session_hooks_paused(chat_name));
-    if (include_tools)
-        out.tools_count = sess->effective_tools_json().size();
+    const bool hooks_enabled = batch ? batch->hooks_enabled : load_config().value("hooks_enabled", true);
+    const bool session_paused = persisted_summary ? persisted_summary->hooks_paused
+                                                  : (!chat_name.empty() && load_session_hooks_paused(chat_name));
+    out.hooks_paused = !hooks_enabled || session_paused;
+    if (include_tools) {
+        if (batch && (!sess->agent || sess->default_profile) && sess->loaded_mcps.empty()) {
+            auto [it, added] = batch->default_tools_counts.try_emplace(sess->cwd, 0);
+            if (added)
+                it->second = sess->effective_tools_json().size();
+            out.tools_count = it->second;
+        } else {
+            out.tools_count = sess->effective_tools_json().size();
+        }
+    }
     return out;
 }
 

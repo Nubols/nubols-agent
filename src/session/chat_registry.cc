@@ -249,7 +249,8 @@ static json value_source_json(const SessionValueExplanation& value) {
     return {{"value", value.value}, {"source", value.source}};
 }
 
-static json chat_entry_json(const ChatEntry& chat, const std::map<std::string, RunInfo>& active_runs, bool details = true) {
+static json chat_entry_json(const ChatEntry& chat, const std::map<std::string, RunInfo>& active_runs, bool details = true,
+                            SessionExplainBatch* explain_batch = nullptr) {
     json entry = {{"chat", chat.name},
                   {"name", chat.name},
                   {"display_name", chat.display_name},
@@ -270,7 +271,7 @@ static json chat_entry_json(const ChatEntry& chat, const std::map<std::string, R
                   {"last_child", chat.last_child},
                   {"has_next_sibling", chat.has_next_sibling}};
     if (details) {
-        const SessionExplanation explanation = explain_session(chat.name);
+        const SessionExplanation explanation = explain_session(chat.name, true, explain_batch);
         entry.update({{"provider", explanation.provider.value},
                       {"model", explanation.model.value},
                       {"reasoning_effort", explanation.reasoning_effort.value},
@@ -349,8 +350,9 @@ std::vector<ChatEntry> select_chats(const ChatSelection& options) {
 json chat_selection_json(const ChatSelection& options, bool details) {
     json entries = json::array();
     const auto runs = active_run_map();
+    auto explain_batch = details ? make_session_explain_batch() : nullptr;
     for (const auto& chat : select_chats(options)) {
-        auto row = chat_entry_json(chat, runs, details);
+        auto row = chat_entry_json(chat, runs, details, explain_batch.get());
         if (chat.saved) {
             row["directory_known"] = chat.directory_known;
             row["directory_available"] = chat.directory_available;
@@ -363,8 +365,9 @@ json chat_selection_json(const ChatSelection& options, bool details) {
 json chat_registry_json() {
     json arr = json::array();
     auto active_runs = active_run_map();
+    auto explain_batch = make_session_explain_batch();
 
     for (const auto& chat : chat_registry_snapshot())
-        arr.push_back(chat_entry_json(chat, active_runs));
+        arr.push_back(chat_entry_json(chat, active_runs, true, explain_batch.get()));
     return json{{"chats", arr}, {"runs", RunRegistry::instance().snapshot_json()["runs"]}};
 }
