@@ -115,7 +115,7 @@ async def test(root):
                     assert await asyncio.wait_for(proc.wait(), 10) == 1
                     assert not (local / '.config').exists()
                     return
-                await wait(('cloud' if destination == 'cloud' else address) + ':' + str(remote) + ' > ')
+                await wait(('cloud' if destination == 'cloud' else address) + ':' + str(remote) + '> ')
                 os.write(fd, b'hello\r')
                 await wait('HTTPS_ANSWER')
                 await asyncio.sleep(.4)

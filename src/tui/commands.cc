@@ -704,7 +704,7 @@ void register_builtin_commands() {
                           const std::string fork = answer->at("chat");
                           tui::show_chat(fork);
                           view.load(fork);
-                          std::cout << "Forked '" << current << "' to '" << fork << "'.\n";
+                          tui::print_status("Chat", fork, "forked from " + current);
                           return CommandResult::Continue;
                       }});
 
@@ -712,8 +712,10 @@ void register_builtin_commands() {
                           HookRenderSuppressGuard suppress_hook_render;
                           ChatPickerOptions options{"Sessions", "to exit", true, false, false, query};
                           const auto picked = pick_chat(options);
-                          if (!picked)
+                          if (!picked) {
+                              tui::print_status("Chat", "unchanged", "", tui::kGray);
                               return CommandResult::Continue;
+                          }
                           const std::string chosen = picked->at("name");
                           const bool same_chat = picked->value("active", false);
                           view.load(chosen);
@@ -721,12 +723,14 @@ void register_builtin_commands() {
                           if (same_chat) {
                               suppress_hook_render.release();
                               tui::flush_pending_hook_renders(chosen);
+                              tui::print_status("Chat", chosen, "already open", tui::kGray);
                               return CommandResult::Continue;
                           }
 
                           const auto info = tui::runtime().post(route({"frontend", "chats", chosen, "open"}));
                           tui::follow_open_chat(chosen);
                           tui::discard_pending_hook_renders(chosen);
+                          tui::print_status("Chat", chosen, "opened");
                           print_resume_context(view);
                           print_session_info(info);
                           suppress_hook_render.release();
@@ -803,7 +807,7 @@ void register_builtin_commands() {
                               view.clear();
                               tui::follow_open_chat("");
                           }
-                          std::cout << tui::c(tui::kGray) << "Deleted '" << args << "'\n" << tui::c(tui::kReset);
+                          tui::print_status("Chat", args, "deleted");
                           return CommandResult::Continue;
                       }});
 
@@ -835,7 +839,7 @@ void register_builtin_commands() {
                               view.load(key);
                           }
                           const std::string title = answer->at("display_name");
-                          std::cout << tui::c(tui::kGray) << "Renamed to '" << title << "'\n" << tui::c(tui::kReset);
+                          tui::print_status("Chat", title, "renamed");
                           return CommandResult::Continue;
                       }});
 
@@ -903,15 +907,20 @@ void register_builtin_commands() {
                                                    : "Switch runtime and leave this chat? [Esc to stay]";
                  const auto index = tui::select_rows(prompt, rows, /*print_selection=*/false, {}, remote ? &action : nullptr);
                  if (remote && action == 'd') {
+                     tui::print_status("Runtime", "This computer", "disconnected", tui::kWarn);
                      tui::next_connection = "local";
                      return CommandResult::Exit;
                  }
                  if (index >= 0) {
-                     if (names.at(index) == "local" && !remote)
+                     if (names.at(index) == "local" && !remote) {
+                         tui::print_status("Runtime", "unchanged", "", tui::kGray);
                          return CommandResult::Continue;
+                     }
+                     tui::print_status("Runtime", rows.at(index).title, "switching…");
                      tui::next_connection = names.at(index);
                      return CommandResult::Exit;
                  }
+                 tui::print_status("Runtime", "unchanged", "", tui::kGray);
              } catch (const std::exception& e) {
                  std::cout << e.what() << "\n";
              }
@@ -969,8 +978,10 @@ void register_builtin_commands() {
                               }
                               int index = tui::select_rows("Select security mode: [Esc to exit]", rows, /*print_selection=*/true, {},
                                                            nullptr, "Security");
-                              if (index < 0)
+                              if (index < 0) {
+                                  tui::print_status("Security", "unchanged", "", tui::kGray);
                                   return CommandResult::Continue;
+                              }
                               chosen = index == 0 ? "default" : index == 1 ? "sandbox" : "full";
                           }
 
@@ -1079,7 +1090,9 @@ void register_builtin_commands() {
                           }
                           const auto selected = tui::multi_select("Select skills (↕) [Space to toggle · Esc to exit]:", names,
                                                                   checked_state(names, skills.at("selected")));
-                          tui::runtime().put(route({"chat", chat, "capabilities"}), {{"skills", checked_names(names, selected)}});
+                          const auto enabled = checked_names(names, selected);
+                          tui::runtime().put(route({"chat", chat, "capabilities"}), {{"skills", enabled}});
+                          tui::print_status("Skills", std::to_string(enabled.size()) + " enabled");
                           return CommandResult::Continue;
                       }});
 
@@ -1102,7 +1115,9 @@ void register_builtin_commands() {
                           }
                           const auto selected = tui::multi_select("Select MCPs (↕) [Space to toggle · Esc to exit]:", names,
                                                                   checked_state(names, mcps.at("selected")));
-                          tui::runtime().put(route({"chat", chat, "capabilities"}), {{"mcps", checked_names(names, selected)}});
+                          const auto enabled = checked_names(names, selected);
+                          tui::runtime().put(route({"chat", chat, "capabilities"}), {{"mcps", enabled}});
+                          tui::print_status("MCPs", std::to_string(enabled.size()) + " enabled");
                           return CommandResult::Continue;
                       }});
 
@@ -1424,8 +1439,11 @@ void register_builtin_commands() {
              if (!notice.empty())
                  std::cout << notice << "\n";
              const int idx = result.index;
-             if (idx < 0 || result.action != '\n')
+             if (idx < 0 || result.action != '\n') {
+                 if (saved_default.empty() && notice.empty())
+                     tui::print_status("Model", "unchanged", "", tui::kGray);
                  return CommandResult::Continue;
+             }
              const ModelChoice& choice = choices[static_cast<size_t>(idx)];
 
              if (chat.empty()) {
@@ -1485,13 +1503,16 @@ void register_builtin_commands() {
                                           return;
                                       }
                                       rows[0].suffix = "  " + values[index];
-                                      saved = "Default effort: " + values[index];
+                                      saved = values[index];
                                   },
                                   {true, "", {}});
                               if (!saved.empty())
-                                  std::cout << saved << "\n";
-                              if (result.index < 0 || result.action != '\n')
+                                  tui::print_status("Default effort", saved);
+                              if (result.index < 0 || result.action != '\n') {
+                                  if (saved.empty())
+                                      tui::print_status("Effort", "unchanged", "", tui::kGray);
                                   return CommandResult::Continue;
+                              }
                               // One line records the choice, as other pickers do.
                               const auto& picked = rows[static_cast<size_t>(result.index)];
                               std::cout << tui::c(tui::kGray) << "Effort  " << tui::c(tui::kReset) << tui::c(tui::kWhite)

@@ -3,6 +3,7 @@
 #include "tui/chat.hpp"
 #include "tui/colors.hpp"
 #include "tui/commands.hpp"
+#include "tui/fields.hpp"
 #include "tui/input_images.hpp"
 #include "tui/interrupt.hpp"
 #include "tui/live_runs.hpp"
@@ -386,7 +387,7 @@ static bool step(AppState& app) {
         for (auto& ch : cwd)
             if (static_cast<unsigned char>(ch) < 32 || ch == 127)
                 ch = '?';
-        tui::remote_prompt = app.remote + ":" + cwd + " ";
+        tui::remote_prompt = app.remote + ":" + cwd;
     }
     tui::set_conversation_screen(info.at("conversation_screen"));
     // Any running chat (including a child) uses the same live composer.
@@ -532,6 +533,7 @@ int tui::run(const Options& options) {
         apply_ready_chat_titles(app);
     } catch (const RuntimeError&) {
     }
-    std::cout << "\nExiting...\n";
+    std::cout << "\n";
+    tui::print_status("Session", "Exiting...");
     return 0;
 }
