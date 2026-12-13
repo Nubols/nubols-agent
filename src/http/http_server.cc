@@ -10,6 +10,7 @@
 #include "http/route_groups.hpp"
 #include "http/session_json.hpp"
 #include "http/sse_encoder.hpp"
+#include "remote/antigravity_source.hpp"
 #include "remote/claude_cli_source.hpp"
 #include "remote/provider_discovery.hpp"
 #include "runtime/configuration/commands.hpp"
@@ -746,12 +747,18 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
             auto found = claude_cli_models(status);
             return std::make_pair(std::move(status), std::move(found));
         });
+        auto antigravity_future = std::async(std::launch::async, [] {
+            auto status = antigravity_status();
+            auto found = antigravity_models(status);
+            return std::make_pair(std::move(status), std::move(found));
+        });
         auto catalog_models = catalog_future.get();
         std::set<std::string> discovered;
         for (const auto& model : catalog_models)
             discovered.insert(model.provider);
         auto account_models = chatgpt_future.get();
         auto [claude, claude_models] = claude_future.get();
+        auto [antigravity, antigravity_models_list] = antigravity_future.get();
         json models = json::array();
         for (const auto& model : built_in_runtime_models()) {
             if (config_get_api_key(model.provider).empty())
@@ -778,6 +785,13 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         for (const auto& model : claude_models) {
             models.push_back({{"slug", model.slug}, {"display_name", model.display_name}, {"provider", model.provider}});
         }
+        for (const auto& model : antigravity_models_list) {
+            models.push_back({{"slug", model.slug},
+                              {"display_name", model.display_name},
+                              {"description", model.description},
+                              {"provider", model.provider},
+                              {"reasoning_efforts", model.reasoning_efforts}});
+        }
         json providers = json::array();
         for (const auto& provider : built_in_providers()) {
             providers.push_back({{"id", provider.id},
@@ -789,6 +803,9 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         }
         if (claude.value("status", "") != "unavailable")
             providers.push_back({{"id", "claude-agent"}, {"display_name", "Claude Code"}, {"configured", claude["authenticated"]}});
+        if (antigravity.value("status", "") != "unavailable")
+            providers.push_back(
+                {{"id", "antigravity"}, {"display_name", "Antigravity"}, {"configured", antigravity["authenticated"]}});
         json warnings = json::array();
         for (const auto& warning : catalog_warnings)
             warnings.push_back(warning);

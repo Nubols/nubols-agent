@@ -7,6 +7,7 @@
 #include "config/config.hpp"
 #include "platform/process.hpp"
 #include "platform/sandbox.hpp"
+#include "remote/antigravity_source.hpp"
 #include "remote/claude_cli_source.hpp"
 #include "remote/model_catalog.hpp"
 #include "remote/model_registry.hpp"
@@ -109,6 +110,9 @@ std::vector<DoctorCheck> run_doctor_checks() {
     auto claude = std::async(std::launch::async, [] {
         return claude_cli_status();
     });
+    auto antigravity = std::async(std::launch::async, [] {
+        return antigravity_status();
+    });
 
     // Installation.
     const json version = nebula::runtime::version_json();
@@ -188,6 +192,15 @@ std::vector<DoctorCheck> run_doctor_checks() {
         : claude_state == "signed_out" ? "installed but not signed in; run /auth claude"
                                        : "claude CLI not found on PATH");
     provider_ready.push_back({"claude-agent", claude_ready});
+
+    const json agy_status = antigravity.get();
+    const std::string agy_state = agy_status.value("status", "unavailable");
+    const bool agy_ready = agy_state == "connected";
+    add("Providers", "Antigravity", agy_ready ? "ok" : (active_provider == "antigravity" ? "fail" : "off"),
+        agy_ready                   ? "connected (" + antigravity_executable() + ")"
+        : agy_state == "signed_out" ? "installed but not signed in; run /auth antigravity"
+                                    : "agy CLI not found on PATH");
+    provider_ready.push_back({"antigravity", agy_ready});
 
     credential("opencode-go", "OpenCode Go", "run /auth opencode or set NUBOLS_OPENCODE_GO_API_KEY");
     if (opencode.valid()) {

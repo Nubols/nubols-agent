@@ -1,4 +1,5 @@
 #include "runtime/execution/shell_command.hpp"
+#include "remote/antigravity_source.hpp"
 #include "remote/claude_cli_source.hpp"
 #include "runtime/execution/process_state.hpp"
 #include "runtime/execution/run_registry.hpp"
@@ -253,6 +254,54 @@ std::shared_ptr<ShellRun> start_claude_login(const ShellRequest& request, std::s
         }
         claude_cli_forget_status();
         finished->set_value({{"exit_code", terminal->exit_code().value_or(-1)}, {"status", claude_cli_status().value("status", "")}});
+    });
+    if (!accepted) {
+        terminal->stop();
+        *error = "the runtime is stopping";
+        return nullptr;
+    }
+    keep(run);
+    return run;
+}
+
+std::shared_ptr<ShellRun> start_antigravity_login(const ShellRequest& request, std::string* error) {
+    const auto status = antigravity_status().value("status", "");
+    if (status != "connected" && status != "signed_out") {
+        *error = "Antigravity cannot sign in here (" + status + ")";
+        return nullptr;
+    }
+    std::string executable = "'";
+    for (const char c : antigravity_executable())
+        executable += c == '\'' ? std::string("'\\''") : std::string(1, c);
+    TerminalSpec spec;
+    spec.chat = "~auth";
+    spec.command = "exec " + executable + "' acp --login";
+    spec.working_directory = nebula_workspace_root();
+    spec.security_mode = SecurityMode::Full; // the user's own sign-in
+    spec.notify = false;
+    spec.one_shot = true;
+    spec.rows = request.rows;
+    spec.columns = request.columns;
+    if (!request.term.empty())
+        spec.term = request.term;
+    const auto terminal = terminals::open(spec, error);
+    if (!terminal)
+        return nullptr;
+    auto finished = std::make_shared<std::promise<json>>();
+    auto run = std::make_shared<ShellRun>();
+    run->id = "~" + std::to_string(terminal->serial());
+    run->chat = spec.chat;
+    run->terminal = terminal;
+    run->result = finished->get_future();
+    const bool accepted = TaskSupervisor::instance().start("antigravity-login", [terminal, finished] {
+        while (terminal->running() && !g_stop.load())
+            terminal->wait({}, std::chrono::milliseconds(100), std::nullopt, &g_stop);
+        if (terminal->running()) {
+            terminal->stop();
+            terminal->wait({}, std::chrono::seconds(3), std::nullopt, nullptr);
+        }
+        antigravity_forget_status();
+        finished->set_value({{"exit_code", terminal->exit_code().value_or(-1)}, {"status", antigravity_status().value("status", "")}});
     });
     if (!accepted) {
         terminal->stop();

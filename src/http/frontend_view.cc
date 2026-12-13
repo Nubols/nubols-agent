@@ -4,6 +4,7 @@
 #include "config/hooks.hpp"
 #include "config/mcp.hpp"
 #include "platform/sandbox.hpp"
+#include "remote/antigravity_source.hpp"
 #include "remote/claude_cli_source.hpp"
 #include "remote/model_catalog.hpp"
 #include "remote/model_registry.hpp"
@@ -63,7 +64,7 @@ bool any_provider_configured() {
     for (const auto& provider : built_in_providers())
         if (provider.id != "ollama" && provider.id != "openai-chatgpt" && !config_get_api_key(provider.id).empty())
             return true;
-    return claude_cli_status().value("authenticated", false);
+    return claude_cli_status().value("authenticated", false) || antigravity_cached_authenticated();
 }
 
 bool contains(const std::vector<std::string>& names, const std::string& name) {
@@ -148,6 +149,8 @@ json frontend_chat_json(const std::string& chat, const std::string& profile, boo
     }
 
     std::string model = explanation.model.value.empty() ? config_get_model() : explanation.model.value;
+    if (explanation.provider.value == "antigravity" || model.rfind("antigravity/", 0) == 0)
+        antigravity_prewarm();
     const std::string effort =
         explanation.reasoning_effort.value.empty() ? config.value("reasoning_effort", "medium") : explanation.reasoning_effort.value;
     const std::string chosen_effort = chat.empty() ? "" : load_session_runtime(chat).value("reasoning_effort", "");

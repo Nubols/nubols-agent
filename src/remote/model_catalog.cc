@@ -95,6 +95,8 @@ std::optional<RuntimeModelInfo> infer_provider_model_route(const std::string& pr
 
     if (provider == "claude-agent")
         return RuntimeModelInfo{prefix + model_id, model_id, "Local Claude Code", provider, "", ProviderProtocol::InternalSse, {}};
+    if (provider == "antigravity")
+        return RuntimeModelInfo{prefix + model_id, model_id, "Antigravity", provider, "", ProviderProtocol::InternalSse, {}};
     if (provider == "codex")
         return infer_provider_model_route("openai-chatgpt", model_id);
     if (provider == "openai-chatgpt")

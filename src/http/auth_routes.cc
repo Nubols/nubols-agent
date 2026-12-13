@@ -6,6 +6,7 @@
 #include "http/http_server.hpp"
 #include "http/response.hpp"
 #include "http/route_groups.hpp"
+#include "remote/antigravity_source.hpp"
 #include "remote/claude_cli_source.hpp"
 #include "remote/provider_discovery.hpp"
 #include "runtime/configuration/configuration.hpp"
@@ -98,6 +99,36 @@ void nebula::http::setup_auth_routes(httplib::Server& svr) {
         request.term = body.value("term", "");
         std::string error;
         const auto login = nebula::runtime::start_claude_login(request, &error);
+        if (!login) {
+            res.status = 409;
+            res.set_content(json{{"error", error}}.dump(), "application/json");
+            return;
+        }
+        res.status = 201;
+        res.set_content(json{{"chat", login->chat}, {"terminal", login->id}}.dump(), "application/json");
+    });
+
+    svr.Get("/auth/antigravity", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        if (req.has_param("refresh") && req.get_param_value("refresh") == "1")
+            antigravity_forget_status();
+        res.set_header("Cache-Control", "no-store");
+        res.set_content(antigravity_status().dump(), "application/json");
+    });
+
+    svr.Post("/auth/antigravity", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        const auto body = json::parse(req.body.empty() ? "{}" : req.body, nullptr, false);
+        nebula::runtime::ShellRequest request;
+        if (!body.is_object() || !read_terminal_size(body, request.rows, request.columns) ||
+            (body.contains("term") && !body["term"].is_string())) {
+            res.status = 400;
+            res.set_content(R"({"error":"expected rows, columns and term"})", "application/json");
+            return;
+        }
+        request.term = body.value("term", "");
+        std::string error;
+        const auto login = nebula::runtime::start_antigravity_login(request, &error);
         if (!login) {
             res.status = 409;
             res.set_content(json{{"error", error}}.dump(), "application/json");

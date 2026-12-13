@@ -655,3 +655,8 @@ test: ssh_connect_test
 https_connect_test: nubols
 	python3 tests/https_connect_test.py ./nubols
 test: https_connect_test
+
+.PHONY: antigravity_acp_test
+antigravity_acp_test: nubols
+	python3 tests/antigravity_acp_test.py ./nubols
+test: antigravity_acp_test

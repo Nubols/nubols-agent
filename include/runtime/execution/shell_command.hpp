@@ -35,6 +35,8 @@ std::shared_ptr<ShellRun> find_shell_command(const std::string& chat, const std:
 // `claude auth login` on a terminal, outside any chat: `chat` is "~auth".
 // The result has "exit_code" and the new sign-in "status".
 std::shared_ptr<ShellRun> start_claude_login(const ShellRequest& request, std::string* error);
+// `agy acp --login` on a terminal, outside any chat: `chat` is "~auth".
+std::shared_ptr<ShellRun> start_antigravity_login(const ShellRequest& request, std::string* error);
 
 // The history entry for a finished command; `context` is what the model sees.
 nlohmann::json shell_message(const std::string& command, const nlohmann::json& result);

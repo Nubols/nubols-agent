@@ -142,7 +142,7 @@ struct StyledTextSegment {
     bool bold = false;
 };
 
-static std::vector<StyledTextSegment> live_row_segments(const LiveSelectRow& row, bool active) {
+static std::vector<StyledTextSegment> live_row_segments(const LiveSelectRow& row, bool active, int max_width = 0) {
     if (!row.selectable)
         return {{row.title, row.title_color.empty() ? c(kWhiteText) : row.title_color}};
     std::vector<StyledTextSegment> segments;
@@ -153,6 +153,7 @@ static std::vector<StyledTextSegment> live_row_segments(const LiveSelectRow& row
     std::string title_color = active ? c(kSelection) : c(kWhiteText);
     if (!active && !row.title_color.empty())
         title_color = row.title_color;
+    const size_t title_index = segments.size();
     segments.push_back({row.title, std::move(title_color), row.bold});
 
     if (!row.marker.empty()) {
@@ -172,6 +173,17 @@ static std::vector<StyledTextSegment> live_row_segments(const LiveSelectRow& row
         meta += row.meta_prefix.empty() ? std::string(std::max(0, row.meta_indent), ' ') + "└ " : row.meta_prefix + "└ ";
         meta += row.meta;
         segments.push_back({std::move(meta), c(kGray)});
+    }
+    if (max_width > 0) {
+        int total_width = 0;
+        for (const auto& segment : segments)
+            total_width += visual_width(segment.text);
+        if (total_width > max_width) {
+            const int other_width = total_width - visual_width(segments[title_index].text);
+            const int title_budget = max_width - other_width;
+            if (title_budget >= 4)
+                segments[title_index].text = truncate_to_width(segments[title_index].text, title_budget);
+        }
     }
     return segments;
 }
@@ -263,7 +275,7 @@ static LiveRenderFrame render_live_rows(const std::string& prompt, const std::ve
         const bool active = i == selected;
         const auto& row = rows[static_cast<size_t>(i)];
         out << "\033[2K\r";
-        render_styled_line(live_row_segments(row, active), cols, out);
+        render_styled_line(live_row_segments(row, active, cols), cols, out);
         out << "\n";
         ++frame.lines;
     }

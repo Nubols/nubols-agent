@@ -153,6 +153,12 @@ int main(int argc, char**) {
                 "up to three source indentation spaces do not add a table margin");
         require(table("| A | B |\n|---|---|\n| file_name_test | 3 |\n", 1).find("file_name_test") != std::string::npos,
                 "underscores inside filenames are preserved");
+        require(table("See [test.log](file:///home/jorge/test.log) and [docs](https://example.com) and [plain]\n", 1) ==
+                    "See test.log and docs and [plain]\r\n",
+                "markdown links render their label and preserve non-link brackets");
+        require(table("| File |\n|---|\n| [test.log](file:///home/jorge/test.log) |\n", 1).find("test.log") != std::string::npos &&
+                    table("| File |\n|---|\n| [test.log](file:///home/jorge/test.log) |\n", 1).find("file://") == std::string::npos,
+                "markdown links inside table cells strip raw URLs");
         std::string long_table = "| Item |\n|---|\n";
         for (int i = 0; i < 255; ++i)
             long_table += "| item-" + std::to_string(i) + " |\n";

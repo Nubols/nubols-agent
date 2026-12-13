@@ -2,6 +2,7 @@
 #include "auth/codex_auth.hpp"
 #include "config/agent_md.hpp"
 #include "config/config.hpp"
+#include "remote/antigravity_source.hpp"
 #include "remote/claude_cli_source.hpp"
 #include "remote/model_catalog.hpp"
 #include "remote/model_registry.hpp"
@@ -29,6 +30,8 @@ std::chrono::steady_clock::time_point prefetch_started{};
 std::string provider_name(const std::string& id) {
     if (id == "claude-agent")
         return "Claude Code";
+    if (id == "antigravity")
+        return "Antigravity";
     if (const auto definition = find_provider(id))
         return definition->display_name;
     return id;
@@ -38,6 +41,9 @@ std::string provider_name(const std::string& id) {
 std::vector<RuntimeModelInfo> discover_models(json& warnings) {
     auto claude_future = std::async(std::launch::async, [] {
         return claude_cli_models(claude_cli_status());
+    });
+    auto antigravity_future = std::async(std::launch::async, [] {
+        return antigravity_models(antigravity_status());
     });
     std::string chatgpt_error;
     auto chatgpt_future = std::async(std::launch::async, [&] {
@@ -50,6 +56,8 @@ std::vector<RuntimeModelInfo> discover_models(json& warnings) {
     std::vector<RuntimeModelInfo> models = built_in_runtime_models();
     const auto claude = claude_future.get();
     models.insert(models.end(), claude.begin(), claude.end());
+    const auto agy = antigravity_future.get();
+    models.insert(models.end(), agy.begin(), agy.end());
     for (const auto& model : chatgpt_future.get()) {
         if (auto route = infer_provider_model_route("openai-chatgpt", model.slug)) {
             route->display_name = model.display_name;
@@ -92,8 +100,8 @@ json model_choices(const std::string& chat) {
     };
     const auto active_id = bare(active.model.value, active.provider.value);
     auto append = [&](const std::string& name, const std::string& provider_id, const std::string& url, const std::string& model,
-                      bool is_default) {
-        const auto& efforts = reasoning_efforts_for(model);
+                      bool is_default, const std::vector<std::string>& discovered_efforts = {}) {
+        const auto& efforts = discovered_efforts.empty() ? reasoning_efforts_for(model) : discovered_efforts;
         std::string effort = session_effort;
         if (!efforts.empty() && std::find(efforts.begin(), efforts.end(), effort) == efforts.end())
             effort = efforts.front();
@@ -114,11 +122,12 @@ json model_choices(const std::string& chat) {
     if (!current.empty()) {
         const auto model = std::find_if(models.begin(), models.end(), is_default_model);
         append(model != models.end() && !model->display_name.empty() ? model->display_name : current, provider,
-               config.value("url", ""), current, true);
+               config.value("url", ""), current, true, model != models.end() ? model->reasoning_efforts : std::vector<std::string>{});
     }
     for (const auto& model : models)
         if (!is_default_model(model))
-            append(model.display_name.empty() ? model.slug : model.display_name, model.provider, model.url, model.slug, false);
+            append(model.display_name.empty() ? model.slug : model.display_name, model.provider, model.url, model.slug, false,
+                   model.reasoning_efforts);
     return {{"models", rows},
             {"warnings", warnings},
             {"default_effort", configuration_defaults().at("reasoning_effort")},
@@ -141,6 +150,8 @@ DefaultModelSaved save_default_model(const std::string& provider, const std::str
         if (!effort.empty())
             agent.reasoning_effort = effort;
     });
+    if (provider == "antigravity")
+        antigravity_prewarm();
     if (load_config().value("provider", "") != provider)
         return {false, "This project's configuration still takes precedence."};
     if (const char* env = std::getenv("NUBOLS_MODEL"); env && *env && model != env)
@@ -163,6 +174,9 @@ void prefetch_models() {
         try {
             auto claude = std::async(std::launch::async, [] {
                 return claude_cli_models(claude_cli_status());
+            });
+            auto antigravity = std::async(std::launch::async, [] {
+                return antigravity_models(antigravity_status());
             });
             auto chatgpt = std::async(std::launch::async, [] {
                 return chatgpt_has_credentials() ? chatgpt_list_models(nullptr) : std::vector<CodexModelInfo>{};

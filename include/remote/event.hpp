@@ -10,6 +10,8 @@ enum class EventType {
     Thinking,      // internal reasoning — displayed dimly, never added to history
     ToolCallStart, // Name known; arguments are still streaming. Never executable.
     ToolCall,
+    ExternalToolCall,   // Tool executed by an external ACP harness (display only).
+    ExternalToolResult, // Completed result from an external ACP harness (display only).
     Usage,
     ResponsesReasoning, // Encrypted continuation state; never rendered as text.
     AnthropicAssistant, // Exact provider blocks for an in-progress tool continuation.
@@ -66,6 +68,25 @@ struct Event {
         e.tool_id = id;
         e.tool_item_id = item_id;
         e.tool_args = args;
+        return e;
+    }
+
+    static Event external_tool_call(const std::string& name, const json& args, const std::string& id = "") {
+        Event e;
+        e.type = EventType::ExternalToolCall;
+        e.tool_name = name;
+        e.tool_id = id;
+        e.tool_args = args;
+        return e;
+    }
+
+    static Event external_tool_result(const std::string& name, const json& args, const json& result, const std::string& id = "") {
+        Event e;
+        e.type = EventType::ExternalToolResult;
+        e.tool_name = name;
+        e.tool_id = id;
+        e.tool_args = args;
+        e.protocol_data = result;
         return e;
     }
 
