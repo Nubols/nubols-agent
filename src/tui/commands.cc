@@ -1254,7 +1254,7 @@ void register_builtin_commands() {
 
              // Ctrl+D updates the summary without closing the picker or
              // changing an explicit chat selection.
-             std::string saved_default;
+             std::string saved_default, saved_effort;
              std::string notice;
              auto set_default = [&](int index, char action) {
                  if (index < 0 || index >= int(choices.size()))
@@ -1285,6 +1285,7 @@ void register_builtin_commands() {
                      return;
                  }
                  saved_default = display[size_t(index)].title;
+                 saved_effort = chosen.efforts.empty() ? default_effort : chosen.effort;
                  notice = saved.at("notice");
                  if (!saved.at("applies").get<bool>())
                      return;
@@ -1313,8 +1314,15 @@ void register_builtin_commands() {
                                            return display;
                                        },
                                        120, 0, false, {}, set_default, {true, "", {}, summary});
+             auto confirm = [](const std::string& label, const std::string& model, std::string effort) {
+                 if (effort.empty())
+                     return tui::print_field(label, model);
+                 effort.front() = static_cast<char>(std::toupper(static_cast<unsigned char>(effort.front())));
+                 tui::print_fields(label,
+                                   {tui::field_value(model), std::string(tui::c(tui::kGray)) + "Effort " + tui::field_value(effort)});
+             };
              if (!saved_default.empty())
-                 tui::print_field("Default model", saved_default);
+                 confirm("Default model", saved_default, saved_effort);
              if (!notice.empty())
                  std::cout << notice << "\n";
              const int idx = result.index;
@@ -1332,7 +1340,7 @@ void register_builtin_commands() {
                                  {"url", choice.clear_override ? "" : choice.url},
                                  {"model", choice.clear_override ? "" : choice.model},
                                  {"effort", choice.effort_changed ? choice.effort : ""}});
-             tui::print_field("Model", display[static_cast<size_t>(idx)].title);
+             confirm("Model", display[static_cast<size_t>(idx)].title, choice.effort_changed ? choice.effort : current_effort);
              return CommandResult::Continue;
          }});
 

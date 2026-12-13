@@ -350,6 +350,22 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
              and output.endswith(b'\x1b[2C'))
         assert (state / 'agents' / 'default.md').read_text() == default_before, 'a chat pick keeps the default model'
 
+        # Changing only effort must confirm the new value after the picker closes.
+        for keys, expected in [('\x1b[D\x1b[D', 'low'), ('\x1b[C', 'medium')]:
+            open_model_picker()
+            begin = len(output)
+            send(keys + '\r')
+            wait(lambda: json.loads(location_path.read_text()).get('reasoning_effort') == expected
+                 and output.endswith(b'\x1b[2C'))
+            saved = json.loads(location_path.read_text())
+            assert saved['model'] == 'opencode-go/kimi-first'
+            result = output[begin:]
+            summary = result[result.rfind(b'\x1b[J'):]
+            plain = ANSI.sub('', summary.decode()).replace('\r', '')
+            assert f'Model     First Test Model · Effort {expected.capitalize()}\n' in plain, plain
+            assert b'\x1b[38;5;244mEffort \x1b[97m' in summary, summary
+        assert (state / 'agents' / 'default.md').read_text() == default_before
+
         # Ctrl+D saves the default and keeps the picker open with the cursor on it.
         begin = open_model_picker()
         picker = ANSI.sub('', output[begin:].decode()).replace('\r', '')
@@ -371,6 +387,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         assert not output.endswith(b'\x1b[2C'), 'Ctrl+D keeps the model picker open'
         send('\x1b')
         wait(lambda: output.endswith(b'\x1b[2C') and b'Default model' in output[begin:])
+        assert 'Default model Second Test Model · Effort Medium' in ANSI.sub('', output[begin:].decode())
         saved = json.loads((state / 'config.json').read_text())
         assert saved['provider'] == 'opencode-go' and saved['url'].endswith('/chat/completions')
         assert saved['context_limit'] == 272000
