@@ -47,7 +47,7 @@ HttpsReply https_request(const Endpoint& endpoint, const std::string& method, co
         throw RuntimeError(0, "Cannot initialize HTTPS");
     Transfer transfer{easy, receive, {}, {}};
     const auto url = endpoint.https_base + path;
-    if (url.compare(0, 8, "https://") != 0 || endpoint.token.empty() || endpoint.token.find_first_of("\r\n") != std::string::npos)
+    if (url.compare(0, 8, "https://") != 0 || endpoint.token.find_first_of("\r\n") != std::string::npos)
         throw RuntimeError(0, "Invalid HTTPS connection");
     std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(nullptr, curl_slist_free_all);
     auto add = [&](const std::string& value) {
@@ -57,7 +57,8 @@ HttpsReply https_request(const Endpoint& endpoint, const std::string& method, co
         headers.release();
         headers.reset(next);
     };
-    add("Authorization: Bearer " + endpoint.token);
+    if (!endpoint.token.empty())
+        add("Authorization: Bearer " + endpoint.token);
     if (!type.empty())
         add("Content-Type: " + type);
     auto set = [&](CURLoption option, auto value) {

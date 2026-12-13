@@ -176,6 +176,16 @@ Use `/connect` in the TUI to choose a saved connection or return to this
 computer. Confirming a switch closes the previous session before connecting.
 If the new connection fails, start Nubols again to return.
 
+### Sign in through Nubols Cloud
+
+Run `nubols connect cloud` or choose Nubols Cloud in `/connect`. Open the
+printed URL, sign in and enter the code from your terminal. Check the account
+and organization before approving. Only approve a sign-in you started.
+
+The code expires in five minutes. Access is temporary and limited to the
+approved workspace. Reconnect with `nubols connect cloud --continue`.
+Cloud sign-in requires a server with device sign-in enabled.
+
 ## Engineering you can inspect
 
 - **[Fault and soak validation](docs/reliability.md):** provider/MCP disconnects, storage faults, cancellation, concurrent writes and interrupted-turn restart.

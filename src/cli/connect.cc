@@ -1,11 +1,13 @@
 #include "cli/connect.hpp"
 #include "cli/private_runtime.hpp"
 #include "client/connections.hpp"
+#include "client/https.hpp"
 #include "linenoise.h"
 #include "runtime/runtime_info.hpp"
 #include "tui/app.hpp"
 #include "tui/runtime.hpp"
 #include "tui/terminal_capture.hpp"
+#include <cstdlib>
 
 #include <algorithm>
 #include <cerrno>
@@ -217,6 +219,54 @@ Endpoint authenticate(const std::string& address) {
     return {"", "", 0, token, address};
 }
 
+Endpoint cloud_login() {
+    const auto* configured = std::getenv("NUBOLS_CLOUD_URL");
+    const std::string origin = configured && *configured ? configured : "https://nubols.com";
+    if (origin.compare(0, 8, "https://") != 0)
+        throw std::runtime_error("Cloud requires HTTPS");
+    https_host(origin);
+    Endpoint login{"", "", 0, "", origin + "/api/workspaces/device"};
+    const auto response = https_request(login, "POST", "/start", json{{"client", "terminal"}}.dump(), "application/json", {});
+    const auto challenge = json::parse(response.body, nullptr, false);
+    if (response.status != 200 || !challenge.is_object() || !challenge["device_code"].is_string() ||
+        !challenge["user_code"].is_string())
+        throw std::runtime_error("Cloud sign-in unavailable. Try again later.");
+    const auto code = challenge.at("user_code").get<std::string>();
+    if (code.size() != 9 || code[4] != '-' || code.find_first_not_of("ABCDEFGHJKLMNPQRSTUVWXYZ23456789-") != std::string::npos)
+        throw std::runtime_error("Invalid device code");
+    std::cout << "Open " << origin << "/app#connect in your browser and sign in.\n"
+              << "Enter code " << code << " to approve this terminal for the selected workspace.\n"
+              << "Waiting for approval (5 minutes). Press Ctrl+C to cancel.\n"
+              << std::flush;
+    auto deadline = std::chrono::steady_clock::now() + 5min;
+    auto delay = 3s;
+    const auto body = json{{"device_code", challenge.at("device_code")}}.dump();
+    while (std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(delay);
+        const auto result = https_request(login, "POST", "/token", body, "application/json", {});
+        const auto data = json::parse(result.body, nullptr, false);
+        if (!data.is_object())
+            break;
+        if (result.status == 429) {
+            delay += 5s;
+            continue;
+        }
+        if (result.status == 400 && data.value("error", "") == "authorization_pending")
+            continue;
+        if (result.status != 200)
+            break;
+        const auto workspace = data.value("workspace_id", "");
+        const auto token = data.value("access_token", "");
+        if (workspace.empty() ||
+            workspace.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos ||
+            token.compare(0, 14, "nubols_device_") != 0)
+            break;
+        std::cout << "Connected to Cloud workspace " << workspace << "\n";
+        return {"", "", 0, token, origin + "/api/workspaces/" + workspace + "/runtime"};
+    }
+    throw std::runtime_error("Cloud sign-in expired or was refused. Run nubols connect cloud to retry.");
+}
+
 void check_endpoint(const Endpoint& endpoint) {
     try {
         const auto info = RuntimeClient(endpoint).get("/runtime/capabilities");
@@ -273,6 +323,15 @@ int connect_terminal(int argc, char** argv) {
             entry.name = argv[++i];
         else
             throw std::runtime_error("Invalid connect options. Use --name NAME, --continue or --workspace PATH for SSH.");
+    }
+    if (entry.address == "cloud" && !saved && isatty(STDIN_FILENO)) {
+        if (!entry.workspace.empty() || !entry.name.empty())
+            throw std::runtime_error("Usage: nubols connect cloud [--continue]");
+        auto endpoint = cloud_login();
+        check_endpoint(endpoint);
+        tui::TerminalCapture capture;
+        tui::connect_runtime(std::move(endpoint));
+        return tui::run({"", "", resume, "", "cloud"});
     }
     const auto& target = entry.address;
     const bool https = target.compare(0, 8, "https://") == 0;

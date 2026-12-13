@@ -838,6 +838,10 @@ void register_builtin_commands() {
                      labels.emplace_back("This computer");
                      names.emplace_back("local");
                  }
+                 if (args.empty() || args == "cloud") {
+                     labels.emplace_back("Nubols Cloud");
+                     names.emplace_back("cloud");
+                 }
                  for (const auto& entry : nebula::client::connections()) {
                      if (!args.empty() && args != entry.name)
                          continue;

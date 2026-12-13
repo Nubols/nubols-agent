@@ -24,7 +24,7 @@ const std::vector<CliSection>& cli_sections() {
     static const std::vector<CliSection> sections = {
         {"Modes",
          {
-             {"connect <target>", "Use user@server, https://host or a saved name (--name, --continue, SSH --workspace)"},
+             {"connect <target>", "Use user@server, https://host, cloud or a saved name (--name, --continue, SSH --workspace)"},
              {"connections", "List saved connections, rename old new, or remove name"},
              {"--serve", "Run the HTTP API and hooks without the interactive TUI"},
              {"--batch <request|->", "Run a task without the TUI; - reads the request from stdin"},
