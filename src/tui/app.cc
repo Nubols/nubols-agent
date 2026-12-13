@@ -173,8 +173,12 @@ static void setup_line_editor() {
 
 static bool read_tui_input(std::string& input, bool& gap_ready, const std::string& mode) {
     tui::set_prompt_mode(mode);
-    if (!gap_ready)
-        std::cout << "\r\n" << std::flush;
+    if (!gap_ready) {
+        std::cout << "\r\n";
+        if (!tui::conversation_screen_enabled() && !tui::prompt_header().empty())
+            std::cout << tui::prompt_header() << "\r\n";
+        std::cout << std::flush;
+    }
     gap_ready = true;
     const std::string marker = tui::prompt_marker();
     tui::take_background_lines_printed();
@@ -382,13 +386,12 @@ static void open_first_chat(AppState& app, const tui::Options& options) {
 static bool step(AppState& app) {
     apply_ready_chat_titles(app);
     const auto info = tui::chat_info(app.chat_name, "session");
-    if (!app.remote.empty()) {
-        auto cwd = info.at("cwd").get<std::string>();
-        for (auto& ch : cwd)
-            if (static_cast<unsigned char>(ch) < 32 || ch == 127)
-                ch = '?';
-        tui::remote_prompt = app.remote + ":" + cwd;
-    }
+    const std::string header_agent = !info.value("default_profile", true) && info.contains("agent") && info["agent"].is_string()
+                                         ? info["agent"].get<std::string>()
+                                         : "";
+    const std::string header_model = info.value("model", "").empty() ? "" : info.value("model_title", "");
+    const std::string header_effort = header_model.empty() ? "" : info.value("reasoning_effort", "");
+    tui::set_prompt_header(app.remote, info.value("cwd", ""), header_agent, header_model, header_effort);
     tui::set_conversation_screen(info.at("conversation_screen"));
     // Any running chat (including a child) uses the same live composer.
     if (const auto run = tui::running(app.chat_name)) {

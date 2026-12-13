@@ -51,28 +51,37 @@ void print_session_info(const json& info) {
     const char* sep = tui::c(tui::kGray);
     const char* rs = tui::c(tui::kReset);
     tui::set_thinking_hidden(info.at("hide_thinking"));
-    std::cout << "   ";
     const auto white = tui::c(tui::kWhite);
-    if (info.at("saved").get<bool>())
-        std::cout << sep << "Chat " << white << info.at("title").get<std::string>() << sep << "  ·  ";
-    if (info.at("model") == "")
+    bool printed_header = false;
+    auto start_header = [&] {
+        if (!printed_header) {
+            std::cout << "   ";
+            printed_header = true;
+        } else {
+            std::cout << sep << "  ·  ";
+        }
+    };
+    if (info.at("saved").get<bool>()) {
+        start_header();
+        std::cout << sep << "Chat " << white << info.at("title").get<std::string>();
+    }
+    if (info.at("model") == "") {
+        start_header();
         std::cout << tui::c(tui::kError)
                   << (info.at("provider_configured").get<bool>() ? "Pick a model with /models" : "Configure a provider with /auth");
-    else
-        std::cout << sep << "Model " << white << info.at("model_title").get<std::string>();
-    const auto agent = info.at("agent").is_string() ? info.at("agent").get<std::string>() : "";
-    std::cout << sep << "  ·  Effort " << white << info.at("reasoning_effort").get<std::string>();
-    if (!info.at("default_profile").get<bool>() && !agent.empty() && agent != "default")
-        std::cout << sep << "  ·  Agent " << white << agent;
-    if (info.at("security_mode") != "default")
-        std::cout << sep << "  ·  Security " << white << info.at("security_mode_title").get<std::string>();
+    }
+    if (info.at("security_mode") != "default") {
+        start_header();
+        std::cout << sep << "Security " << white << info.at("security_mode_title").get<std::string>();
+    }
     if (info.at("kind") == "subagent") {
-        std::cout << sep << "  ·  " << white << "subagent";
+        start_header();
+        std::cout << white << "subagent";
         if (const std::string parent = info.at("parent_chat"); !parent.empty())
             std::cout << sep << "  ·  Parent " << white << parent;
     }
-    std::cout << rs;
-    std::cout << "\n\n";
+    if (printed_header)
+        std::cout << rs << "\n\n";
     {
         static const char* tips[] = {"Use /models to choose a model.",
                                      "Use /effort to adjust reasoning effort.",

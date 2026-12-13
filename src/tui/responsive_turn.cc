@@ -219,15 +219,21 @@ char* read_conversation_input() {
         const size_t capacity = std::max(1, height / 3);
         const size_t start = cursor.first >= capacity ? cursor.first - capacity + 1 : 0;
         const size_t count = std::min(capacity, input.size() - start);
+        const std::string& header = prompt_header();
+        const size_t header_rows = (!header.empty() && size_t(height) > count) ? 1 : 0;
         // The captured transcript already includes the normal composer gap.
-        const size_t available = size_t(height) - count;
-        const size_t input_row = std::max(body.size(), available);
+        const size_t available = size_t(height) - count - header_rows;
+        const size_t header_row = std::max(body.size(), available);
+        const size_t input_row = header_row + header_rows;
         conversation_viewport.update(input_row + count, size_t(height));
         if (dirty) {
             std::string output = "\033[?2026h\033[?7l\033[?25l\033[H\033[2J";
             const size_t begin = conversation_viewport.begin(), end = conversation_viewport.end();
             for (size_t i = begin; i < end; ++i) {
-                const auto line = i < body.size() ? body[i] : i >= input_row ? input[start + i - input_row] : "";
+                const auto line = i < body.size()                      ? body[i]
+                                  : (header_rows && i == header_row)   ? header
+                                  : i >= input_row                     ? input[start + i - input_row]
+                                                                       : "";
                 output += "\033[" + std::to_string(i - begin + 1) + ";1H" + line + "\033[0m";
             }
             const size_t cursor_row = input_row + cursor.first - start;
@@ -561,18 +567,38 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
         if (queued.empty() && sending_steers.empty())
             return lines;
         const size_t capacity = std::max(1, std::min(5, rows / 3 + 1));
-        lines.push_back(queue_preview(queued.empty() ? std::string("Sending into the running turn…")
-                                                     : "[Ctrl + S] to steer · [Ctrl + Y] to unqueue · " +
-                                                           std::to_string(queued.size()) + " queued",
-                                      cols - 2));
+        const size_t max_cols = std::max(2, cols - 2);
+        lines.push_back(std::string(c(kGray)) +
+                        queue_preview(queued.empty() ? std::string("Sending into the running turn…")
+                                                     : std::string("[Ctrl + S] to steer · [Ctrl + Y] to unqueue"),
+                                      max_cols) +
+                        c(kReset));
         // A steered message keeps its row until it shows in the transcript, so
         // the screen does not drop and rise again around it.
-        for (size_t i = 0; i < sending_steers.size() && lines.size() < capacity; ++i)
-            lines.push_back(queue_preview("  ↳ sending: " + sending_steers[i], cols - 2));
-        for (size_t i = 0; i < queued.size() && lines.size() < capacity; ++i)
-            lines.push_back(queue_preview("  " + std::to_string(i + 1) + ". " + queued[i].text, cols - 2));
+        for (size_t i = 0; i < sending_steers.size() && lines.size() < capacity; ++i) {
+            const size_t budget = max_cols > 13 ? max_cols - 13 : 1;
+            lines.push_back(std::string(c(kGray)) + "  ↳ sending: " + c(kLightGray) + queue_preview(sending_steers[i], budget) +
+                            c(kReset));
+        }
+        for (size_t i = 0; i < queued.size() && lines.size() < capacity; ++i) {
+            const std::string index_prefix = "  " + std::to_string(i + 1) + " ";
+            if (queued[i].is_hook()) {
+                constexpr const char* kHookTag = "[hook] ";
+                const std::string label =
+                    queued[i].text.rfind(kHookTag, 0) == 0 ? queued[i].text.substr(7) : queued[i].text;
+                const size_t used = index_prefix.size() + 7;
+                const size_t budget = max_cols > used ? max_cols - used : 1;
+                lines.push_back(std::string(c(kGray)) + index_prefix + c(kCyan) + "[hook]" + c(kReset) + " " + c(kLightGray) +
+                                queue_preview(label, budget) + c(kReset));
+            } else {
+                const size_t budget = max_cols > index_prefix.size() ? max_cols - index_prefix.size() : 1;
+                lines.push_back(std::string(c(kGray)) + index_prefix + c(kLightGray) + queue_preview(queued[i].text, budget) +
+                                c(kReset));
+            }
+        }
         if (queued.size() + 1 > capacity && capacity > 2)
-            lines.back() = queue_preview("  ↓ " + std::to_string(queued.size() - capacity + 2) + " more", cols - 2);
+            lines.back() = std::string(c(kGray)) +
+                           queue_preview("  ↓ " + std::to_string(queued.size() - capacity + 2) + " more", max_cols) + c(kReset);
         return lines;
     };
     auto prepare_body = [&](size_t width) {
@@ -626,28 +652,43 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
         const size_t input_start = draft_row >= input_capacity ? draft_row - input_capacity + 1 : 0;
         const size_t input_count = std::min(input_capacity, input.size() - input_start);
         std::vector<std::string> footer{""};
-        for (const auto& line : queue_lines())
-            footer.push_back(std::string(c(kGray)) + line + c(kReset));
+        const auto queued_rows = queue_lines();
+        for (const auto& line : queued_rows)
+            footer.push_back(line);
+        if (!prompt_header().empty()) {
+            if (!queued_rows.empty())
+                footer.push_back("");
+            footer.push_back(prompt_header());
+        }
+        static const char* kSpinnerFrames[] = {"|", "/", "-", "\\"};
         std::string thinking_row;
-        if (frame >= 0) {
-            static const char* frames[] = {"✵", "✴", "✸", "✹", "✸", "✴"};
-            const auto animation = std::string(frames[frame % 6]) + " " + thinking_label + std::string(frame / 2 % 3 + 1, '.');
+        if (frame >= 0 && !pending_tool) {
+            const auto animation = std::string(kSpinnerFrames[frame % 4]) + " " + thinking_label + std::string(frame / 4 % 3 + 1, '.');
             thinking_row = preparing_tool.empty() ? std::string(c(kBlue)) + animation + c(kReset)
                                                   : std::string(c(kBlue)) + "[tool] " + c(kWhite) + preparing_tool + "(" + c(kBlue) +
                                                         animation + c(kWhite) + ")" + c(kReset);
         }
         // Always leave space for the input, even in a very short terminal.
         const size_t footer_capacity = size_t(height) - input_count;
-        if (footer.size() > footer_capacity)
-            footer.resize(footer_capacity);
+        if (footer.size() > footer_capacity) {
+            if (!prompt_header().empty() && footer_capacity > 0) {
+                footer.resize(footer_capacity - 1);
+                footer.push_back(prompt_header());
+            } else {
+                footer.resize(footer_capacity);
+            }
+        }
         const size_t available = size_t(height) - footer.size() - input_count;
         const size_t transcript_rows = prepare_body(width);
         std::vector<std::string> transient;
         if (pending_tool) {
             LiveDocument header;
-            const std::string status = cancel_requested ? "Cancelling"
-                                       : tool_waiting   ? "Awaiting permission"
-                                                        : running_tool_status(pending_tool->name, pending_tool->args, tool_seconds);
+            const std::string base_status = cancel_requested ? "Cancelling"
+                                            : tool_waiting   ? "Awaiting permission"
+                                                             : running_tool_status(pending_tool->name, pending_tool->args, tool_seconds);
+            const std::string status = (!cancel_requested && !tool_waiting && frame >= 0)
+                                           ? std::string(kSpinnerFrames[frame % 4]) + " " + base_status
+                                           : base_status;
             header.feed(capture_output([&] {
                 render_tool_call_pending(pending_tool->name, pending_tool->args, status);
             }));
@@ -857,7 +898,7 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
         tool_seconds = running_seconds;
         tool_waiting = approval.has_value();
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - thinking_since).count();
-        const int frame = !approval && thinking && elapsed >= 150 ? int(elapsed / 300) : -1;
+        const int frame = !approval && (thinking || pending_tool) && elapsed >= 150 ? int(elapsed / 150) : -1;
         const auto previews = queue_lines();
         if (frame != spinner_frame || previews != previous_queue)
             dirty = true;
@@ -1174,8 +1215,11 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
         commit(std::string(c(kGray)) + "[Stopped - partial response saved]" + c(kReset) + "\r\n");
     // The idle composer already has its separation row, matching the existing
     // app contract; queued turns add their own separation before the user echo.
-    if (!detached && queued.empty())
+    if (!detached && queued.empty()) {
         commit("\r\n");
+        if (!persistent_screen && !prompt_header().empty())
+            commit(prompt_header() + "\r\n");
+    }
     if (!detached && queued.empty() && !persistent_screen) {
         linenoiseSetOutputCallback(nullptr);
         editor.cols = dimensions().first;

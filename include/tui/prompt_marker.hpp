@@ -36,10 +36,62 @@ inline const char* prompt_color() {
 // "> " for linenoise and redraws; colored only when colors are enabled.
 // Default mode keeps the plain marker, exactly as before.
 inline std::string remote_prompt;
+inline std::string prompt_header_line;
+
+inline std::string sanitize_prompt_field(std::string value) {
+    for (auto& ch : value)
+        if (static_cast<unsigned char>(ch) < 32 || ch == 127)
+            ch = '?';
+    return value;
+}
+
+inline std::string shorten_local_home(const std::string& path) {
+    const char* home = std::getenv("HOME");
+    if (!home || !*home)
+        return path;
+    const std::string prefix(home);
+    if (path == prefix)
+        return "~";
+    if (path.size() > prefix.size() && path.rfind(prefix, 0) == 0 && path[prefix.size()] == '/')
+        return "~" + path.substr(prefix.size());
+    return path;
+}
+
+inline void set_prompt_header(const std::string& remote, const std::string& cwd, const std::string& agent,
+                              const std::string& model_title, const std::string& effort) {
+    const std::string clean_cwd = sanitize_prompt_field(cwd);
+    const std::string clean_remote = sanitize_prompt_field(remote);
+    remote_prompt = clean_remote.empty() ? "" : clean_remote + ":" + clean_cwd;
+    const std::string display_cwd = clean_remote.empty() ? shorten_local_home(clean_cwd) : clean_cwd;
+    std::string line;
+    if (!clean_remote.empty())
+        line += std::string(c(kBlue)) + clean_remote + ":" + c(kGray) + display_cwd;
+    else if (!display_cwd.empty())
+        line += std::string(c(kBlue)) + display_cwd;
+    auto append_meta = [&](const std::string& value, const char* color = kGray) {
+        if (value.empty())
+            return;
+        if (!line.empty())
+            line += std::string(c(kGray)) + " · ";
+        line += std::string(c(color)) + value;
+    };
+    if (!agent.empty() && agent != "default" && agent != "Default")
+        append_meta(agent, kLightGray);
+    append_meta(model_title, kGray);
+    append_meta(effort, kGray);
+    if (!line.empty())
+        line += c(kReset);
+    prompt_header_line = std::move(line);
+}
+
+inline const std::string& prompt_header() {
+    return prompt_header_line;
+}
+
 inline std::string prompt_marker() {
     if (!color_ok() || g_prompt_mode.load(std::memory_order_relaxed) == PromptMode::Default)
-        return remote_prompt + "> ";
-    return remote_prompt + std::string(prompt_color()) + "> " + kReset;
+        return "> ";
+    return std::string(prompt_color()) + "> " + kReset;
 }
 
 } // namespace tui
