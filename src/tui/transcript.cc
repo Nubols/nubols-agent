@@ -550,30 +550,7 @@ void render_tool_call_pending(const std::string& name, const json& args, const s
         const char* status_color = status == "Awaiting permission" ? kWarn
                                    : status == "Cancelling"        ? kStop
                                                                    : kBlue;
-        std::cout << c(kGray) << " · " << c(status_color);
-        size_t timer_pos = std::string::npos;
-        if (status_color == kBlue && status.size() >= 3 && status.back() == 's') {
-            size_t pos = status.size();
-            while (pos > 0) {
-                const char unit = status[pos - 1];
-                if (unit != 's' && unit != 'm' && unit != 'h')
-                    break;
-                size_t digits = pos - 1;
-                while (digits > 0 && std::isdigit(static_cast<unsigned char>(status[digits - 1])))
-                    --digits;
-                if (digits == pos - 1 || digits == 0 || status[digits - 1] != ' ')
-                    break;
-                timer_pos = digits - 1;
-                pos = digits - 1;
-                if (unit == 'h')
-                    break;
-            }
-        }
-        if (timer_pos != std::string::npos)
-            std::cout << status.substr(0, timer_pos + 1) << c(kHeading) << status.substr(timer_pos + 1);
-        else
-            std::cout << status;
-        std::cout << c(kReset);
+        std::cout << c(kGray) << " · " << c(status_color) << status << c(kReset);
     }
     std::cout << std::flush;
 }

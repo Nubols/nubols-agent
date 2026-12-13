@@ -1267,7 +1267,7 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
                         }
                         if (!copied.empty()) {
                             write_screen("\033]52;c;" + base64_encode(copied) + "\033\\");
-                            input_hint = "Copied to clipboard";
+                            input_hint = "[Copied to clipboard]";
                             hint_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
                         }
                     }
