@@ -18,8 +18,9 @@ const Strings menus = {
     "Provider sign-in  /auth", "Tool approval",       "Cloud sign-in",          "Continue  --continue",
     "Terminals  /terminals",   "Agents  /agents",     "Commands  /help",        "Prompt colors",
     "Context  /context",       "Usage  /usage",       "Hooks  /hooks",          "Live turn & queue",
+    "New chat  /new",
 };
-const std::string shortcuts = "1234567890abcdefghij";
+const std::string shortcuts = "1234567890abcdefghijk";
 const Strings runtimes = {"Local", "Cloud", "Production"};
 const Strings efforts = {"Low", "Medium", "High", "XHigh", "Max"};
 const Strings effort_help = {
@@ -168,6 +169,8 @@ struct Gallery {
     int effort_cursor = 1;
     int selected_agent = 0;
     int selected_security = 0;
+    int new_chat_rt = -1;
+    std::string new_chat_dir;
     std::vector<int> effort = std::vector<int>(models.size(), 1);
     bool project = false, running = true, hooks = true, auth_confirm = false, add_conn = false;
     bool connected[4] = {true, true, true, false};
@@ -602,6 +605,26 @@ struct Gallery {
             lines.push_back({{"  > ", c(kPrompt)}, {"check if any tests failed after the merge", c(kUser)}});
             break;
         }
+        case 'k': {
+            if (new_chat_rt < 0) {
+                lines.push_back({{"New chat · ", c(kGray)}, {"Select runtime", c(kWhite)}});
+                hints = "Enter select · Esc cancel";
+                add(runtimes);
+                for (size_t i = 0; i < rows.size(); ++i) {
+                    rows[i].suffix = pad_right(rows[i].title, 18);
+                    rows[i].status = int(i) == active ? "Current" : "Connected";
+                    rows[i].status_color = c(int(i) == active ? kWarn : kSuccess);
+                }
+            } else {
+                lines.push_back({{"New chat · ", c(kGray)}, {runtimes[new_chat_rt], c(kWhite)}});
+                const Strings defaults = {"~/nubols-agent", "/home/nebula/workspace", "/srv/app"};
+                lines.push_back({{"Directory: ", c(kGray)},
+                                 {new_chat_dir.empty() ? defaults[new_chat_rt] + " (default)" : new_chat_dir + "▏",
+                                  c(new_chat_dir.empty() ? kGray : kWhite)}});
+                hints = "Type path · Enter create · Esc back";
+            }
+            break;
+        }
         }
         matches = filter_rows(rows, query());
         if (searchable())
@@ -749,7 +772,13 @@ struct Gallery {
         const auto key = decode_key(STDIN_FILENO, ch);
         if (key == Key::Cancel)
             return false;
-        if (ch == 'q' || ch == 'Q' || key == Key::Escape) {
+        if (key == Key::Escape || ((ch == 'q' || ch == 'Q') && !(menu == 'k' && new_chat_rt >= 0) && !searchable())) {
+            if (menu == 'k' && new_chat_rt >= 0) {
+                new_chat_rt = -1;
+                new_chat_dir.clear();
+                reset();
+                return true;
+            }
             if (menu == '4' && add_conn) {
                 add_conn = false;
                 reset();
@@ -828,7 +857,26 @@ struct Gallery {
             menu = '4';
             active = 1;
             selected = 1;
-            note = "Connected to Nubols Cloud";
+            note = "Cloud connected, Open a new chat on this runtime with /new or switch to a chat with /chats";
+            return true;
+        }
+        if (menu == 'k' && new_chat_rt >= 0) {
+            if (key == Key::Enter) {
+                const Strings defaults = {"~/nubols-agent", "/home/nebula/workspace", "/srv/app"};
+                const std::string dir = new_chat_dir.empty() ? defaults[new_chat_rt] : new_chat_dir;
+                active = new_chat_rt;
+                note = "Chat new · " + runtimes[new_chat_rt] + " · " + dir;
+                new_chat_rt = -1;
+                new_chat_dir.clear();
+                reset();
+            } else if (ch == 8 || ch == 127) {
+                if (!new_chat_dir.empty())
+                    new_chat_dir.pop_back();
+            } else if (ch == 21) {
+                new_chat_dir.clear();
+            } else if (ch >= 32 && new_chat_dir.size() < 256) {
+                new_chat_dir += char(ch);
+            }
             return true;
         }
         if (!count)
@@ -914,6 +962,10 @@ struct Gallery {
             note = "Agent " + agent_names[i];
         } else if (menu == 'i' && (key == Key::Enter || key == Key::Toggle)) {
             hook_enabled[i] = !hook_enabled[i];
+        } else if (menu == 'k' && key == Key::Enter) {
+            new_chat_rt = i;
+            new_chat_dir.clear();
+            reset();
         } else if (key == Key::Enter) {
             note = rows[i].title;
         }

@@ -75,6 +75,20 @@ static int run_cli(int argc, char** argv) {
     }
 
     try {
+        if (!cli.runtime_target.empty() && cli.runtime_target != "local") {
+            std::vector<std::string> storage = {"nubols", "connect", cli.runtime_target};
+            if (!cli.workspace_root.empty()) {
+                storage.push_back("--workspace");
+                storage.push_back(cli.workspace_root);
+            }
+            if (cli.continue_chat)
+                storage.push_back("--continue");
+            std::vector<char*> cargs;
+            cargs.reserve(storage.size());
+            for (auto& s : storage)
+                cargs.push_back(s.data());
+            return connect_terminal(static_cast<int>(cargs.size()), cargs.data());
+        }
         return local_terminal(cli);
     } catch (const std::exception& error) {
         std::cerr << "nubols: " << error.what() << "\n";

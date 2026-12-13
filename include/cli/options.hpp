@@ -25,6 +25,7 @@ struct CliOptions {
     bool doctor = false;
 
     std::string agent_name;
+    std::string runtime_target;
     std::string workspace_root;
     std::string nebula_dir;
     std::string error;

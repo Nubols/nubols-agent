@@ -753,14 +753,88 @@ void register_builtin_commands() {
     register_command({"rules", "Inspect active rules and their sources", [](ChatView& view, const std::string&) {
                           return run_session_command("/rules", view);
                       }});
-    register_command({"new", "Start a new chat (current chat is saved)", [](ChatView& view, const std::string&) {
-                          view.clear();
-                          const std::string chat = tui::new_unsaved_chat();
-                          tui::show_chat(chat);
-                          print_banner();
-                          print_session_info(tui::chat_info(chat, "none"));
-                          return CommandResult::Continue;
-                      }});
+    register_command(
+        {"new", "Start a new chat: /new [runtime] [cwd]", [](ChatView& view, const std::string& args) {
+             std::string target_rt = tui::active;
+             std::string target_cwd;
+             auto trim = [](std::string s) {
+                 while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front())))
+                     s.erase(0, 1);
+                 while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back())))
+                     s.pop_back();
+                 return s;
+             };
+             const std::string clean_args = trim(args);
+             if (!clean_args.empty()) {
+                 std::istringstream in(clean_args);
+                 std::string first;
+                 in >> first;
+                 std::string rest;
+                 std::getline(in, rest);
+                 rest = trim(rest);
+                 if (tui::runtime_connections.count(first)) {
+                     target_rt = first;
+                     target_cwd = rest;
+                 } else {
+                     target_cwd = clean_args;
+                 }
+             } else if (tui::runtime_connections.size() > 1 && isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)) {
+                 std::vector<std::string> runtime_ids;
+                 if (tui::runtime_connections.count("local"))
+                     runtime_ids.push_back("local");
+                 for (const auto& [id, _] : tui::runtime_connections) {
+                     if (id != "local")
+                         runtime_ids.push_back(id);
+                 }
+                 std::vector<tui::LiveSelectRow> rows;
+                 for (const auto& id : runtime_ids) {
+                     tui::LiveSelectRow row;
+                     row.title = runtime_display_name(id);
+                     row.suffix = std::string(18 > row.title.size() ? 18 - row.title.size() : 2, ' ');
+                     if (id == tui::active) {
+                         row.status = "Current";
+                         row.status_color = tui::c(tui::kWarn);
+                     } else {
+                         row.status = "Connected";
+                         row.status_color = tui::c(tui::kSuccess);
+                     }
+                     rows.push_back(std::move(row));
+                 }
+                 const int picked =
+                     tui::select_rows("New chat · Select runtime", rows, false, {}, nullptr, {}, "Enter select · Esc cancel");
+                 if (picked < 0) {
+                     tui::print_status("Chat", "cancelled", "", tui::kGray);
+                     return CommandResult::Continue;
+                 }
+                 target_rt = runtime_ids[static_cast<size_t>(picked)];
+                 char* raw = linenoise("Directory (Enter for default): ");
+                 if (!raw) {
+                     tui::print_status("Chat", "cancelled", "", tui::kGray);
+                     return CommandResult::Continue;
+                 }
+                 target_cwd = trim(std::string(raw));
+                 linenoiseFree(raw);
+             }
+             if (target_rt != tui::active) {
+                 tui::next_connection = target_rt;
+                 tui::new_chat_on_switch = true;
+                 tui::new_chat_cwd = target_cwd;
+                 tui::print_status("Chat", "new", runtime_display_name(target_rt));
+                 return CommandResult::Exit;
+             }
+             view.clear();
+             const std::string chat = tui::new_unsaved_chat();
+             tui::show_chat(chat);
+             if (!target_cwd.empty()) {
+                 try {
+                     tui::runtime().post(route({"chat", chat, "command"}), {{"line", "/cwd " + target_cwd}});
+                 } catch (const std::exception& e) {
+                     std::cout << "Could not set directory: " << e.what() << "\n";
+                 }
+             }
+             tui::print_status("Chat", "new", target_cwd.empty() ? runtime_display_name(target_rt) : target_cwd);
+             return CommandResult::Continue;
+         }});
 
     register_command({"fork", "Fork the current chat through its latest assistant message", [](ChatView& view, const std::string&) {
                           const auto current = open_chat();

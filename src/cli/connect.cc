@@ -285,7 +285,8 @@ Endpoint cloud_login() {
             break;
         if (tty)
             std::cout << "\r\033[2K";
-        std::cout << gray << "Cloud " << white << workspace << gray << " · connected" << reset << "\n";
+        std::cout << white << "Cloud" << gray << " connected, Open a new chat on this runtime with " << white << "/new" << gray
+                  << " or switch to a chat with " << white << "/chats" << reset << "\n";
         return {"", "", 0, token, origin + "/api/workspaces/" + workspace + "/runtime"};
     }
     if (tty)
@@ -364,7 +365,7 @@ int Terminal::open_remote(int argc, char** argv) {
         std::string arg = argv[i];
         if (arg == "--continue")
             resume = true;
-        else if (arg == "--workspace" && i + 1 < argc)
+        else if ((arg == "--workspace" || arg == "--cwd") && i + 1 < argc)
             entry.workspace = argv[++i];
         else if (arg == "--name" && !saved && i + 1 < argc)
             entry.name = argv[++i];
@@ -372,14 +373,14 @@ int Terminal::open_remote(int argc, char** argv) {
             throw std::runtime_error("Invalid connect options. Use --name NAME, --continue or --workspace PATH for SSH.");
     }
     if (entry.address == "cloud" && !saved && isatty(STDIN_FILENO)) {
-        if (!entry.workspace.empty() || !entry.name.empty())
-            throw std::runtime_error("Usage: nubols connect cloud [--continue]");
+        if (!entry.name.empty())
+            throw std::runtime_error("Usage: nubols connect cloud [--continue] [--workspace path]");
         auto endpoint = cloud_login();
         check_endpoint(endpoint);
         tui::active = "cloud";
         tui::connect_runtime(std::move(endpoint));
         tui::runtime_connections.at(tui::active).address = "cloud";
-        start = {"", "", resume, "", "cloud"};
+        start = {"", "", resume, "", "cloud", true, !entry.workspace.empty(), entry.workspace};
         return 0;
     }
     const auto& target = entry.address;
@@ -453,6 +454,8 @@ int Terminal::run() {
         auto workspace = std::exchange(tui::next_connection_workspace, {});
         auto name = std::exchange(tui::next_connection_name, {});
         const bool keep = std::exchange(tui::keep_active, false);
+        const bool force_new = std::exchange(tui::new_chat_on_switch, false);
+        auto new_cwd = std::exchange(tui::new_chat_cwd, {});
         const auto previous = tui::active;
         start = {};
         try {
@@ -487,6 +490,12 @@ int Terminal::run() {
         }
         auto& current = tui::runtime_connections.at(tui::active);
         start.remote = current.address;
+        start.show_banner = false;
+        start.force_new_chat = force_new;
+        if (!new_cwd.empty())
+            start.initial_cwd = std::move(new_cwd);
+        if (force_new)
+            current.chat.clear();
         if (!tui::selected_chat.empty())
             current.chat = std::exchange(tui::selected_chat, {});
     }
