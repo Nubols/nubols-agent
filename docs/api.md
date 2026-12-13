@@ -793,7 +793,11 @@ running turn. `DELETE` on the same path takes back those no turn took.
 ### Models
 
 - `GET /frontend/models?chat=name` asks every provider that is set up and
-  returns `models`, default first, and `warnings`.
+  returns `models`, default first, and `warnings`. For a nonempty list,
+  `default_effort` and `current_effort` distinguish the global setting from
+  the active chat. The row with `current` matches the effective chat model.
+  `inherits_model` and `inherits_effort` indicate which chat settings follow
+  changes to the default.
 - `PUT /frontend/models/default` and `PUT /frontend/chats/:name/model` take
   `provider`, `url`, `model` and an optional `effort`. An empty model returns a
   chat to the default.

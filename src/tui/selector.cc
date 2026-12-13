@@ -227,10 +227,14 @@ struct LiveRenderFrame {
 };
 
 static LiveRenderFrame render_live_rows(const std::string& prompt, const std::vector<LiveSelectRow>& rows, int selected,
-                                        int erase_lines, int previous_begin) {
+                                        int erase_lines, int previous_begin, const LiveSummary& summary = {}) {
     const int cols = std::max(terminal_cols() - 1, 1);
     const int widget_budget = std::max(terminal_rows() - 1, 1);
-    const auto prompt_lines = split_lines(prompt);
+    auto prompt_lines = split_lines(prompt);
+    // Keep the search field visible when the terminal is short.
+    const bool show_summary = !summary.empty() && !prompt_lines.empty() && widget_budget >= 9;
+    if (show_summary)
+        prompt_lines.insert(prompt_lines.begin() + 1, std::string{});
     const int prompt_rows = widget_budget >= 2 ? std::min(static_cast<int>(prompt_lines.size()), std::max(1, widget_budget / 3)) : 0;
     const int capacity_without_footer = std::max(widget_budget - prompt_rows, 1);
     const bool show_footer = static_cast<int>(rows.size()) > capacity_without_footer && capacity_without_footer >= 2;
@@ -243,7 +247,15 @@ static LiveRenderFrame render_live_rows(const std::string& prompt, const std::ve
     if (erase_lines > 0)
         out << "\033[" << erase_lines << "A";
     for (int i = 0; i < prompt_rows; ++i) {
-        out << "\033[2K\r" << c(kGray) << truncate_to_width(prompt_lines[i], cols) << c(kReset) << "\n";
+        out << "\033[2K\r";
+        if (show_summary && i == 1) {
+            std::vector<StyledTextSegment> segments;
+            for (const auto& [text, color] : summary)
+                segments.push_back({text, color});
+            render_styled_line(segments, cols, out);
+        } else
+            out << c(kGray) << truncate_to_width(prompt_lines[i], cols) << c(kReset);
+        out << "\n";
         ++frame.lines;
     }
 
@@ -677,7 +689,9 @@ LiveSelectResult live_select_rows(const std::string& prompt, const std::function
     matches = filter(rows);
     int selected = matches.empty() ? -1 : matches[static_cast<size_t>(std::clamp(initial_selected, 0, (int)matches.size() - 1))];
     auto visible = visible_rows(rows);
-    LiveRenderFrame rendered = render_live_rows(frame_prompt(), visible, std::max(position(selected), matches.empty() ? -1 : 0), 0, 0);
+    auto summary = search.summary ? search.summary() : LiveSummary{};
+    LiveRenderFrame rendered =
+        render_live_rows(frame_prompt(), visible, std::max(position(selected), matches.empty() ? -1 : 0), 0, 0, summary);
     int width = terminal_cols(), height = terminal_rows();
 
     while (true) {
@@ -766,10 +780,12 @@ LiveSelectResult live_select_rows(const std::string& prompt, const std::function
         }
         const int next_selected = next_position < 0 ? -1 : matches[static_cast<size_t>(next_position)];
         auto next_visible = visible_rows(rows);
-        if (reset || next_selected != selected || !same_rows(visible, next_visible) || width != terminal_cols() ||
-            height != terminal_rows()) {
-            rendered =
-                render_live_rows(frame_prompt(), next_visible, next_position, rendered.lines, reset ? 0 : rendered.viewport.begin);
+        const auto next_summary = search.summary ? search.summary() : LiveSummary{};
+        if (reset || summary != next_summary || next_selected != selected || !same_rows(visible, next_visible) ||
+            width != terminal_cols() || height != terminal_rows()) {
+            summary = next_summary;
+            rendered = render_live_rows(frame_prompt(), next_visible, next_position, rendered.lines,
+                                        reset ? 0 : rendered.viewport.begin, summary);
             width = terminal_cols();
             height = terminal_rows();
         }

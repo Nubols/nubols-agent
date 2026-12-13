@@ -46,6 +46,8 @@ with tempfile.TemporaryDirectory(prefix='nubols-startup-') as directory:
             # Do not answer terminal queries or send a key before this assertion.
             wait(lambda: b'\x1b[0K> ' in output)
             assert b'\x1b[6n' not in output
+            header = '\x1b[38;5;244mModel \x1b[97mMock-Model\x1b[38;5;244m  ·  Effort \x1b[97mMedium\x1b[0m'
+            assert header.encode() in output, output[:1500]
             wait(lambda: b'cannot watch' in output and b'webhook hooks are inactive' in output)
             wait(lambda: output.endswith(b'\x1b[2C'))
             assert b'\x1b[0K> ' in output[output.rfind(b'cannot watch'):], 'startup diagnostics restore the composer'
