@@ -1,0 +1,65 @@
+# Runtimes and Connections
+
+Nubols separates the **terminal frontend** (the TUI you type in) from the **runtime** (the process that owns files, tools, chats, and provider connections). One TUI session can stay connected to your local machine, Nubols Cloud, SSH servers, and HTTPS runtimes at the same time.
+
+## Launch Modes
+
+| Command | Behavior |
+|---|---|
+| `nubols` | Starts the TUI with a local runtime and automatically reconnects any saved Cloud connection. |
+| `nubols --client` | Starts the TUI **without** spawning a local runtime. Reconnects a saved Cloud session if available, or opens the **No runtime connected** setup menu. |
+| `nubols --runtime <target> [--cwd <path>]` | Starts directly on a specific runtime (`local`, `cloud`, `user@server`, `https://host`, or a saved connection name) in `<path>`. |
+| `nubols connect <target> [--cwd <path>] [--name <name>]` | Connects to `cloud`, `user@server`, `https://host`, or a saved connection name and remembers it. |
+| `nubols connections [list\|rename old new\|remove name]` | Lists, renames, or removes saved connections. |
+| `nubols --serve` | Runs a headless HTTP runtime without the TUI (for servers or containers). |
+| `nubols --batch "<request>"` | Runs a single non-interactive task and exits. |
+| `nubols doctor` | Runs local installation, provider, sandbox, and catalog checks and exits. |
+
+## Connecting to Runtimes
+
+### Nubols Cloud
+
+```bash
+nubols connect cloud
+```
+
+Or open `/connect` inside the TUI and choose **Nubols Cloud** (or **+ Add connection → Nubols Cloud**). Approve the device code in your browser once; Nubols saves the device token in `~/.config/nubols/cloud.json` (mode `0600`) and reconnects automatically on future launches until you disconnect it.
+
+### SSH
+
+Requires `nubols` installed on the remote host (in `PATH`, `~/.local/bin`, or `~/.nubols/bin`):
+
+```bash
+nubols connect user@server --cwd /path/to/project --name prod
+```
+
+Nubols opens an SSH tunnel (`ControlMaster`) and starts `nubols --ssh-runtime` over stdio without exposing a port.
+
+### HTTPS (including Docker containers)
+
+Run `nubols --serve` on the remote host or container behind TLS (for example Caddy, nginx, Tailscale Serve, or Cloudflare Tunnel), then connect:
+
+```bash
+nubols connect https://runtime.example.com --name devbox
+```
+
+You will be prompted for the runtime token (masked, never written to command history).
+
+## Working with Multiple Runtimes in the TUI
+
+- **`/connect`**: Manage connections without leaving your current chat.
+  - `Ctrl+D` toggles a runtime between **Connected** and **Offline** in place (including disconnecting `Local` when you only want remote runtimes).
+  - If you disconnect the last active runtime, exiting `/connect` opens the **No runtime connected** setup menu.
+  - `+ Add connection` opens an interactive menu for Cloud, SSH, or HTTPS.
+- **`/chats`**: Press `←` / `→` to switch between connected runtimes (`Runtime Local (1/2)`, `Runtime Cloud (2/2)`), and `Enter` to open any chat on that runtime.
+- **`/new`**: With multiple runtimes connected, `/new` lets you pick a runtime and confirm or edit the working directory (`Directory (Enter to confirm): <default>`). You can also run `/new <runtime> [cwd]` directly.
+- **`/usage`**: Press `←` / `→` to compare usage across connected runtimes.
+- **Prompt header**: Remote chats display `<Runtime> <cwd> · <Model> · <Effort>` (for example `Cloud /home/nebula/workspace · Claude Haiku 5.5 · Low`).
+
+## Client State vs Runtime State
+
+- **`~/.config/nubols/`** — Machine-local **client** state:
+  - `connections/<name>.json` (`0600`): saved SSH and HTTPS targets.
+  - `cloud.json` (`0600`): saved Cloud device session and auto-connect preference.
+- **`~/.nubols/`** — **Runtime** state (overridable with `--nubols-dir`):
+  - Chats, agent profiles, skills, rules, MCP config, provider credentials, and global `/config` defaults.

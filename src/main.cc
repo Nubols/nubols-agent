@@ -89,6 +89,8 @@ static int run_cli(int argc, char** argv) {
                 cargs.push_back(s.data());
             return connect_terminal(static_cast<int>(cargs.size()), cargs.data());
         }
+        if (cli.client_mode)
+            return client_terminal(cli);
         return local_terminal(cli);
     } catch (const std::exception& error) {
         std::cerr << "nubols: " << error.what() << "\n";

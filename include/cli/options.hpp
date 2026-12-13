@@ -9,6 +9,7 @@ struct CliOptions {
     BatchOutputFormat batch_output = BatchOutputFormat::Text;
     bool batch_output_set = false;
     bool server_mode = false;
+    bool client_mode = false;
     bool batch_mode = false;
     bool auto_approve = false;
     int batch_timeout = 1800;

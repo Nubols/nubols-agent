@@ -1293,12 +1293,12 @@ void register_builtin_commands() {
                                      break;
                                  }
                              }
-                             if (fallback.empty()) {
-                                 footer_note = "Connect another runtime before disconnecting the last active one.";
-                                 continue;
-                             }
                              changed_any = true;
-                             if (id == tui::active) {
+                             if (fallback.empty()) {
+                                 pending_drop = id;
+                                 pending_next = "__none__";
+                                 footer_note = "Disconnected " + rows.at(index).title + " · press Esc to choose a runtime.";
+                             } else if (id == tui::active) {
                                  pending_drop = id;
                                  pending_next = fallback;
                                  footer_note = "Disconnected " + rows.at(index).title + " · switching to " + runtime_display_name(fallback) +
@@ -1359,7 +1359,10 @@ void register_builtin_commands() {
                      tui::disconnect = pending_drop;
                      tui::next_connection = pending_next;
                      tui::print_status("Runtime", runtime_display_name(pending_drop),
-                                       "disconnected · switching to " + runtime_display_name(pending_next), tui::kWarn);
+                                       pending_next == "__none__"
+                                           ? "disconnected"
+                                           : "disconnected · switching to " + runtime_display_name(pending_next),
+                                       tui::kWarn);
                      return CommandResult::Exit;
                  }
                  if (!changed_any)
