@@ -140,7 +140,9 @@ std::unique_ptr<Subprocess> Subprocess::spawn(const SubprocessOptions& options, 
         if (options.own_process_tree)
             setpgid(0, 0);
         if (!options.cwd.empty() && chdir(options.cwd.c_str()) != 0)
-            _exit(127);
+            _exit(126);
+        if (options.apply_sandbox && !options.apply_sandbox(nullptr))
+            _exit(126);
         for (const auto& name : options.unset_env)
             unsetenv(name.c_str());
         for (const auto& [k, v] : options.env)

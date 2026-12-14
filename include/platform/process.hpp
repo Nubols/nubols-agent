@@ -64,4 +64,7 @@ enum class OwnerLinkEvent { Goodbye, Died, Interrupted };
 bool write_owner_message(int owner, const std::string& data);
 OwnerLinkEvent wait_for_owner(int owner, const std::atomic<bool>& stop);
 
+// Open a URL in the user's default browser (non-blocking, best-effort).
+bool open_url(const std::string& url);
+
 } // namespace nebula::platform

@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
 #include <system_error>
@@ -254,6 +255,18 @@ RegularReadResult read_regular_file(const fs::path& path, std::size_t max_bytes,
     }
     close(fd);
     return RegularReadResult::Ok;
+}
+
+bool create_private_socket_dir(std::string& dir_out) {
+    std::string tmpl = "/tmp/nubols-XXXXXX";
+    if (!mkdtemp(tmpl.data()))
+        return false;
+    dir_out = std::move(tmpl);
+    return true;
+}
+
+int unix_socket_address_family() {
+    return AF_UNIX;
 }
 
 } // namespace nebula::platform

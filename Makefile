@@ -8,7 +8,7 @@ CFLAGS   = -I$(INC_DIR) $(OPT) -ffunction-sections -fdata-sections
 # Optional profiling targets are defined after the normal source/build rules.
 
 SRC_DIR = src
-OBJ_DIR = obj
+OBJ_DIR ?= obj
 INC_DIR = include
 
 # Default: dynamically link OS libcurl + OpenSSL (-lcurl -lcrypto -lz -lpthread).
@@ -16,11 +16,12 @@ INC_DIR = include
 # scripts/build-minimal-curl.sh):
 #   - CURL_PREFIX + MBEDTLS_PREFIX: static libcurl + static mbedTLS (no OpenSSL/libcurl runtime deps)
 #   - CURL_PREFIX only:             static libcurl + OS OpenSSL
+ZLIB_LIB = $(if $(wildcard $(CURL_PREFIX)/lib/libz.a),$(CURL_PREFIX)/lib/libz.a,-lz)
 ifdef CURL_PREFIX
     ifdef MBEDTLS_PREFIX
-        LIBS = $(CURL_PREFIX)/lib/libcurl.a $(MBEDTLS_PREFIX)/lib/libmbedtls.a $(MBEDTLS_PREFIX)/lib/libmbedx509.a $(MBEDTLS_PREFIX)/lib/libmbedcrypto.a -lz -lpthread
+        LIBS = $(CURL_PREFIX)/lib/libcurl.a $(MBEDTLS_PREFIX)/lib/libmbedtls.a $(MBEDTLS_PREFIX)/lib/libmbedx509.a $(MBEDTLS_PREFIX)/lib/libmbedcrypto.a $(ZLIB_LIB) -lpthread
     else
-        LIBS = $(CURL_PREFIX)/lib/libcurl.a -lssl -lcrypto -lz -lpthread
+        LIBS = $(CURL_PREFIX)/lib/libcurl.a -lssl -lcrypto $(ZLIB_LIB) -lpthread
     endif
 else
     LIBS = -lcurl -lcrypto -lz -lpthread
@@ -36,19 +37,29 @@ ifndef PLATFORM
     endif
 endif
 ifeq ($(PLATFORM),darwin)
+    EXE_EXT =
     LDFLAGS += -Wl,-dead_strip
-    PLATFORM_SRCS = $(wildcard $(SRC_DIR)/platform/darwin/*.cc) $(wildcard $(SRC_DIR)/platform/posix/*.cc) \
+    PLATFORM_SRCS = $(wildcard $(SRC_DIR)/platform/darwin/*.cc) \
+                    $(filter-out %/private_runtime.cc %/ssh_tunnel.cc,$(wildcard $(SRC_DIR)/platform/posix/*.cc)) \
+                    $(SRC_DIR)/runtime/execution/command_owner.cc \
                     $(SRC_DIR)/platform/portable/polling_file_watch.cc
+    NUBOLS_PLATFORM_SRCS = $(SRC_DIR)/platform/posix/private_runtime.cc $(SRC_DIR)/platform/posix/ssh_tunnel.cc
 else ifeq ($(PLATFORM),windows)
+    EXE_EXT = .exe
     CXXFLAGS += -D_WIN32_WINNT=0x0a00 -DCURL_STATICLIB
     LDFLAGS += -Wl,--gc-sections
-    LIBS += -lws2_32 -lbcrypt -lcrypt32
-    PLATFORM_SRCS = $(wildcard $(SRC_DIR)/platform/windows/*.cc) \
+    LIBS += -lws2_32 -lbcrypt -lcrypt32 -ladvapi32 -liphlpapi -luser32 -lshell32
+    PLATFORM_SRCS = $(filter-out %/private_runtime.cc %/ssh_tunnel.cc,$(wildcard $(SRC_DIR)/platform/windows/*.cc)) \
                     $(SRC_DIR)/platform/portable/polling_file_watch.cc
+    NUBOLS_PLATFORM_SRCS = $(SRC_DIR)/platform/windows/private_runtime.cc $(SRC_DIR)/platform/windows/ssh_tunnel.cc
 else
+    EXE_EXT =
     LDFLAGS += -Wl,--gc-sections
-    PLATFORM_SRCS = $(wildcard $(SRC_DIR)/platform/linux/*.cc) $(wildcard $(SRC_DIR)/platform/posix/*.cc) \
+    PLATFORM_SRCS = $(wildcard $(SRC_DIR)/platform/linux/*.cc) \
+                    $(filter-out %/private_runtime.cc %/ssh_tunnel.cc,$(wildcard $(SRC_DIR)/platform/posix/*.cc)) \
+                    $(SRC_DIR)/runtime/execution/command_owner.cc \
                     $(SRC_DIR)/platform/portable/polling_file_watch.cc
+    NUBOLS_PLATFORM_SRCS = $(SRC_DIR)/platform/posix/private_runtime.cc $(SRC_DIR)/platform/posix/ssh_tunnel.cc
 endif
 PLATFORM_OBJS = $(PLATFORM_SRCS:$(SRC_DIR)/%.cc=$(OBJ_DIR)/%.o)
 
@@ -116,7 +127,6 @@ CORE_SRCS = \
     $(SRC_DIR)/runtime/documentation.cc \
     $(SRC_DIR)/runtime/paths.cc \
     $(SRC_DIR)/runtime/execution/task_supervisor.cc \
-    $(SRC_DIR)/runtime/execution/command_owner.cc \
     $(SRC_DIR)/security/security_mode.cc \
     $(PLATFORM_SRCS) \
     $(SRC_DIR)/config/config.cc \
@@ -226,7 +236,7 @@ NUBOLS_SRCS = \
     $(SRC_DIR)/cli/doctor.cc \
     $(SRC_DIR)/cli/runtime_host.cc \
     $(SRC_DIR)/cli/connect.cc \
-    $(SRC_DIR)/cli/private_runtime.cc \
+    $(NUBOLS_PLATFORM_SRCS) \
     $(SRC_DIR)/client/callback_listener.cc \
     $(SRC_DIR)/cli/update.cc \
     $(SRC_DIR)/http/agent_request.cc \
@@ -259,17 +269,17 @@ C_OBJS       = $(C_SRCS:$(SRC_DIR)/%.c=$(OBJ_DIR)/%.o)
 
 ALL_OBJS = $(SHARED_OBJS) $(NUBOLS_OBJS) $(NEBULAD_OBJS)
 
-all: nubols nubolsd
+all: nubols$(EXE_EXT) nubolsd$(EXE_EXT)
 
 release:
 	$(MAKE) clean
 	$(MAKE) all OPT="-Os -flto=auto" LDFLAGS="$(LDFLAGS) -flto=auto"
-	strip nubols nubolsd
+	strip nubols$(EXE_EXT) nubolsd$(EXE_EXT)
 
-nubols: $(NUBOLS_OBJS) $(SHARED_OBJS)
+nubols$(EXE_EXT): $(NUBOLS_OBJS) $(SHARED_OBJS)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ $^ $(LIBS)
 
-nubolsd: $(NEBULAD_OBJS) $(SHARED_OBJS)
+nubolsd$(EXE_EXT): $(NEBULAD_OBJS) $(SHARED_OBJS)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ $^ $(LIBS)
 
 $(OBJ_DIR)/%.o: $(SRC_DIR)/%.cc

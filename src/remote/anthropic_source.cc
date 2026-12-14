@@ -1,4 +1,5 @@
 #include "remote/anthropic_source.hpp"
+#include "platform/tls.hpp"
 #include "remote/provider_headers.hpp"
 #include "remote/stream_transfer.hpp"
 
@@ -151,6 +152,7 @@ public:
         worker = std::thread([this, url = std::move(url), payload = std::move(payload), api_key = std::move(api_key), auth_type,
                               provider_headers = std::move(provider_headers)] {
             CURL* curl = curl_easy_init();
+            nebula::platform::configure_curl_tls(curl);
             if (!curl) {
                 std::lock_guard lock(mutex);
                 events.push(Event::error_event("curl: failed to initialize request", true));

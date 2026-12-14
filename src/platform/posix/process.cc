@@ -1,6 +1,7 @@
 #include "platform/process.hpp"
 
 #include <csignal>
+#include <cstdlib>
 #include <poll.h>
 #include <unistd.h>
 
@@ -48,6 +49,16 @@ OwnerLinkEvent wait_for_owner(int owner, const std::atomic<bool>& stop) {
         return OwnerLinkEvent::Died;
     }
     return OwnerLinkEvent::Interrupted;
+}
+
+bool open_url(const std::string& url) {
+#ifdef __APPLE__
+    const std::string cmd = "open '" + url + "' </dev/null >/dev/null 2>&1 &";
+#else
+    const std::string cmd =
+        "(xdg-open '" + url + "' || powershell.exe -NoProfile -Command \"Start-Process '" + url + "'\") </dev/null >/dev/null 2>&1 &";
+#endif
+    return std::system(cmd.c_str()) == 0;
 }
 
 } // namespace nebula::platform

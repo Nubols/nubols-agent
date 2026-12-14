@@ -1,5 +1,7 @@
 #include "tools/terminals.hpp"
+#include "platform/fs.hpp"
 #include "platform/process.hpp"
+#include "platform/pty.hpp"
 #include "runtime/execution/session_notices.hpp"
 #include "security/security_mode.hpp"
 #include "session/session.hpp"
@@ -8,18 +10,11 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <cerrno>
-#include <csignal>
 #include <cstdlib>
 #include <cstring>
-#include <fcntl.h>
 #include <filesystem>
-#include <poll.h>
+#include <fstream>
 #include <set>
-#include <sys/ioctl.h>
-#include <sys/wait.h>
-#include <termios.h>
-#include <unistd.h>
 
 namespace {
 
@@ -32,7 +27,6 @@ constexpr std::size_t kTextBytes = 4 * 1024 * 1024;
 constexpr std::size_t kMaximumLogBytes = 64 * 1024 * 1024;
 constexpr std::size_t kKeptFinished = 8;                  // finished terminals listed per chat
 constexpr auto kFinishedListed = std::chrono::minutes(5); // then they leave the list; logs stay
-constexpr auto kReaperDeadline = std::chrono::seconds(3);
 
 std::mutex registry_mutex;
 std::vector<std::shared_ptr<Terminal>> registry; // listed terminals
@@ -196,33 +190,6 @@ void prune_finished(const std::string& chat) {
     }
 }
 
-[[noreturn]] void exec_in_child(const TerminalSpec& spec, const char* shell_flags, const char* term) {
-    if (!spec.working_directory.empty() && chdir(spec.working_directory.c_str()) != 0) {
-        const std::string message = "cannot enter session directory: " + spec.working_directory + "\n";
-        (void)!write(STDERR_FILENO, message.data(), message.size());
-        _exit(126);
-    }
-    if (spec.security_mode == SecurityMode::Sandbox) {
-        std::string error;
-        const std::string root = spec.workspace_root.empty() ? spec.working_directory : spec.workspace_root;
-        if (root.empty() || !apply_workspace_sandbox(root, &error)) {
-            const std::string message = "sandbox setup failed: " + error + "\n";
-            (void)!write(STDERR_FILENO, message.data(), message.size());
-            _exit(126);
-        }
-    }
-    if (spec.one_shot)
-        execlp("env", "env", term, "COLORTERM=truecolor", "bash", "-lc", spec.command.c_str(), static_cast<char*>(nullptr));
-    // Nothing should stop to page output nobody is looking at. `env` sets
-    // these without allocating in this forked child.
-    if (spec.command.empty())
-        execlp("env", "env", "PAGER=cat", "GIT_PAGER=cat", term, "bash", "--login", "-i", static_cast<char*>(nullptr));
-    else
-        execlp("env", "env", "PAGER=cat", "GIT_PAGER=cat", term, "bash", shell_flags, spec.command.c_str(),
-               static_cast<char*>(nullptr));
-    _exit(127);
-}
-
 } // namespace
 
 // ── Full log ─────────────────────────────────────────────────────────────────
@@ -230,7 +197,7 @@ void prune_finished(const std::string& chat) {
 // The cleaned full output, kept beside the session so the agent can search
 // it. NUBOLS_COMMAND_LOGS=0 turns logs off.
 struct Terminal::Log {
-    int fd = -1;
+    std::ofstream stream;
     std::string path;
     std::size_t written = 0;
     bool full = false;
@@ -248,48 +215,49 @@ struct Terminal::Log {
         std::filesystem::create_directories(directory, error);
         if (error)
             return;
-        std::filesystem::permissions(directory, std::filesystem::perms::owner_all, error);
-        std::string pattern = (directory / "command-XXXXXX").string();
-        std::vector<char> name(pattern.begin(), pattern.end());
-        name.push_back('\0');
-        fd = mkstemp(name.data()); // created 0600
-        if (fd >= 0) {
-            fcntl(fd, F_SETFD, FD_CLOEXEC);
-            path = name.data();
+        nebula::platform::restrict_dir_permissions(directory);
+        static std::atomic<unsigned long> log_seq{0};
+        for (int attempt = 0; attempt < 16; ++attempt) {
+            const auto candidate = directory / ("command-" + std::to_string(nebula::platform::process_id()) + "-" +
+                                                std::to_string(++log_seq));
+            if (nebula::platform::create_new_file(candidate, "", 0, 0600)) {
+                stream.open(candidate, std::ios::binary | std::ios::app);
+                if (stream.is_open()) {
+                    path = candidate.string();
+                    return;
+                }
+                std::filesystem::remove(candidate, error);
+            }
         }
     }
     ~Log() {
-        if (fd >= 0)
-            close(fd);
+        if (stream.is_open())
+            stream.close();
     }
     void write_all(const char* data, std::size_t count) {
-        if (fd < 0 || full)
+        if (!stream.is_open() || full)
             return;
         if (written + count > kMaximumLogBytes) {
             count = kMaximumLogBytes - written;
             full = true;
         }
-        std::size_t offset = 0;
-        while (offset < count) {
-            const ssize_t result = ::write(fd, data + offset, count - offset);
-            if (result < 0 && errno == EINTR)
-                continue;
-            if (result <= 0)
-                break;
-            offset += static_cast<std::size_t>(result);
+        if (count > 0) {
+            stream.write(data, static_cast<std::streamsize>(count));
+            written += count;
         }
-        written += offset;
         if (full) {
             static constexpr char kNote[] = "\n[log stopped at 64 MiB]\n";
-            (void)!::write(fd, kNote, sizeof(kNote) - 1);
+            stream.write(kNote, sizeof(kNote) - 1);
         }
+        stream.flush();
     }
     void discard() {
-        if (fd >= 0)
-            close(fd);
-        fd = -1;
-        if (!path.empty())
-            unlink(path.c_str());
+        if (stream.is_open())
+            stream.close();
+        if (!path.empty()) {
+            std::error_code ignored;
+            std::filesystem::remove(path, ignored);
+        }
         path.clear();
     }
 };
@@ -324,8 +292,7 @@ Terminal::~Terminal() {
     stop();
     if (thread_.joinable())
         thread_.join();
-    if (master_ >= 0)
-        close(master_);
+    backend_.reset();
 }
 
 std::string Terminal::name() const {
@@ -561,41 +528,31 @@ json Terminal::read_new() {
 
 bool Terminal::program_in_foreground() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!interactive_ || !running_ || master_ < 0)
+    if (!interactive_ || !running_ || !backend_)
         return false;
-    // The shell leads the terminal's session; anything else in the
-    // foreground is a program it is running.
-    const pid_t foreground = tcgetpgrp(master_);
-    return foreground > 0 && foreground != child_;
+    return backend_->program_in_foreground();
 }
 
 bool Terminal::write_input(const std::string& bytes) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (!interactive_ || !running_ || master_ < 0)
-        return false;
-    std::size_t offset = 0;
-    while (offset < bytes.size()) {
-        const ssize_t written = ::write(master_, bytes.data() + offset, bytes.size() - offset);
-        if (written < 0 && (errno == EINTR || errno == EAGAIN)) {
-            pollfd ready{master_, POLLOUT, 0};
-            poll(&ready, 1, 100);
-            continue;
-        }
-        if (written <= 0)
+    nebula::platform::TerminalBackend* backend = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!interactive_ || !running_ || !backend_)
             return false;
-        offset += static_cast<std::size_t>(written);
+        backend = backend_.get();
     }
-    return true;
+    return backend->write_input(bytes);
 }
 
 void Terminal::resize(unsigned short rows, unsigned short columns) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (master_ < 0 || rows == 0 || columns == 0)
-        return;
-    winsize size{};
-    size.ws_row = rows;
-    size.ws_col = columns;
-    ioctl(master_, TIOCSWINSZ, &size);
+    nebula::platform::TerminalBackend* backend = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!backend_ || rows == 0 || columns == 0)
+            return;
+        backend = backend_.get();
+    }
+    backend->resize(rows, columns);
 }
 
 void Terminal::interrupt() {
@@ -656,110 +613,10 @@ std::string Terminal::head(bool* truncated) const {
     return head_.substr(0, kHeadBytes);
 }
 
-void Terminal::run_pty() {
-    std::array<char, 4096> buffer{};
-    int status = 0;
-    bool exited = false;
-    auto stop_sent = Clock::time_point{};
-    while (!exited) {
-        pollfd ready{master_, POLLIN, 0};
-        if (poll(&ready, 1, 50) > 0 && (ready.revents & (POLLIN | POLLHUP | POLLERR))) {
-            const ssize_t count = read(master_, buffer.data(), buffer.size());
-            if (count > 0)
-                on_bytes(buffer.data(), static_cast<std::size_t>(count));
-            else
-                std::this_thread::sleep_for(std::chrono::milliseconds(20)); // hung up, not yet reaped
-        }
-        const pid_t waited = waitpid(child_, &status, WNOHANG);
-        exited = waited == child_ || (waited < 0 && errno == ECHILD);
-        if (!exited && stop_requested_.load()) {
-            const auto now = Clock::now();
-            if (stop_sent == Clock::time_point{}) {
-                stop_sent = now;
-                kill(-child_, SIGHUP);
-                kill(-child_, SIGTERM);
-            } else if (now - stop_sent >= std::chrono::milliseconds(500)) {
-                kill(-child_, SIGKILL);
-            }
-        }
-    }
-    // Output written just before exiting.
-    for (int quiet = 0; quiet < 3;) {
-        pollfd ready{master_, POLLIN, 0};
-        if (poll(&ready, 1, 30) <= 0) {
-            ++quiet;
-            continue;
-        }
-        const ssize_t count = read(master_, buffer.data(), buffer.size());
-        if (count <= 0)
-            break;
-        on_bytes(buffer.data(), static_cast<std::size_t>(count));
-    }
-    kill(-child_, SIGHUP); // what the program left behind in its session
-    finished(WIFEXITED(status) ? WEXITSTATUS(status) : WIFSIGNALED(status) ? 128 + WTERMSIG(status) : -1);
-}
-
-void Terminal::run_command() {
-    std::array<char, 4096> buffer{};
-    auto drain = [&] {
-        for (int batches = 0; batches < 16; ++batches) {
-            const ssize_t count = read(pipe_, buffer.data(), buffer.size());
-            if (count > 0) {
-                on_bytes(buffer.data(), static_cast<std::size_t>(count));
-                continue;
-            }
-            if (count < 0 && errno == EINTR)
-                continue;
-            break;
-        }
-    };
-    auto termination_started = Clock::time_point{};
-    bool child_exited = false, owner_exited = false, stopped = false;
-    int status = 0;
-    while (true) {
-        drain();
-        if (!child_exited)
-            child_exited = command_owner_status(owner_, status);
-        if (!owner_exited) {
-            int owner_status = 0;
-            const auto waited = waitpid(owner_pid_, &owner_status, WNOHANG);
-            owner_exited = waited == owner_pid_ || (waited < 0 && errno == ECHILD);
-        }
-        const auto now = Clock::now();
-        if (termination_started == Clock::time_point{}) {
-            if (child_exited)
-                break;
-            if (stop_requested_.load()) {
-                stopped = true;
-                termination_started = now;
-                stop_command_owner(owner_);
-            }
-        } else if (owner_exited || now - termination_started >= kReaperDeadline) {
-            break;
-        }
-        pollfd descriptor{pipe_, POLLIN | POLLHUP, 0};
-        const int polled = poll(&descriptor, 1, 50);
-        if (polled > 0 && (descriptor.revents & POLLHUP) && !(descriptor.revents & POLLIN))
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    }
-    if (!owner_exited) {
-        retain_command_owner(owner_); // still reaping leftovers; runtime shutdown joins it
-    } else {
-        if (owner_.lifetime_fd >= 0)
-            close(owner_.lifetime_fd);
-        if (owner_.status_fd >= 0)
-            close(owner_.status_fd);
-    }
-    drain();
-    close(pipe_);
-    pipe_ = -1;
-    int code = -1;
-    if (stopped)
-        code = 130;
-    else if (child_exited && WIFEXITED(status))
-        code = WEXITSTATUS(status);
-    else if (child_exited && WIFSIGNALED(status))
-        code = 128 + WTERMSIG(status);
+void Terminal::run_backend() {
+    const int code = backend_->run_loop(stop_requested_, [this](const char* data, std::size_t size) {
+        on_bytes(data, size);
+    });
     finished(code);
 }
 
@@ -796,119 +653,37 @@ struct TerminalAccess {
         return result;
     }
 
-    static bool start_pty(Terminal& terminal, const TerminalSpec& spec, std::string* error) {
-        const int master = posix_openpt(O_RDWR | O_NOCTTY);
-        char name[256];
-        if (master < 0 || grantpt(master) || unlockpt(master) || ptsname_r(master, name, sizeof(name))) {
-            if (master >= 0)
-                close(master);
-            *error = "cannot allocate a terminal";
+    static bool start_backend(Terminal& terminal, const TerminalSpec& spec, bool interactive, std::string* error) {
+        nebula::platform::TerminalLaunchSpec launch;
+        launch.command = spec.command;
+        launch.working_directory = spec.working_directory;
+        if (spec.security_mode == SecurityMode::Sandbox) {
+            const std::string root = spec.workspace_root.empty() ? spec.working_directory : spec.workspace_root;
+            launch.apply_sandbox = [root](std::string* err) {
+                return !root.empty() && apply_workspace_sandbox(root, err);
+            };
+        }
+        launch.interactive = interactive;
+        launch.one_shot = spec.one_shot;
+        launch.term = spec.term;
+        launch.rows = spec.rows;
+        launch.columns = spec.columns;
+        auto backend = nebula::platform::TerminalBackend::start(launch, error);
+        if (!backend)
             return false;
-        }
-        fcntl(master, F_SETFD, FD_CLOEXEC);
-        const int slave = open(name, O_RDWR | O_NOCTTY);
-        if (slave < 0) {
-            close(master);
-            *error = "cannot open a terminal";
-            return false;
-        }
-        winsize size{};
-        size.ws_row = spec.rows;
-        size.ws_col = spec.columns;
-        ioctl(slave, TIOCSWINSZ, &size);
-#ifdef IUTF8
-        // Backspace removes whole characters, as in the user's own terminal.
-        if (termios mode{}; spec.one_shot && tcgetattr(slave, &mode) == 0) {
-            mode.c_iflag |= IUTF8;
-            tcsetattr(slave, TCSANOW, &mode);
-        }
-#endif
-        // A program leaves a shell behind when it ends, so the terminal can
-        // still be used and taken over. Built before fork: the child does not
-        // allocate.
-        TerminalSpec child_spec = spec;
-        // The subshell is a job of its own, so even a loop of shell builtins
-        // shows as a program in the foreground.
-        const std::string term = "TERM=" + spec.term;
-        if (!child_spec.command.empty() && !spec.one_shot)
-            child_spec.command = "(" + child_spec.command + "\n)\nexec bash -i";
-        const pid_t child = fork();
-        if (child < 0) {
-            close(slave);
-            close(master);
-            *error = "cannot start the terminal";
-            return false;
-        }
-        if (child == 0) {
-            close(master);
-            if (setsid() < 0 || ioctl(slave, TIOCSCTTY, 0) < 0)
-                _exit(126);
-            dup2(slave, STDIN_FILENO);
-            dup2(slave, STDOUT_FILENO);
-            dup2(slave, STDERR_FILENO);
-            if (slave > STDERR_FILENO)
-                close(slave);
-            for (const int sig : {SIGINT, SIGTERM, SIGHUP, SIGPIPE, SIGQUIT, SIGCHLD})
-                signal(sig, SIG_DFL);
-            sigset_t none;
-            sigemptyset(&none);
-            sigprocmask(SIG_SETMASK, &none, nullptr);
-            nebula::platform::close_descriptors_except(STDERR_FILENO, STDERR_FILENO); // keep 0-2
-            // Login and interactive: the user's profile and .bashrc set up
-            // tools (modules, nvm, EDA environments) as in their own terminal.
-            exec_in_child(child_spec, "-lic", term.c_str());
-        }
-        close(slave);
-        terminal.master_ = master;
-        terminal.child_ = child;
+        terminal.backend_ = std::move(backend);
         terminal.thread_ = std::thread([&terminal] {
-            terminal.run_pty();
+            terminal.run_backend();
         });
         return true;
     }
 
+    static bool start_pty(Terminal& terminal, const TerminalSpec& spec, std::string* error) {
+        return start_backend(terminal, spec, true, error);
+    }
+
     static bool start_command(Terminal& terminal, const TerminalSpec& spec, std::string* error) {
-        int output[2];
-        if (pipe(output) != 0) {
-            *error = "pipe failed";
-            return false;
-        }
-        CommandOwner owner;
-        const pid_t pid = fork_command_owner(owner, output[0], output[1]);
-        if (pid < 0) {
-            close(output[0]);
-            close(output[1]);
-            *error = "fork failed";
-            return false;
-        }
-        if (pid == 0) {
-            // Command terminals take no input: reading gets end of file, not
-            // what the user types to the runtime.
-            close(STDIN_FILENO);
-            if (open("/dev/null", O_RDONLY) != STDIN_FILENO)
-                _exit(126);
-            dup2(output[1], STDOUT_FILENO);
-            dup2(output[1], STDERR_FILENO);
-            close(output[0]);
-            close(output[1]);
-            exec_in_child(spec, "-lc", "TERM=dumb");
-        }
-        close(output[1]);
-        const int flags = fcntl(output[0], F_GETFL, 0);
-        if (flags < 0 || fcntl(output[0], F_SETFL, flags | O_NONBLOCK) != 0) {
-            shutdown_command_owner(owner);
-            close(output[0]);
-            *error = "cannot monitor command output";
-            return false;
-        }
-        fcntl(output[0], F_SETFD, FD_CLOEXEC);
-        terminal.owner_ = owner;
-        terminal.owner_pid_ = pid;
-        terminal.pipe_ = output[0];
-        terminal.thread_ = std::thread([&terminal] {
-            terminal.run_command();
-        });
-        return true;
+        return start_backend(terminal, spec, false, error);
     }
 };
 

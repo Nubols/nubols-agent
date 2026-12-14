@@ -1,4 +1,5 @@
 #include "remote/model_registry.hpp"
+#include "platform/tls.hpp"
 #include "platform/process.hpp"
 
 #include "json.hpp"
@@ -274,6 +275,7 @@ bool refresh_now(const std::string& url, bool force, const std::atomic<bool>* st
         return true;
 
     CURL* curl = curl_easy_init();
+    nebula::platform::configure_curl_tls(curl);
     if (!curl)
         return false;
     std::string body, etag;

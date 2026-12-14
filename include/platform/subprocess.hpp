@@ -17,6 +17,7 @@ struct SubprocessOptions {
     std::vector<std::string> argv;
     bool path_search = true;
     std::string cwd;
+    std::function<bool(std::string*)> apply_sandbox;
     std::map<std::string, std::string> env;
     std::vector<std::string> unset_env;
     bool stdin_pipe = false;

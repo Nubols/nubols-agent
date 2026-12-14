@@ -6,10 +6,177 @@
 #endif
 #include <windows.h>
 
+#include <chrono>
 #include <io.h>
+#include <mutex>
+#include <string>
 
 namespace nebula::platform {
 namespace {
+
+std::mutex g_input_mutex;
+std::string g_input_buf;
+wchar_t g_high_surrogate = 0;
+void (*g_resize_cb)(void) = nullptr;
+
+void append_utf8(std::string& out, unsigned int cp) {
+    if (cp <= 0x7F) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp <= 0x7FF) {
+        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp <= 0xFFFF) {
+        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp <= 0x10FFFF) {
+        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+}
+
+void translate_key_event(const KEY_EVENT_RECORD& key) {
+    if (!key.bKeyDown)
+        return;
+    const WORD vk = key.wVirtualKeyCode;
+    const DWORD mods = key.dwControlKeyState;
+    const bool ctrl = (mods & (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED)) != 0;
+    const bool alt = (mods & (LEFT_ALT_PRESSED | RIGHT_ALT_PRESSED)) != 0;
+    const bool shift = (mods & SHIFT_PRESSED) != 0;
+    const wchar_t wch = key.uChar.UnicodeChar;
+
+    // Explicit Shift+Enter / Alt+Enter -> CSI-u / ESC+CR so multiline composer works on all Windows hosts.
+    if (vk == VK_RETURN && shift && !ctrl && !alt) {
+        g_input_buf += "\x1b[13;2u";
+        return;
+    }
+    if (vk == VK_RETURN && alt && !ctrl) {
+        g_input_buf += "\x1b\r";
+        return;
+    }
+
+    // Pure Ctrl+A..Z (not AltGr, which sets both Ctrl and Alt on international keyboards):
+    // always emit the ASCII control byte (0x01..0x1A) even if UnicodeChar holds the letter.
+    if (ctrl && !alt && vk >= 'A' && vk <= 'Z') {
+        const WORD repeat = key.wRepeatCount > 0 ? key.wRepeatCount : 1;
+        const char ctrl_byte = static_cast<char>(vk - 'A' + 1);
+        for (WORD r = 0; r < repeat; ++r)
+            g_input_buf.push_back(ctrl_byte);
+        return;
+    }
+
+    // Printable / control character directly provided by ReadConsoleInputW.
+    if (wch != 0) {
+        if (wch >= 0xD800 && wch <= 0xDBFF) {
+            g_high_surrogate = wch;
+            return;
+        }
+        unsigned int cp = static_cast<unsigned int>(wch);
+        if (wch >= 0xDC00 && wch <= 0xDFFF && g_high_surrogate != 0) {
+            cp = 0x10000u + ((static_cast<unsigned int>(g_high_surrogate - 0xD800) << 10) |
+                             static_cast<unsigned int>(wch - 0xDC00));
+            g_high_surrogate = 0;
+        } else {
+            g_high_surrogate = 0;
+        }
+        const WORD repeat = key.wRepeatCount > 0 ? key.wRepeatCount : 1;
+        for (WORD r = 0; r < repeat; ++r) {
+            if (alt && !ctrl && cp < 0x80)
+                g_input_buf.push_back('\x1b');
+            append_utf8(g_input_buf, cp);
+        }
+        return;
+    }
+
+    // Virtual-key translation for navigation and control keys (arrows, Home/End, Esc, Ctrl+key).
+    const char* seq = nullptr;
+    switch (vk) {
+    case VK_ESCAPE:
+        seq = "\x1b";
+        break;
+    case VK_UP:
+        seq = ctrl ? "\x1b[1;5A" : "\x1b[A";
+        break;
+    case VK_DOWN:
+        seq = ctrl ? "\x1b[1;5B" : "\x1b[B";
+        break;
+    case VK_RIGHT:
+        seq = ctrl ? "\x1b[1;5C" : "\x1b[C";
+        break;
+    case VK_LEFT:
+        seq = ctrl ? "\x1b[1;5D" : "\x1b[D";
+        break;
+    case VK_HOME:
+        seq = "\x1b[H";
+        break;
+    case VK_END:
+        seq = "\x1b[F";
+        break;
+    case VK_DELETE:
+        seq = "\x1b[3~";
+        break;
+    case VK_PRIOR:
+        seq = "\x1b[5~";
+        break;
+    case VK_NEXT:
+        seq = "\x1b[6~";
+        break;
+    default:
+        if (ctrl && !alt && vk >= 'A' && vk <= 'Z') {
+            const char ctrl_byte = static_cast<char>(vk - 'A' + 1);
+            g_input_buf.push_back(ctrl_byte);
+        }
+        return;
+    }
+    if (seq) {
+        const WORD repeat = key.wRepeatCount > 0 ? key.wRepeatCount : 1;
+        for (WORD r = 0; r < repeat; ++r)
+            g_input_buf += seq;
+    }
+}
+
+// Drain all currently queued console INPUT_RECORDs into g_input_buf (g_input_mutex held).
+bool pump_console_events_locked(HANDLE h) {
+    DWORD available = 0;
+    if (!GetNumberOfConsoleInputEvents(h, &available))
+        return false;
+    while (available > 0) {
+        INPUT_RECORD records[32];
+        const DWORD to_read = available < 32 ? available : 32;
+        DWORD got = 0;
+        if (!ReadConsoleInputW(h, records, to_read, &got) || got == 0)
+            return false;
+        for (DWORD i = 0; i < got; ++i) {
+            if (records[i].EventType == KEY_EVENT) {
+                translate_key_event(records[i].Event.KeyEvent);
+            } else if (records[i].EventType == MOUSE_EVENT) {
+                const auto& mouse = records[i].Event.MouseEvent;
+                if ((mouse.dwEventFlags & MOUSE_WHEELED) != 0) {
+                    const short delta = static_cast<short>(HIWORD(mouse.dwButtonState));
+                    if (delta > 0)
+                        g_input_buf += "\033[<64;1;1M";
+                    else if (delta < 0)
+                        g_input_buf += "\033[<65;1;1M";
+                }
+            } else if (records[i].EventType == WINDOW_BUFFER_SIZE_EVENT) {
+                if (g_resize_cb)
+                    g_resize_cb();
+            }
+        }
+        if (!GetNumberOfConsoleInputEvents(h, &available))
+            break;
+    }
+    return true;
+}
+
+bool set_raw_console_mode(HANDLE in) {
+    // Do not set ENABLE_VIRTUAL_TERMINAL_INPUT with ReadConsoleInputW: Windows
+    // conhost only translates VT sequences for ReadFile/ReadConsole, whereas
+    // ReadConsoleInputW delivers clean KEY_EVENT_RECORDs with UnicodeChar + VK codes.
+    return SetConsoleMode(in, ENABLE_EXTENDED_FLAGS | ENABLE_WINDOW_INPUT | ENABLE_MOUSE_INPUT) != 0;
+}
 
 bool is_console_handle(DWORD std_id) {
     const HANDLE h = GetStdHandle(std_id);
@@ -94,10 +261,7 @@ RawModeGuard::RawModeGuard(RawModeKind /*kind*/)
         return;
     impl_->in = in;
     impl_->saved = mode;
-    DWORD raw = mode;
-    raw &= ~static_cast<DWORD>(ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT);
-    raw |= ENABLE_VIRTUAL_TERMINAL_INPUT;
-    if (SetConsoleMode(in, raw))
+    if (set_raw_console_mode(in))
         impl_->active = true;
 }
 
@@ -138,35 +302,86 @@ InterruptScope::InterruptScope()
 
 InterruptScope::~InterruptScope() = default;
 
-int wait_stdin_readable(int timeout_ms) {
-    const HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
-    if (in == INVALID_HANDLE_VALUE || in == nullptr)
+int wait_handle_readable(HANDLE h, int timeout_ms) {
+    if (h == INVALID_HANDLE_VALUE || h == nullptr)
         return -1;
-    const DWORD wait = WaitForSingleObject(in, timeout_ms < 0 ? INFINITE : static_cast<DWORD>(timeout_ms));
-    if (wait == WAIT_OBJECT_0)
-        return 1;
-    if (wait == WAIT_TIMEOUT)
-        return 0;
-    return -1;
-}
-
-int read_stdin_timeout(char* buf, std::size_t max_bytes, int timeout_ms) {
-    if (!buf || max_bytes == 0)
-        return 0;
-    const HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
-    if (in == INVALID_HANDLE_VALUE || in == nullptr)
-        return -1;
-    if (timeout_ms >= 0) {
-        const DWORD wait = WaitForSingleObject(in, static_cast<DWORD>(timeout_ms));
+    DWORD mode = 0;
+    const bool is_console = GetConsoleMode(h, &mode) != 0;
+    if (!is_console) {
+        const DWORD wait = WaitForSingleObject(h, timeout_ms < 0 ? INFINITE : static_cast<DWORD>(timeout_ms));
+        if (wait == WAIT_OBJECT_0)
+            return 1;
         if (wait == WAIT_TIMEOUT)
             return 0;
+        return -1;
+    }
+    const auto deadline =
+        timeout_ms < 0 ? std::chrono::steady_clock::time_point::max()
+                       : std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> lock(g_input_mutex);
+            if (!pump_console_events_locked(h))
+                return -1;
+            if (!g_input_buf.empty())
+                return 1;
+        }
+        DWORD wait_ms = INFINITE;
+        if (timeout_ms >= 0) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= deadline)
+                return 0;
+            const auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+            wait_ms = rem > 0 ? static_cast<DWORD>(rem) : 1;
+        }
+        const DWORD wait = WaitForSingleObject(h, wait_ms);
+        if (wait == WAIT_TIMEOUT) {
+            std::lock_guard<std::mutex> lock(g_input_mutex);
+            pump_console_events_locked(h);
+            return g_input_buf.empty() ? 0 : 1;
+        }
         if (wait != WAIT_OBJECT_0)
             return -1;
     }
-    DWORD got = 0;
-    if (!ReadFile(in, buf, static_cast<DWORD>(max_bytes), &got, nullptr))
+}
+
+int read_handle_bytes(HANDLE h, char* buf, std::size_t max_bytes, int timeout_ms) {
+    if (!buf || max_bytes == 0)
+        return 0;
+    if (h == INVALID_HANDLE_VALUE || h == nullptr)
         return -1;
-    return got > 0 ? static_cast<int>(got) : -1;
+    DWORD mode = 0;
+    const bool is_console = GetConsoleMode(h, &mode) != 0;
+    if (!is_console) {
+        if (timeout_ms >= 0) {
+            const DWORD wait = WaitForSingleObject(h, static_cast<DWORD>(timeout_ms));
+            if (wait == WAIT_TIMEOUT)
+                return 0;
+            if (wait != WAIT_OBJECT_0)
+                return -1;
+        }
+        DWORD got = 0;
+        if (!ReadFile(h, buf, static_cast<DWORD>(max_bytes), &got, nullptr))
+            return -1;
+        return got > 0 ? static_cast<int>(got) : -1;
+    }
+    const int ready = wait_handle_readable(h, timeout_ms);
+    if (ready <= 0)
+        return ready;
+    std::lock_guard<std::mutex> lock(g_input_mutex);
+    const std::size_t take = max_bytes < g_input_buf.size() ? max_bytes : g_input_buf.size();
+    for (std::size_t i = 0; i < take; ++i)
+        buf[i] = g_input_buf[i];
+    g_input_buf.erase(0, take);
+    return static_cast<int>(take);
+}
+
+int wait_stdin_readable(int timeout_ms) {
+    return wait_handle_readable(GetStdHandle(STD_INPUT_HANDLE), timeout_ms);
+}
+
+int read_stdin_timeout(char* buf, std::size_t max_bytes, int timeout_ms) {
+    return read_handle_bytes(GetStdHandle(STD_INPUT_HANDLE), buf, max_bytes, timeout_ms);
 }
 
 namespace {
@@ -230,10 +445,7 @@ int nubols_term_enable_raw(int fd) {
     if (!GetConsoleMode(h, &mode))
         return -1;
     g_c_saved = mode;
-    DWORD raw = mode;
-    raw &= ~static_cast<DWORD>(ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT);
-    raw |= ENABLE_VIRTUAL_TERMINAL_INPUT;
-    if (!SetConsoleMode(h, raw))
+    if (!nebula::platform::set_raw_console_mode(h))
         return -1;
     g_c_raw = true;
     return 0;
@@ -249,25 +461,11 @@ void nubols_term_disable_raw(int fd) {
 }
 
 int nubols_term_wait_readable(int fd, int timeout_ms) {
-    const HANDLE h = nebula::platform::std_handle_for_fd(fd);
-    if (h == INVALID_HANDLE_VALUE || h == nullptr)
-        return -1;
-    const DWORD wait = WaitForSingleObject(h, timeout_ms < 0 ? INFINITE : static_cast<DWORD>(timeout_ms));
-    if (wait == WAIT_OBJECT_0)
-        return 1;
-    if (wait == WAIT_TIMEOUT)
-        return 0;
-    return -1;
+    return nebula::platform::wait_handle_readable(nebula::platform::std_handle_for_fd(fd), timeout_ms);
 }
 
 int nubols_term_read(int fd, void* data, size_t size) {
-    const HANDLE h = nebula::platform::std_handle_for_fd(fd);
-    if (h == INVALID_HANDLE_VALUE || h == nullptr)
-        return -1;
-    DWORD got = 0;
-    if (!ReadFile(h, data, static_cast<DWORD>(size), &got, nullptr))
-        return -1;
-    return static_cast<int>(got);
+    return nebula::platform::read_handle_bytes(nebula::platform::std_handle_for_fd(fd), static_cast<char*>(data), size, -1);
 }
 
 int nubols_term_write(int fd, const void* data, size_t size) {
@@ -285,9 +483,15 @@ int nubols_term_write(int fd, const void* data, size_t size) {
     return static_cast<int>(written);
 }
 
-void nubols_term_install_resize_handler(void (*)(void)) {}
+void nubols_term_install_resize_handler(void (*handler)(void)) {
+    std::lock_guard<std::mutex> lock(nebula::platform::g_input_mutex);
+    nebula::platform::g_resize_cb = handler;
+}
 
-void nubols_term_remove_resize_handler(void) {}
+void nubols_term_remove_resize_handler(void) {
+    std::lock_guard<std::mutex> lock(nebula::platform::g_input_mutex);
+    nebula::platform::g_resize_cb = nullptr;
+}
 
 void nubols_term_restrict_file(const char*) {}
 

@@ -1,6 +1,7 @@
 #include "http/private_listener.hpp"
 #include "http/http_server.hpp"
 #include "http/security.hpp"
+#include "platform/fs.hpp"
 
 #include <condition_variable>
 #include <filesystem>
@@ -9,7 +10,6 @@
 #include <stdexcept>
 #include <system_error>
 #include <thread>
-#include <unistd.h>
 
 namespace nebula::http {
 
@@ -58,7 +58,8 @@ private:
 
 struct PrivateListener::Impl {
     std::filesystem::path directory;
-    std::string path, token;
+    std::string path, host, token;
+    int port = 0;
     httplib::Server server;
     std::thread thread;
 
@@ -66,20 +67,15 @@ struct PrivateListener::Impl {
         server.stop();
         if (thread.joinable())
             thread.join();
-        std::error_code ignored;
-        std::filesystem::remove_all(directory, ignored);
+        if (!directory.empty()) {
+            std::error_code ignored;
+            std::filesystem::remove_all(directory, ignored);
+        }
     }
 };
 
 PrivateListener::PrivateListener()
     : impl_(std::make_unique<Impl>()) {
-    // Socket paths are limited to about 100 bytes, so not under TMPDIR or the
-    // state folder. mkdtemp makes the directory 0700.
-    std::string directory = "/tmp/nubols-XXXXXX";
-    if (!mkdtemp(directory.data()))
-        throw std::runtime_error("Cannot create the private runtime directory");
-    impl_->directory = directory;
-    impl_->path = directory + "/runtime.sock";
     impl_->token = random_http_token();
     if (impl_->token.empty())
         throw std::runtime_error("Cannot create the private runtime token");
@@ -89,9 +85,21 @@ PrivateListener::PrivateListener()
     impl_->server.new_task_queue = [] {
         return new ConnectionThreads;
     };
-    impl_->server.set_address_family(AF_UNIX);
-    if (!impl_->server.bind_to_port(impl_->path, 80))
-        throw std::runtime_error("Cannot open the private runtime socket");
+
+    std::string directory;
+    if (const int unix_af = nebula::platform::unix_socket_address_family();
+        unix_af != 0 && nebula::platform::create_private_socket_dir(directory)) {
+        impl_->directory = directory;
+        impl_->path = directory + "/runtime.sock";
+        impl_->server.set_address_family(unix_af);
+        if (!impl_->server.bind_to_port(impl_->path, 80))
+            throw std::runtime_error("Cannot open the private runtime socket");
+    } else {
+        impl_->host = "127.0.0.1";
+        impl_->port = impl_->server.bind_to_any_port(impl_->host);
+        if (impl_->port <= 0)
+            throw std::runtime_error("Cannot bind the private runtime listener");
+    }
     impl_->thread = std::thread([impl = impl_.get()] {
         impl->server.listen_after_bind();
     });
@@ -101,6 +109,12 @@ PrivateListener::~PrivateListener() = default;
 
 const std::string& PrivateListener::socket_path() const {
     return impl_->path;
+}
+const std::string& PrivateListener::host() const {
+    return impl_->host;
+}
+int PrivateListener::port() const {
+    return impl_->port;
 }
 const std::string& PrivateListener::token() const {
     return impl_->token;

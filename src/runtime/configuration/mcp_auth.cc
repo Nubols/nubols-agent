@@ -1,4 +1,5 @@
 #include "runtime/configuration/mcp_auth.hpp"
+#include "platform/tls.hpp"
 #include "config/env.hpp"
 #include "runtime/configuration/credential_store.hpp"
 #include "runtime/execution/background_events.hpp"
@@ -115,6 +116,7 @@ struct Response {
 Response request(const std::string& url, const std::string& body = "", bool json_body = false, const std::string& authorization = "") {
     (void)parse_url(url);
     CURL* curl = curl_easy_init();
+    nebula::platform::configure_curl_tls(curl);
     if (!curl)
         throw std::runtime_error("cannot initialize authorization HTTP request");
     std::string text;

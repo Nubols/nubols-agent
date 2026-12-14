@@ -1,4 +1,5 @@
 #include "tools/firecrawl.hpp"
+#include "platform/tls.hpp"
 
 #include "auth/firecrawl_auth.hpp"
 #include "runtime/execution/run_context.hpp"
@@ -71,6 +72,7 @@ FirecrawlResponse firecrawl_post(const std::string& endpoint, const nlohmann::js
     }
 
     CURL* curl = curl_easy_init();
+    nebula::platform::configure_curl_tls(curl);
     if (!curl) {
         response.error = "Firecrawl request initialization failed";
         return response;

@@ -728,9 +728,12 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
     // Every row is addressed explicitly. Autowrap stays disabled for the entire
     // live screen, so a resize cannot create soft-wrapped transcript fragments.
     auto paint = [&](const std::vector<std::string>& rows, size_t cursor_row, size_t cursor_col, bool cursor_visible = true) {
-        std::string output = "\033[?2026h\033[?7l\033[?25l\033[H\033[2J";
+        const int screen_height = dimensions().second;
+        std::string output = "\033[?2026h\033[?7l\033[?25l";
         for (size_t i = 0; i < rows.size(); ++i)
-            output += "\033[" + std::to_string(i + 1) + ";1H" + rows[i] + "\033[0m";
+            output += "\033[" + std::to_string(i + 1) + ";1H" + rows[i] + "\033[0m\033[K";
+        if (static_cast<int>(rows.size()) < screen_height)
+            output += "\033[" + std::to_string(rows.size() + 1) + ";1H\033[J";
         if (cursor_visible)
             output += "\033[" + std::to_string(cursor_row + 1) + ";" + std::to_string(cursor_col + 1) + "H\033[?25h";
         output += "\033[?2026l";

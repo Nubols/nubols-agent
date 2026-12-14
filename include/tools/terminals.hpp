@@ -13,7 +13,7 @@
 // next model request of a running turn, or as a new turn when the chat is idle.
 
 #include "json.hpp"
-#include "runtime/execution/command_owner.hpp"
+#include "platform/pty.hpp"
 #include "security/security_mode.hpp"
 #include "tools/command_output.hpp"
 
@@ -171,8 +171,7 @@ private:
     void end_wait();
     void post_finish_notice(const std::string& chat, int exit_code);
     void finished(int exit_code);
-    void run_pty();
-    void run_command();
+    void run_backend();
     std::string runtime_text() const;
     std::string notice_text() const;
     std::string notice_key() const;
@@ -212,13 +211,7 @@ private:
     std::map<int, Observer> observers_;
     int next_observer_ = 1;
 
-    // Interactive
-    int master_ = -1;
-    pid_t child_ = -1;
-    // Command
-    CommandOwner owner_{};
-    pid_t owner_pid_ = -1;
-    int pipe_ = -1;
+    std::unique_ptr<nebula::platform::TerminalBackend> backend_;
     std::thread thread_;
 };
 

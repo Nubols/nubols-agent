@@ -8,8 +8,11 @@ AGENTS.md
 
 # Generated builds, binaries and contributor metadata
 /obj/
+/obj-*/
 /nubols
 /nubolsd
+/nubols.exe
+/nubolsd.exe
 /compile_commands.json
 /profiling/build/
 /profiling/results/

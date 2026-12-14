@@ -28,6 +28,7 @@
 #include <mutex>
 #include <optional>
 #include "platform/process.hpp"
+#include "platform/process.hpp"
 #include "platform/terminal.hpp"
 #include <set>
 #include <sstream>
@@ -386,9 +387,7 @@ struct ChatPickerOptions {
 };
 
 static void open_browser(const std::string& url) {
-    const std::string command =
-        "(xdg-open '" + url + "' || powershell.exe -NoProfile -Command \"Start-Process '" + url + "'\") </dev/null >/dev/null 2>&1 &";
-    (void)!std::system(command.c_str());
+    (void)nebula::platform::open_url(url);
 }
 
 // Where the key a provider uses comes from, "" without one.
@@ -794,13 +793,20 @@ static void authenticate_mcp(const std::string& name) {
     }
     const std::string state = login.at("state");
     callback->expect(state);
-    std::cout << "Open this URL to authorize " << name << ":\n"
-              << login.at("authorization_url").get<std::string>() << "\nWaiting for login (Ctrl+C to cancel)...\n"
-              << std::flush;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(5);
-    while (!callback->answer() && !interrupted() && !interrupt_typed() && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    const auto answer = callback->answer();
+    const std::string auth_url = login.at("authorization_url").get<std::string>();
+    if (tui::remote_prompt.empty())
+        open_browser(auth_url);
+    tui::BrowserAuthOptions auth_opts;
+    auth_opts.title = name + " sign-in";
+    auth_opts.url = auth_url;
+    auth_opts.wait_label = "Waiting for authorization";
+    auth_opts.poll_interval_ms = 100;
+    const auto wait_status = tui::wait_for_browser_auth(auth_opts, [&]() {
+        if (interrupted())
+            return tui::BrowserAuthPoll::Failed;
+        return callback->answer() ? tui::BrowserAuthPoll::Done : tui::BrowserAuthPoll::Pending;
+    });
+    const auto answer = wait_status == tui::BrowserAuthStatus::Done ? callback->answer() : std::nullopt;
     callback.reset();
     try {
         if (answer && !answer->refused) {
@@ -809,7 +815,9 @@ static void authenticate_mcp(const std::string& name) {
             return;
         }
         tui::runtime().post("/mcps/auth/callback", {{"state", state}, {"error", "cancelled"}});
-        std::cout << (answer ? "MCP login cancelled by the authorization server\n" : "MCP login cancelled or timed out.\n");
+        std::cout << (answer ? "MCP login cancelled by the authorization server.\n"
+                             : wait_status == tui::BrowserAuthStatus::TimedOut ? "MCP login timed out.\n"
+                                                                               : "MCP login cancelled.\n");
     } catch (const RuntimeError& error) {
         std::cout << error.what() << "\n";
     }
@@ -876,6 +884,7 @@ void register_builtin_commands() {
                  if (!default_dir.empty())
                      linenoiseSetInitialText(default_dir.c_str());
                  char* raw = linenoise("Directory (Enter to confirm): ");
+                 std::cout << "\n";
                  if (!raw) {
                      tui::print_status("Chat", "cancelled", "", tui::kGray);
                      return CommandResult::Continue;
@@ -1814,32 +1823,46 @@ void register_builtin_commands() {
                  }
                  return key;
              };
-             static std::string chatgpt_flow;
              if (args == "chatgpt") {
                  if (tui::runtime().get("/auth/chatgpt").value("authenticated", false) &&
                      keep_existing("ChatGPT is already connected."))
                      return CommandResult::Continue;
                  try {
-                     // The runtime reports the result here when the browser returns.
-                     const auto login = tui::runtime().post("/auth/chatgpt", {{"notify", true}});
-                     chatgpt_flow = login.at("flow_id");
+                     const auto login = tui::runtime().post("/auth/chatgpt", {{"notify", false}});
+                     const std::string flow_id = login.at("flow_id");
+                     const std::string auth_url = login.at("authorization_url").get<std::string>();
                      // The callback listens on the runtime machine. Never pass
                      // a remote URL to the terminal host's shell.
-                     if (!tui::remote_prompt.empty()) {
-                         std::cout << "Open this link on the runtime machine to finish sign-in:\n"
-                                   << login.at("authorization_url").get<std::string>() << "\nTo cancel, run /auth chatgpt cancel.\n";
-                         return CommandResult::Continue;
+                     if (tui::remote_prompt.empty())
+                         open_browser(auth_url);
+                     tui::BrowserAuthOptions auth_opts;
+                     auth_opts.title = "ChatGPT sign-in";
+                     auth_opts.url = auth_url;
+                     auth_opts.wait_label = "Waiting for sign-in";
+                     auth_opts.poll_interval_ms = 500;
+                     const auto status = tui::wait_for_browser_auth(auth_opts, [&]() {
+                         if (interrupted())
+                             return tui::BrowserAuthPoll::Failed;
+                         try {
+                             if (tui::runtime().get("/auth/chatgpt").value("authenticated", false))
+                                 return tui::BrowserAuthPoll::Done;
+                         } catch (const RuntimeError&) {
+                         }
+                         return tui::BrowserAuthPoll::Pending;
+                     });
+                     if (status == tui::BrowserAuthStatus::Done) {
+                         std::cout << "ChatGPT connected.\n";
+                     } else {
+                         try {
+                             tui::runtime().remove(route({"auth", "chatgpt", flow_id}));
+                         } catch (const RuntimeError&) {
+                         }
+                         std::cout << (status == tui::BrowserAuthStatus::TimedOut ? "ChatGPT sign-in timed out.\n"
+                                                                                  : "ChatGPT sign-in cancelled.\n");
                      }
-                     open_browser(login.at("authorization_url"));
-                     std::cout << "Finish sign-in in your browser. To cancel, run /auth chatgpt cancel.\n";
                  } catch (const RuntimeError& error) {
                      std::cout << error.what() << "\n";
                  }
-                 return CommandResult::Continue;
-             }
-             if (args == "chatgpt cancel") {
-                 if (!chatgpt_flow.empty())
-                     tui::runtime().remove(route({"auth", "chatgpt", chatgpt_flow}));
                  return CommandResult::Continue;
              }
              if (args == "claude") {

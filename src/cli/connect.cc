@@ -3,6 +3,8 @@
 #include "client/connections.hpp"
 #include "client/https.hpp"
 #include "linenoise.h"
+#include "platform/ssh_tunnel.hpp"
+#include "platform/terminal.hpp"
 #include "runtime/runtime_info.hpp"
 #include "tui/app.hpp"
 #include "tui/colors.hpp"
@@ -12,155 +14,27 @@
 #include <cstdlib>
 
 #include <algorithm>
-#include <cerrno>
 #include <charconv>
 #include <chrono>
-#include <csignal>
-#include <fcntl.h>
 #include <filesystem>
 #include <iostream>
-#include <poll.h>
 #include <stdexcept>
-#include <sys/socket.h>
-#include <sys/wait.h>
 #include <thread>
-#include <unistd.h>
 
 namespace {
 using namespace std::chrono_literals;
-
-// Only this fixed command crosses the remote shell. Send paths as JSON on
-// stdin so spaces and shell syntax are literal parts of the directory name.
-constexpr auto kStart =
-    R"(PATH="$PATH:$HOME/.local/bin:$HOME/.nubols/bin"; export PATH; if command -v nubols >/dev/null; then exec nubols --ssh-runtime; else echo NUBOLS_MISSING; exit 127; fi)";
-
-std::string read_line(int fd, int seconds) {
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
-    std::string line;
-    while (line.size() < 16384) {
-        auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
-        pollfd input{fd, POLLIN, 0};
-        if (remaining.count() <= 0 || poll(&input, 1, static_cast<int>(remaining.count())) <= 0)
-            throw std::runtime_error("Timed out waiting for the SSH runtime");
-        char ch;
-        if (read(fd, &ch, 1) != 1)
-            throw std::runtime_error("SSH connection closed. Check SSH access and the remote Nubols version.");
-        if (ch == '\n')
-            return line;
-        line += ch;
-    }
-    throw std::runtime_error("Oversized SSH runtime response");
-}
-
-void send_line(int fd, const json& value) {
-    auto data = value.dump() + "\n";
-    size_t sent = 0;
-    while (sent < data.size()) {
-        auto n = write(fd, data.data() + sent, data.size() - sent);
-        if (n <= 0)
-            throw std::runtime_error("SSH connection closed");
-        sent += n;
-    }
-}
-
-struct Tunnel {
-    std::string dir = "/tmp/nubols-ssh-XXXXXX";
-    int link = -1;
-    pid_t pid = -1;
-
-    Tunnel() {
-        if (!mkdtemp(dir.data()))
-            throw std::runtime_error("Cannot create private SSH directory");
-    }
-    Tunnel(const Tunnel&) = delete;
-    Tunnel& operator=(const Tunnel&) = delete;
-    ~Tunnel() {
-        if (link >= 0) {
-            (void)!write(link, "q", 1);
-            close(link);
-        }
-        if (pid > 0) {
-            const auto deadline = std::chrono::steady_clock::now() + 16s;
-            while (waitpid(pid, nullptr, WNOHANG) == 0) {
-                if (std::chrono::steady_clock::now() >= deadline) {
-                    kill(pid, SIGKILL);
-                    waitpid(pid, nullptr, 0);
-                    break;
-                }
-                std::this_thread::sleep_for(20ms);
-            }
-        }
-        std::error_code ignored;
-        std::filesystem::remove_all(dir, ignored);
-    }
-
-    PrivateRuntime::Ready start(const std::string& target, const std::string& workspace) {
-        const auto control = dir + "/control";
-        int ends[2];
-        if (socketpair(AF_UNIX, SOCK_STREAM, 0, ends) != 0)
-            throw std::runtime_error("Cannot open SSH channel");
-        link = ends[0];
-        // An editor or clipboard helper must not keep the runtime alive.
-        if (fcntl(link, F_SETFD, FD_CLOEXEC) < 0) {
-            close(ends[1]);
-            throw std::runtime_error("Cannot protect SSH channel");
-        }
-        pid = fork();
-        if (pid == 0) {
-            // Interrupting a turn must leave the tunnel open.
-            signal(SIGINT, SIG_IGN);
-            close(link);
-            if (dup2(ends[1], STDIN_FILENO) < 0 || dup2(ends[1], STDOUT_FILENO) < 0)
-                _exit(1);
-            close(ends[1]);
-            execlp("ssh", "ssh", "-T", "-M", "-S", control.c_str(), "-o", "ControlPersist=no", "-o", "ForwardAgent=no", "-o",
-                   "ForwardX11=no", "-o", "ServerAliveInterval=15", "--", target.c_str(), kStart, nullptr);
-            _exit(127);
-        }
-        close(ends[1]);
-        if (pid < 0)
-            throw std::runtime_error("Cannot start SSH");
-        send_line(link, {{"workspace", workspace}, {"api_version", nebula::runtime::kApiVersion}});
-        auto line = read_line(link, 120);
-        // Add Docker image instructions here once the image is available.
-        if (line == "NUBOLS_MISSING")
-            throw std::runtime_error("Nubols is missing on " + target +
-                                     ". Install it there and retry:\n  curl -fsSL https://nubols.com/install.sh | bash\n  "
-                                     "https://github.com/Nubols/nubols-agent");
-        auto response = json::parse(line, nullptr, false);
-        if (!response.is_object() || response.value("api_version", "") != nebula::runtime::kApiVersion)
-            throw std::runtime_error("Incompatible SSH runtime. Update Nubols on both machines.");
-        std::string remote = response.at("socket");
-        // Forward only the private socket created by PrivateListener.
-        const std::string prefix = "/tmp/nubols-";
-        const std::string suffix = "/runtime.sock";
-        if (remote.compare(0, prefix.size(), prefix) != 0 || remote.size() != prefix.size() + 6 + suffix.size() ||
-            remote.substr(prefix.size() + 6) != suffix ||
-            remote.substr(prefix.size(), 6).find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") !=
-                std::string::npos)
-            throw std::runtime_error("Invalid remote runtime socket");
-        const auto local = dir + "/runtime.sock";
-        const auto forward = local + ":" + remote;
-        const pid_t child = fork();
-        if (child == 0) {
-            close(link);
-            execlp("ssh", "ssh", "-S", control.c_str(), "-O", "forward", "-L", forward.c_str(), "--", target.c_str(), nullptr);
-            _exit(127);
-        }
-        int status = 0;
-        if (child < 0 || waitpid(child, &status, 0) != child || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
-            throw std::runtime_error("SSH could not forward the private runtime socket. Check stream-local forwarding.");
-        return {{local, "", 0, response.at("token")}, response.at("workspace"), response.at("warning")};
-    }
-};
+using Tunnel = nebula::platform::SshTunnel;
 } // namespace
 
 int serve_terminal() {
-    if (isatty(STDIN_FILENO) || isatty(STDOUT_FILENO))
+    if (nebula::platform::is_stdin_tty() || nebula::platform::is_stdout_tty())
         return 2;
-    const auto request = json::parse(read_line(STDIN_FILENO, 30), nullptr, false);
+    std::string line;
+    if (!std::getline(std::cin, line))
+        return 2;
+    const auto request = json::parse(line, nullptr, false);
     if (!request.is_object() || request.value("api_version", "") != nebula::runtime::kApiVersion) {
-        send_line(STDOUT_FILENO, {{"api_version", nebula::runtime::kApiVersion}});
+        std::cout << json{{"api_version", nebula::runtime::kApiVersion}}.dump() << "\n" << std::flush;
         return 2;
     }
     if (!request.contains("workspace") || !request["workspace"].is_string())
@@ -173,14 +47,18 @@ int serve_terminal() {
     auto ready = runtime.wait_until_ready();
     if (!ready)
         return 1;
-    send_line(STDOUT_FILENO, {{"api_version", nebula::runtime::kApiVersion},
-                              {"socket", ready->endpoint.socket_path},
-                              {"token", ready->endpoint.token},
-                              {"workspace", ready->workspace},
-                              {"warning", ready->warning}});
-    char ch;
-    while (read(STDIN_FILENO, &ch, 1) < 0 && errno == EINTR) {
-    }
+    std::cout << json{{"api_version", nebula::runtime::kApiVersion},
+                      {"socket", ready->endpoint.socket_path},
+                      {"host", ready->endpoint.host},
+                      {"port", ready->endpoint.port},
+                      {"token", ready->endpoint.token},
+                      {"workspace", ready->workspace},
+                      {"warning", ready->warning}}
+                     .dump()
+              << "\n"
+              << std::flush;
+    char ch = 0;
+    std::cin.get(ch);
     return 0;
 }
 
@@ -236,56 +114,47 @@ Endpoint cloud_login(bool announce_commands) {
     const auto code = challenge.at("user_code").get<std::string>();
     if (code.size() != 9 || code[4] != '-' || code.find_first_not_of("ABCDEFGHJKLMNPQRSTUVWXYZ23456789-") != std::string::npos)
         throw std::runtime_error("Invalid device code");
-    const bool tty = isatty(STDOUT_FILENO);
     const char* gray = tui::c(tui::kGray);
     const char* white = tui::c(tui::kWhite);
-    const char* heading = tui::c(tui::kHeading);
-    const char* blue = tui::c(tui::kBlue);
     const char* reset = tui::c(tui::kReset);
-    std::cout << gray << "Open " << white << origin << "/app#connect" << gray << " in your browser and sign in.\n"
-              << "Enter code " << heading << "\033[1m" << code << reset << "\n\n"
-              << std::flush;
-    const auto started = std::chrono::steady_clock::now();
-    auto deadline = started + 5min;
-    auto delay = 3s;
     const auto body = json{{"device_code", challenge.at("device_code")}}.dump();
-    auto paint_wait = [&] {
-        if (!tty)
-            return;
-        static constexpr const char* kSpin[4] = {"|", "/", "-", "\\"};
-        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
-        const std::string dots(static_cast<size_t>((ms / 600) % 3 + 1), '.');
-        const std::string padded = dots + std::string(3 - dots.size(), ' ');
-        std::cout << "\r\033[2K  " << blue << kSpin[(ms / 150) % 4] << " Waiting for approval" << padded << reset << "  " << gray
-                  << "Ctrl+C cancel" << reset << std::flush;
-    };
-    while (std::chrono::steady_clock::now() < deadline) {
-        const auto next_poll = std::min(deadline, std::chrono::steady_clock::now() + delay);
-        while (std::chrono::steady_clock::now() < next_poll) {
-            paint_wait();
-            std::this_thread::sleep_for(100ms);
-        }
-        paint_wait();
+    std::string workspace, token;
+    int poll_ms = 3000;
+    auto next_allowed = std::chrono::steady_clock::now();
+    tui::BrowserAuthOptions auth_opts;
+    auth_opts.title = "Nubols Cloud sign-in";
+    auth_opts.url = origin + "/app#connect";
+    auth_opts.code = code;
+    auth_opts.wait_label = "Waiting for approval";
+    auth_opts.poll_interval_ms = 1000;
+    auth_opts.timeout_seconds = 300;
+    const auto status = tui::wait_for_browser_auth(auth_opts, [&]() -> tui::BrowserAuthPoll {
+        const auto now = std::chrono::steady_clock::now();
+        if (now < next_allowed)
+            return tui::BrowserAuthPoll::Pending;
+        next_allowed = now + std::chrono::milliseconds(poll_ms);
         const auto result = https_request(login, "POST", "/token", body, "application/json", {});
         const auto data = json::parse(result.body, nullptr, false);
         if (!data.is_object())
-            break;
+            return tui::BrowserAuthPoll::Failed;
         if (result.status == 429) {
-            delay += 5s;
-            continue;
+            poll_ms += 5000;
+            next_allowed = std::chrono::steady_clock::now() + std::chrono::milliseconds(poll_ms);
+            return tui::BrowserAuthPoll::Pending;
         }
         if (result.status == 400 && data.value("error", "") == "authorization_pending")
-            continue;
+            return tui::BrowserAuthPoll::Pending;
         if (result.status != 200)
-            break;
-        const auto workspace = data.value("workspace_id", "");
-        const auto token = data.value("access_token", "");
+            return tui::BrowserAuthPoll::Failed;
+        workspace = data.value("workspace_id", "");
+        token = data.value("access_token", "");
         if (workspace.empty() ||
             workspace.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos ||
             token.compare(0, 14, "nubols_device_") != 0)
-            break;
-        if (tty)
-            std::cout << "\r\033[2K";
+            return tui::BrowserAuthPoll::Failed;
+        return tui::BrowserAuthPoll::Done;
+    });
+    if (status == tui::BrowserAuthStatus::Done) {
         const std::string runtime_url = origin + "/api/workspaces/" + workspace + "/runtime";
         save_cloud_session({origin, workspace, token, runtime_url, true});
         if (announce_commands) {
@@ -294,8 +163,8 @@ Endpoint cloud_login(bool announce_commands) {
         }
         return {"", "", 0, token, runtime_url};
     }
-    if (tty)
-        std::cout << "\r\033[2K" << std::flush;
+    if (status == tui::BrowserAuthStatus::Cancelled)
+        throw std::runtime_error("Cloud sign-in cancelled.");
     throw std::runtime_error("Cloud sign-in expired or was refused. Run nubols connect cloud to retry.");
 }
 
@@ -370,7 +239,8 @@ struct Terminal {
         auto ready = local->wait_until_ready();
         if (!ready)
             throw std::runtime_error("Cannot start local runtime");
-        (void)!chdir(ready->workspace.c_str());
+        std::error_code ec;
+        std::filesystem::current_path(ready->workspace, ec);
         tui::active = "local";
         tui::connect_runtime(ready->endpoint);
         // Restore saved Cloud connection silently if previously connected.
@@ -488,7 +358,7 @@ int Terminal::open_remote(int argc, char** argv, bool background) {
         else
             throw std::runtime_error("Invalid connect options. Use --name NAME, --continue or --workspace PATH for SSH.");
     }
-    if (entry.address == "cloud" && !saved && isatty(STDIN_FILENO)) {
+    if (entry.address == "cloud" && !saved && nebula::platform::is_stdin_tty()) {
         if (!entry.name.empty())
             throw std::runtime_error("Usage: nubols connect cloud [--continue] [--workspace path]");
         Endpoint endpoint;
@@ -519,7 +389,7 @@ int Terminal::open_remote(int argc, char** argv, bool background) {
         at != std::string::npos && at > 0 && at + 1 < target.size() && target.size() <= 255 && target.front() != '-' &&
         target[at + 1] != '-' && target.rfind('@') == at &&
         target.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@._-") == std::string::npos;
-    if ((!https && !ssh) || !isatty(STDIN_FILENO)) {
+    if ((!https && !ssh) || !nebula::platform::is_stdin_tty()) {
         std::cerr
             << "Usage in a terminal: nubols connect <user@server|https://host|name> [--workspace path] [--continue] [--name name]\n";
         return 2;
@@ -543,14 +413,13 @@ int Terminal::open_remote(int argc, char** argv, bool background) {
             remember = false;
         }
     }
-    signal(SIGPIPE, SIG_IGN);
     std::unique_ptr<Tunnel> tunnel;
     PrivateRuntime::Ready ready;
     if (https)
         ready.endpoint = authenticate(target);
     else {
         tunnel = std::make_unique<Tunnel>();
-        ready = tunnel->start(target, entry.workspace);
+        ready = tunnel->start(target, entry.workspace, nebula::runtime::kApiVersion);
     }
     check_endpoint(ready.endpoint);
     if (remember) {

@@ -4,6 +4,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <shellapi.h>
 
 #include <csignal>
 #include <ctime>
@@ -123,6 +124,18 @@ OwnerLinkEvent wait_for_owner(int /*owner*/, const std::atomic<bool>& stop) {
         Sleep(50);
     }
     return OwnerLinkEvent::Interrupted;
+}
+
+bool open_url(const std::string& url) {
+    if (url.empty())
+        return false;
+    const int needed = MultiByteToWideChar(CP_UTF8, 0, url.data(), static_cast<int>(url.size()), nullptr, 0);
+    if (needed <= 0)
+        return false;
+    std::wstring wide(static_cast<std::size_t>(needed), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, url.data(), static_cast<int>(url.size()), wide.data(), needed);
+    const auto rc = reinterpret_cast<std::intptr_t>(ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+    return rc > 32;
 }
 
 } // namespace nebula::platform

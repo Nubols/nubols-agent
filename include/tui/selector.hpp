@@ -123,4 +123,21 @@ EffortSliderResult effort_slider_select(const std::string& title, const std::vec
                                         const std::vector<std::string>& descriptions, int current_index, int default_index,
                                         const std::string& hints = "←/→ adjust · Enter select · Ctrl+D set default · Esc to exit");
 
+enum class BrowserAuthPoll { Pending, Done, Failed };
+enum class BrowserAuthStatus { Done, Cancelled, TimedOut, Failed };
+
+struct BrowserAuthOptions {
+    std::string title;       // e.g. "ChatGPT sign-in"
+    std::string url;         // full authorization URL (always printed for headless/fallback)
+    std::string code;        // optional device code (e.g. "ABCD-1234")
+    std::string wait_label = "Waiting for sign-in";
+    int poll_interval_ms = 250;
+    int timeout_seconds = 300;
+};
+
+// Standard TUI component for browser-based auth flows: prints title, URL (and
+// optional device code), shows an animated spinner with "Esc to cancel", and
+// polls `poll_fn` until Done/Failed, Esc/Ctrl+C, or timeout.
+BrowserAuthStatus wait_for_browser_auth(const BrowserAuthOptions& options, const std::function<BrowserAuthPoll()>& poll_fn);
+
 } // namespace tui

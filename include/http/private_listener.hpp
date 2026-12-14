@@ -14,6 +14,8 @@ public:
     PrivateListener();
     ~PrivateListener(); // stops answering and removes the socket
     const std::string& socket_path() const;
+    const std::string& host() const;
+    int port() const;
     const std::string& token() const;
 
 private:
