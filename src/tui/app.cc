@@ -1,3 +1,4 @@
+#include "platform/terminal.hpp"
 #include "tui/app.hpp"
 #include "tui/background_view.hpp"
 #include "tui/chat.hpp"
@@ -180,9 +181,7 @@ static void setup_line_editor() {
 }
 
 static size_t linenoise_rendered_rows(const std::string& text) {
-    winsize size{};
-    ioctl(STDOUT_FILENO, TIOCGWINSZ, &size);
-    const size_t cols = std::max<size_t>(1, size.ws_col ? static_cast<size_t>(size.ws_col) : 80);
+    const size_t cols = static_cast<size_t>(std::max(1, nebula::platform::terminal_size().cols));
     size_t rows = 0;
     size_t pos = 0;
     bool first = true;
@@ -217,7 +216,7 @@ static bool read_tui_input(std::string& input, bool& gap_ready, const std::strin
         // unfinished line comes back at the next prompt.
         if (!tui::conversation_screen_enabled())
             linenoiseSetInitialText(linenoiseInterruptedDraft());
-        if (has_header && isatty(STDOUT_FILENO))
+        if (has_header && nebula::platform::is_stdout_tty())
             std::cout << "\r\033[2K\033[1A\r\033[2K\033[J" << std::flush;
         input.clear();
         // The blank row stays above the cleared composer row, where the
@@ -236,7 +235,7 @@ static bool read_tui_input(std::string& input, bool& gap_ready, const std::strin
     const std::string visible_input = nebula::util::without_attached_files(input);
     if (tui::conversation_screen_enabled()) {
         std::cout << tui::prompt_marker() << tui::c(tui::kUser) << visible_input << tui::c(tui::kReset);
-    } else if (has_header && isatty(STDOUT_FILENO)) {
+    } else if (has_header && nebula::platform::is_stdout_tty()) {
         const size_t up = linenoise_rendered_rows(visible_input);
         std::cout << "\r\033[2K";
         for (size_t i = 0; i < up; ++i)

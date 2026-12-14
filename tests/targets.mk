@@ -74,7 +74,7 @@ change_ledger_test: $(CHANGE_LEDGER_TEST_OBJ) $(SHARED_OBJS)
 	./$(OBJ_DIR)/change_ledger_test
 
 transcript_test: $(TRANSCRIPT_TEST_OBJ) $(OBJ_DIR)/tui/transcript.o $(OBJ_DIR)/tui/markdown.o $(OBJ_DIR)/util/tool_display.o $(OBJ_DIR)/linenoise.o $(OBJ_DIR)/runtime/input_images.o $(OBJ_DIR)/util/crypto.o $(PLATFORM_OBJS)
-	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/transcript_test $^ -lcrypto
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $(OBJ_DIR)/transcript_test $^ $(LIBS)
 	./$(OBJ_DIR)/transcript_test
 
 codex_stream_parser_test: $(CODEX_STREAM_PARSER_TEST_OBJ) $(OBJ_DIR)/remote/codex_stream_parser.o $(OBJ_DIR)/remote/tool_protocol.o $(PLATFORM_OBJS)

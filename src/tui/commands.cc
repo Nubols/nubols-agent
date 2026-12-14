@@ -27,12 +27,11 @@
 #include <map>
 #include <mutex>
 #include <optional>
-#include <poll.h>
+#include "platform/process.hpp"
+#include "platform/terminal.hpp"
 #include <set>
 #include <sstream>
-#include <termios.h>
 #include <thread>
-#include <unistd.h>
 #include <unordered_map>
 
 extern "C" {
@@ -694,11 +693,8 @@ std::string choose_continue_chat() {
 static bool interrupt_typed() {
     if (!linenoiseInputRoom())
         return false;
-    pollfd input{STDIN_FILENO, POLLIN, 0};
-    if (poll(&input, 1, 0) <= 0 || !(input.revents & POLLIN))
-        return false;
-    char key;
-    if (read(STDIN_FILENO, &key, 1) != 1)
+    char key = 0;
+    if (nebula::platform::read_stdin_timeout(&key, 1, 0) != 1)
         return false;
     if (key == 3)
         return true;
@@ -710,7 +706,7 @@ static bool interrupt_typed() {
 // it say what it did until then.
 static json wait_for_command(const std::string& chat, const std::string& line, bool snapshot) {
     static int sequence = 0;
-    const std::string id = "tui-" + std::to_string(getpid()) + "-" + std::to_string(++sequence);
+    const std::string id = "tui-" + std::to_string(nebula::platform::process_id()) + "-" + std::to_string(++sequence);
     auto answer = std::async(std::launch::async, [&] {
         return tui::runtime().request("POST", route({"frontend", "chats", chat, "commands"}),
                                       {{"id", id}, {"message", line}, {"snapshot", snapshot}}, [] {
@@ -848,7 +844,7 @@ void register_builtin_commands() {
                  } else {
                      target_cwd = clean_args;
                  }
-             } else if (tui::runtime_connections.size() > 1 && isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)) {
+             } else if (tui::runtime_connections.size() > 1 && nebula::platform::is_stdin_tty() && nebula::platform::is_stdout_tty()) {
                  const auto runtime_ids = connected_runtime_ids();
                  std::vector<tui::LiveSelectRow> rows;
                  for (const auto& id : runtime_ids) {
@@ -1074,7 +1070,7 @@ void register_builtin_commands() {
     register_command(
         {"usage", "Show daily usage: /usage [1d..3650d] [costs]", [](ChatView& view, const std::string& args) {
              const std::string line = "/usage" + (args.empty() ? "" : " " + args);
-             if (tui::runtime_connections.size() <= 1 || !isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))
+             if (tui::runtime_connections.size() <= 1 || !nebula::platform::is_stdin_tty() || !nebula::platform::is_stdout_tty())
                  return run_session_command(line, view);
 
              const auto runtime_ids = connected_runtime_ids();
@@ -1086,21 +1082,14 @@ void register_builtin_commands() {
                  }
              }
 
-             termios saved{};
-             if (tcgetattr(STDIN_FILENO, &saved) != 0)
+             nebula::platform::RawModeGuard raw_mode(nebula::platform::RawModeKind::Menu);
+             if (!raw_mode.active())
                  return run_session_command(line, view);
-             termios raw = saved;
-             raw.c_lflag &= ~(ICANON | ECHO);
-             raw.c_cc[VMIN] = 1;
-             raw.c_cc[VTIME] = 0;
-             tcsetattr(STDIN_FILENO, TCSANOW, &raw);
              struct Restore {
-                 termios orig;
                  ~Restore() {
-                     tcsetattr(STDIN_FILENO, TCSANOW, &orig);
                      std::cout << "\033[?25h" << std::flush;
                  }
-             } restore{saved};
+             } restore;
              std::cout << "\033[?25l" << std::flush;
 
              int printed_lines = 0;
@@ -1134,17 +1123,16 @@ void register_builtin_commands() {
 
              render_current();
              while (true) {
-                 unsigned char ch = 0;
-                 if (read(STDIN_FILENO, &ch, 1) != 1)
+                 char ch = 0;
+                 if (nebula::platform::read_stdin_timeout(&ch, 1, -1) != 1)
                      break;
                  if (ch == 3 || ch == 'q' || ch == 'Q')
                      break;
                  if (ch == 27) {
-                     pollfd p{STDIN_FILENO, POLLIN, 0};
-                     if (poll(&p, 1, 25) <= 0)
+                     char seq[2] = {};
+                     if (nebula::platform::read_stdin_timeout(&seq[0], 1, 25) != 1)
                          break;
-                     unsigned char seq[2] = {};
-                     if (read(STDIN_FILENO, &seq[0], 1) == 1 && seq[0] == '[' && read(STDIN_FILENO, &seq[1], 1) == 1) {
+                     if (seq[0] == '[' && nebula::platform::read_stdin_timeout(&seq[1], 1, 25) == 1) {
                          if (seq[1] == 'D') {
                              rt_idx = (rt_idx + runtime_ids.size() - 1) % runtime_ids.size();
                              render_current();
@@ -1177,7 +1165,7 @@ void register_builtin_commands() {
 
     register_command(
         {"commands", "List user commands", [](ChatView& view, const std::string&) {
-             if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))
+             if (!nebula::platform::is_stdin_tty() || !nebula::platform::is_stdout_tty())
                  return run_session_command("/commands", view);
              const auto chat = open_chat();
              if (chat.empty())
@@ -1451,7 +1439,7 @@ void register_builtin_commands() {
 
     register_command(
         {"agents", "List available agents", [](ChatView& view, const std::string& args) {
-             if (!args.empty() || !isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))
+             if (!args.empty() || !nebula::platform::is_stdin_tty() || !nebula::platform::is_stdout_tty())
                  return run_session_command("/agents" + (args.empty() ? "" : " " + args), view);
              const auto chat = open_chat();
              const auto info = chat.empty() ? json::object() : tui::chat_info(chat, "session");
@@ -1726,7 +1714,7 @@ void register_builtin_commands() {
         {"auth", "Sign in to a provider: /auth chatgpt|claude|antigravity|opencode|openrouter|ollama|firecrawl",
          [](ChatView&, const std::string& raw_args) {
              std::string args = raw_args;
-             if (args.empty() && isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)) {
+             if (args.empty() && nebula::platform::is_stdin_tty() && nebula::platform::is_stdout_tty()) {
                  struct ProviderSpec {
                      const char* id;
                      const char* label;

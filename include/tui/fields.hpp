@@ -1,17 +1,15 @@
 #pragma once
 #include "linenoise.h"
+#include "platform/terminal.hpp"
 #include "tui/colors.hpp"
 #include <algorithm>
 #include <iostream>
 #include <string>
-#include <sys/ioctl.h>
-#include <unistd.h>
 #include <vector>
 
 namespace tui {
 inline size_t field_columns() {
-    winsize size{};
-    return ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) == 0 && size.ws_col ? size.ws_col : 80;
+    return static_cast<size_t>(nebula::platform::terminal_size().cols);
 }
 inline std::string field_value(const std::string& text) {
     return std::string(c(kWhite)) + text + c(kReset);

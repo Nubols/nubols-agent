@@ -7,8 +7,7 @@
 #include <iomanip>
 #include <iostream>
 #include <sstream>
-#include <sys/ioctl.h>
-#include <unistd.h>
+#include "platform/terminal.hpp"
 #include <utility>
 
 namespace tui {
@@ -127,7 +126,7 @@ void StreamMarkdown::emit_code_line() {
 // ---- Tables ----
 
 static const char* table_color(const char* style) {
-    return isatty(STDOUT_FILENO) && !std::getenv("NO_COLOR") ? style : "";
+    return nebula::platform::is_stdout_tty() && !std::getenv("NO_COLOR") ? style : "";
 }
 
 static std::string trim_cell(const std::string& text) {
@@ -299,9 +298,8 @@ void StreamMarkdown::emit_table() {
                 }
             alignment[col] = numeric && seen ? 2 : 1;
         }
-    winsize size{};
-    ioctl(STDOUT_FILENO, TIOCGWINSZ, &size);
-    const int available = std::max(2, (size.ws_col ? int(size.ws_col) : 80) - 1);
+    const auto size = nebula::platform::terminal_size();
+    const int available = std::max(2, size.cols - 1);
     int total = int(count - 1) * 2;
     for (int width : widths)
         total += width;
@@ -864,7 +862,7 @@ void StreamMarkdown::process(char c) {
     case State::LinkUrl:
         if (c == ')') {
             if (!link_label.empty() && is_link_scheme(link_url)) {
-                if (isatty(STDOUT_FILENO) && !std::getenv("NO_COLOR"))
+                if (nebula::platform::is_stdout_tty() && !std::getenv("NO_COLOR"))
                     std::cout << kUnderline << link_label << kReset << line_style() << std::flush;
                 else
                     std::cout << link_label << std::flush;
