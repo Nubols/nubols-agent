@@ -234,6 +234,11 @@ ALL_OBJS = $(SHARED_OBJS) $(NUBOLS_OBJS) $(NEBULAD_OBJS)
 
 all: nubols nubolsd
 
+release:
+	$(MAKE) clean
+	$(MAKE) all OPT="-Os -flto=auto" LDFLAGS="$(LDFLAGS) -flto=auto"
+	strip nubols nubolsd
+
 nubols: $(NUBOLS_OBJS) $(SHARED_OBJS)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ $^ $(LIBS)
 
