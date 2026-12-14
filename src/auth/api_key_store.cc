@@ -1,20 +1,14 @@
 #include "auth/api_key_store.hpp"
-#include "platform/process.hpp"
+#include "platform/subprocess.hpp"
 
 #include "runtime/configuration/credential_store.hpp"
 #include "session/session.hpp"
 
-#include <cerrno>
 #include <chrono>
-#include <csignal>
 #include <cstdlib>
 #include <exception>
-#include <fcntl.h>
 #include <map>
 #include <mutex>
-#include <poll.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 namespace {
 
@@ -38,62 +32,16 @@ struct HelperResult {
 
 HelperResult run_helper(const std::string& action, const std::string& id, const std::string& input = "") {
     HelperResult result;
-    const std::string helper = helper_path();
-    const std::string name = "nubols/" + id;
-    int to_child[2], from_child[2];
-    if (nebula::platform::pipe_cloexec(to_child) != 0)
+    nebula::platform::SubprocessOptions opts;
+    opts.argv = {helper_path(), action, "nubols/" + id};
+    opts.path_search = false;
+    opts.stdin_pipe = true;
+    opts.stderr_null = true;
+    const auto out = nebula::platform::run_command_capture(opts, input, 10000, 64 * 1024);
+    if (out.spawn_failed)
         return result;
-    if (nebula::platform::pipe_cloexec(from_child) != 0) {
-        close(to_child[0]);
-        close(to_child[1]);
-        return result;
-    }
-    const pid_t child = fork();
-    if (child == 0) {
-        dup2(to_child[0], STDIN_FILENO);
-        dup2(from_child[1], STDOUT_FILENO);
-        const int null = open("/dev/null", O_WRONLY);
-        if (null >= 0)
-            dup2(null, STDERR_FILENO);
-        execl(helper.c_str(), helper.c_str(), action.c_str(), name.c_str(), static_cast<char*>(nullptr));
-        _exit(127);
-    }
-    close(to_child[0]);
-    close(from_child[1]);
-    if (child < 0) {
-        close(to_child[1]);
-        close(from_child[0]);
-        return result;
-    }
-    // Keys are short; one write fits the pipe buffer. A helper that exits
-    // without reading must not kill Nubols with SIGPIPE: block it in this
-    // thread only (ignoring it process-wide would leak into every command).
-    // A helper that exits without reading must not kill Nubols with SIGPIPE.
-    if (!input.empty() && nebula::platform::write_no_sigpipe(to_child[1], input.data(), input.size()) < 0) {
-        // The helper's exit status reports the failure.
-    }
-    close(to_child[1]);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    char buffer[4096];
-    while (result.output.size() < 64 * 1024) {
-        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
-        if (left <= 0)
-            break;
-        pollfd ready{from_child[0], POLLIN, 0};
-        if (poll(&ready, 1, static_cast<int>(left)) <= 0)
-            break;
-        const auto count = read(from_child[0], buffer, sizeof(buffer));
-        if (count <= 0)
-            break;
-        result.output.append(buffer, static_cast<size_t>(count));
-    }
-    close(from_child[0]);
-    int status = 0;
-    if (std::chrono::steady_clock::now() >= deadline)
-        kill(child, SIGKILL);
-    while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
-    }
-    result.status = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    result.status = out.exit_code;
+    result.output = out.stdout_data;
     while (!result.output.empty() && (result.output.back() == '\n' || result.output.back() == '\r'))
         result.output.pop_back();
     return result;

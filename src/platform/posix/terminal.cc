@@ -134,6 +134,24 @@ int read_stdin_timeout(char* buf, std::size_t max_bytes, int timeout_ms) {
     }
 }
 
+namespace {
+void (*g_interrupt_cb)(void) = nullptr;
+void handle_interrupt_signal(int) {
+    if (g_interrupt_cb)
+        g_interrupt_cb();
+}
+} // namespace
+
+void install_interrupt_handler(void (*handler)(void)) {
+    g_interrupt_cb = handler;
+    struct sigaction sa {};
+    sa.sa_handler = handle_interrupt_signal;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT, &sa, nullptr);
+    sigaction(SIGTERM, &sa, nullptr);
+    signal(SIGPIPE, SIG_IGN);
+}
+
 bool write_stdout_all(const char* data, std::size_t size) {
     std::size_t written = 0;
     while (written < size) {

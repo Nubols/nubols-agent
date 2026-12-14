@@ -1,3 +1,6 @@
+#include "platform/fs.hpp"
+#include "platform/process.hpp"
+#include "platform/subprocess.hpp"
 #include "platform/terminal.hpp"
 #include "tui/app.hpp"
 #include "tui/background_view.hpp"
@@ -19,16 +22,14 @@
 
 #include <cctype>
 #include <cerrno>
-#include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <optional>
-#include <sys/wait.h>
-#include <unistd.h>
 #include <vector>
 
 extern "C" {
@@ -59,7 +60,7 @@ struct AppState {
 std::atomic<bool> turn_active{false};
 } // namespace
 
-static void handle_sigint(int) {
+static void handle_sigint() {
     if (turn_active.load())
         tui::interrupt.store(true);
     else if (tui::quit.load())
@@ -69,12 +70,7 @@ static void handle_sigint(int) {
 }
 
 static void install_signal_handlers() {
-    struct sigaction sa {};
-    sa.sa_handler = handle_sigint;
-    sigemptyset(&sa.sa_mask);
-    sigaction(SIGINT, &sa, nullptr);
-    sigaction(SIGTERM, &sa, nullptr);
-    signal(SIGPIPE, SIG_IGN);
+    nebula::platform::install_interrupt_handler(handle_sigint);
 }
 
 static char* hints_callback(const char* buf, int* color, int* bold) {
@@ -113,26 +109,18 @@ static bool finished() {
 }
 
 static char* edit_draft(const char* draft) {
-    char filename[] = "/tmp/nubols-draft-XXXXXX";
-    const int fd = mkstemp(filename);
-    if (fd < 0)
-        return nullptr;
+    static unsigned long draft_seq = 0;
+    const auto filename =
+        std::filesystem::temp_directory_path() /
+        ("nubols-draft-" + std::to_string(nebula::platform::process_id()) + "-" + std::to_string(++draft_seq) + ".txt");
     const std::string text = draft ? draft : "";
-    size_t offset = 0;
-    while (offset < text.size()) {
-        const ssize_t count = write(fd, text.data() + offset, text.size() - offset);
-        if (count <= 0) {
-            close(fd);
-            unlink(filename);
-            return nullptr;
-        }
-        offset += static_cast<size_t>(count);
-    }
-    close(fd);
+    if (!nebula::platform::create_new_file(filename, text.data(), text.size(), 0600))
+        return nullptr;
     const char* editor = std::getenv("VISUAL");
     if (!editor || !*editor)
         editor = std::getenv("EDITOR");
-    const std::string command = std::string("exec ") + (editor && *editor ? editor : "vi") + " \"$1\"";
+    const std::string chosen = (editor && *editor) ? std::string(editor)
+                                                   : (std::string(nebula::platform::os_name()) == "windows" ? "notepad.exe" : "vi");
     const bool restore_screen = tui::conversation_screen_enabled();
     if (restore_screen)
         tui::set_conversation_screen(false);
@@ -143,19 +131,13 @@ static char* edit_draft(const char* draft) {
                 tui::set_conversation_screen(true);
         }
     } editor_screen_reset{restore_screen};
-    const pid_t child = fork();
-    if (child == 0) {
-        execl("/bin/sh", "sh", "-c", command.c_str(), "nubols-editor", filename, nullptr);
-        _exit(127);
-    }
-    int status = 0;
-    if (child > 0)
-        while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
-        }
+    const int exit_code = nebula::platform::run_interactive_command({chosen, filename.string()});
     std::ifstream input(filename);
     std::string edited((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-    unlink(filename);
-    if (child < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0 || edited.size() >= 65536)
+    input.close();
+    std::error_code ec;
+    std::filesystem::remove(filename, ec);
+    if (exit_code != 0 || edited.size() >= 65536)
         return nullptr;
     return strdup(edited.c_str());
 }
