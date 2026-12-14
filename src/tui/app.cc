@@ -432,7 +432,10 @@ static void open_first_chat(AppState& app, const tui::Options& options) {
     if (options.initial_cwd.empty())
         app.cached_info = info;
     if (options.show_banner) {
-        print_banner();
+        if (info.contains("banner"))
+            print_banner(info["banner"]);
+        else
+            print_banner();
         print_session_info(info);
     } else {
         tui::set_thinking_hidden(info.at("hide_thinking"));

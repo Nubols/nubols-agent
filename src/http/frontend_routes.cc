@@ -50,6 +50,16 @@ std::string pending_path(const std::string& chat) {
     return nebula_dir() + "/pending/" + chat + ".json";
 }
 
+json custom_banner_json() {
+    std::ifstream file(nebula_dir() + "/banner.txt");
+    if (!file.is_open())
+        return nullptr;
+    std::ostringstream text;
+    if (file.good())
+        text << file.rdbuf();
+    return text.str();
+}
+
 // The prompts typed before, oldest first, in the format terminals share.
 constexpr std::size_t kRecallLimit = 500;
 std::mutex recall_mutex;
@@ -251,6 +261,7 @@ void open_chat(const httplib::Request& req, httplib::Response& res) {
     // An unsaved chat has no saved agent yet: describe the one in use.
     auto info = frontend_chat_json(chat, is_transient_chat(chat) && !requested.empty() ? "session" : "saved");
     info["agent_found"] = found;
+    info["banner"] = custom_banner_json();
     reply(res, info);
 }
 
@@ -359,11 +370,8 @@ void nebula::http::setup_frontend_routes(httplib::Server& svr, const std::shared
 
     svr.Get("/frontend/banner", [](const httplib::Request&, httplib::Response& res) {
         set_cors(res);
-        std::ifstream file(nebula_dir() + "/banner.txt");
-        std::ostringstream text;
-        if (file.good())
-            text << file.rdbuf();
-        reply(res, {{"custom", file.is_open()}, {"text", text.str()}});
+        const auto banner = custom_banner_json();
+        reply(res, {{"custom", banner.is_string()}, {"text", banner.is_string() ? banner.get<std::string>() : std::string{}}});
     });
 
     svr.Get("/frontend/recall", [](const httplib::Request&, httplib::Response& res) {

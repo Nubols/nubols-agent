@@ -5,7 +5,6 @@
 #include "tui/transcript.hpp"
 
 #include <iostream>
-#include <iterator>
 #include <random>
 #include <sstream>
 
