@@ -1,4 +1,5 @@
 #include "tui/terminal_attach.hpp"
+#include "platform/terminal.hpp"
 #include "tui/colors.hpp"
 #include "tui/display_lock.hpp"
 #include "tui/live_screen.hpp"
@@ -6,18 +7,13 @@
 #include "tui/runtime.hpp"
 #include "tui/terminal_capture.hpp"
 
-#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <mutex>
 #include <optional>
-#include <poll.h>
 #include <sstream>
-#include <sys/ioctl.h>
-#include <termios.h>
-#include <unistd.h>
 
 namespace tui {
 namespace {
@@ -38,15 +34,7 @@ std::string exit_text(const json& terminal) {
 constexpr std::size_t kReplayBytes = 64 * 1024;
 
 void write_all(const std::string& text) {
-    std::size_t offset = 0;
-    while (offset < text.size()) {
-        const ssize_t written = ::write(STDOUT_FILENO, text.data() + offset, text.size() - offset);
-        if (written < 0 && errno == EINTR)
-            continue;
-        if (written <= 0)
-            return;
-        offset += static_cast<std::size_t>(written);
-    }
+    (void)nebula::platform::write_stdout_all(text.data(), text.size());
 }
 
 // Command terminals come from a pipe: bare newlines need a carriage return
@@ -64,10 +52,8 @@ std::string for_screen(const char* data, std::size_t size, bool interactive) {
     return out;
 }
 
-winsize screen_size() {
-    winsize size{};
-    ioctl(STDOUT_FILENO, TIOCGWINSZ, &size);
-    return size;
+nebula::platform::TerminalSize screen_size() {
+    return nebula::platform::terminal_size();
 }
 
 void list(const std::string& chat) {
@@ -96,21 +82,22 @@ void list(const std::string& chat) {
 }
 
 void attach(const std::string& chat, const std::string& name, bool interactive) {
-    termios saved{};
-    if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO) || tcgetattr(STDIN_FILENO, &saved) != 0) {
+    if (!nebula::platform::is_stdin_tty() || !nebula::platform::is_stdout_tty()) {
+        std::cout << "Taking over a terminal needs an interactive terminal.\n";
+        return;
+    }
+    nebula::platform::RawModeGuard raw_mode(nebula::platform::RawModeKind::FullRaw);
+    if (!raw_mode.active()) {
         std::cout << "Taking over a terminal needs an interactive terminal.\n";
         return;
     }
     std::lock_guard<std::recursive_mutex> display(display_mutex());
     std::cout << std::flush;
-    termios raw = saved;
-    cfmakeraw(&raw);
-    tcsetattr(STDIN_FILENO, TCSANOW, &raw);
     std::mutex screen_mutex;
     RemoteTerminal terminal(chat, name, screen_mutex);
-    winsize size = screen_size();
+    auto size = screen_size();
     if (interactive)
-        terminal.resize(size.ws_row, size.ws_col);
+        terminal.resize(size.rows, size.cols);
 
     // Mouse reporting keeps wheel events distinct from real arrow keys even
     // in terminals that turn alternate-screen wheel input into cursor keys.
@@ -188,10 +175,10 @@ void attach(const std::string& chat, const std::string& name, bool interactive) 
                 return;
             LiveDocument document;
             document.feed(capture_terminal_history(terminal.raw()));
-            history_rows = document.rows(size.ws_col ? size.ws_col : 80);
+            history_rows = document.rows(size.cols > 0 ? size.cols : 80);
             viewport.follow();
         }
-        const size_t capacity = size.ws_row > 1 ? size.ws_row - 1 : 1;
+        const size_t capacity = size.rows > 1 ? size.rows - 1 : 1;
         viewport.update(history_rows.size(), capacity);
         viewport.move(direction, 3);
         if (viewport.following()) {
@@ -309,8 +296,8 @@ void attach(const std::string& chat, const std::string& name, bool interactive) 
                       c(kReset) + "\r\n");
             exited_shown = true;
         }
-        pollfd input{STDIN_FILENO, POLLIN, 0};
-        if (poll(&input, 1, 100) <= 0) {
+        const int count = nebula::platform::read_stdin_timeout(buffer, sizeof(buffer), 100);
+        if (count == 0) {
             {
                 std::lock_guard<std::mutex> lock(screen_mutex);
                 if (restore_mouse && !application_mouse && mode_pending.empty()) {
@@ -322,15 +309,14 @@ void attach(const std::string& chat, const std::string& name, bool interactive) 
                 std::lock_guard<std::mutex> lock(screen_mutex);
                 consume_input(true);
             }
-            const winsize now = screen_size();
-            if (interactive && (now.ws_row != size.ws_row || now.ws_col != size.ws_col)) {
+            const auto now = screen_size();
+            if (interactive && (now.rows != size.rows || now.cols != size.cols)) {
                 size = now;
-                terminal.resize(size.ws_row, size.ws_col);
+                terminal.resize(size.rows, size.cols);
             }
             continue;
         }
-        const ssize_t count = read(STDIN_FILENO, buffer, sizeof(buffer));
-        if (count <= 0)
+        if (count < 0)
             break;
         const std::string bytes(buffer, static_cast<std::size_t>(count));
         // Finished terminals still allow history browsing; ordinary keys return.
@@ -344,7 +330,7 @@ void attach(const std::string& chat, const std::string& name, bool interactive) 
     terminal.stop();
     if (interactive)
         terminal.resize(40, 160); // the size the agent reads at
-    tcsetattr(STDIN_FILENO, TCSANOW, &saved);
+    raw_mode.restore();
     // Back to the conversation's screen (the program's own modes are reset first).
     write_all("\033[>4;0m\033[?1000l\033[?1006l\033[0m\033[?7h\033[?25h\033[?2004l\033[?1049l");
 }

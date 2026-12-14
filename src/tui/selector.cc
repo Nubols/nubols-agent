@@ -1,5 +1,6 @@
 #include "tui/selector.hpp"
 #include "linenoise.h"
+#include "platform/terminal.hpp"
 #include "tui/colors.hpp"
 #include "tui/display_lock.hpp"
 
@@ -7,12 +8,9 @@
 #include <cctype>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <sstream>
-#include <sys/ioctl.h>
-#include <sys/select.h>
-#include <termios.h>
 #include <tuple>
-#include <unistd.h>
 
 namespace tui {
 
@@ -26,27 +24,21 @@ static constexpr const char* kWhiteText = "\033[97m";
 // ---- RAII terminal guard ----
 
 struct RawMode {
-    struct termios saved {};
-    bool active = false;
+    std::optional<nebula::platform::RawModeGuard> guard;
 
     bool enter() {
-        if (tcgetattr(STDIN_FILENO, &saved) == -1)
+        guard.emplace(nebula::platform::RawModeKind::Menu);
+        if (!guard->active()) {
+            guard.reset();
             return false;
-        struct termios raw = saved;
-        raw.c_iflag &= ~(ICRNL | IXON);
-        raw.c_lflag &= ~(ECHO | ICANON | ISIG); // ISIG off: Ctrl+C gives byte 3
-        raw.c_cc[VMIN] = 1;
-        raw.c_cc[VTIME] = 0;
-        if (tcsetattr(STDIN_FILENO, TCSANOW, &raw) != 0)
-            return false;
-        active = true;
+        }
         return true;
     }
 
     ~RawMode() {
-        if (!active)
+        if (!guard)
             return;
-        tcsetattr(STDIN_FILENO, TCSANOW, &saved);
+        guard->restore();
         std::cout << kEnableWrap << kShowCursor << std::flush;
     }
 };
@@ -73,17 +65,11 @@ static std::vector<std::string> split_lines(const std::string& text) {
 }
 
 static int terminal_cols() {
-    winsize ws{};
-    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0)
-        return ws.ws_col;
-    return 80;
+    return nebula::platform::terminal_size().cols;
 }
 
 static int terminal_rows() {
-    winsize ws{};
-    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_row > 0)
-        return ws.ws_row;
-    return 24;
+    return nebula::platform::terminal_size().rows;
 }
 
 static int visual_width(const std::string& text) {
@@ -416,14 +402,13 @@ static LiveRenderFrame render_live_rows(const std::string& prompt, const std::ve
 enum class Key { Up, Down, Left, Right, Toggle, Enter, Escape, Cancel, Other };
 enum class LiveKey { Up, Down, Left, Right, Enter, Cancel, Stop, Hooks, Scope, Default, Refresh, Other };
 
-static int timed_byte(int fd, unsigned char& byte, int timeout_ms) {
-    fd_set set;
-    FD_ZERO(&set);
-    FD_SET(fd, &set);
-    timeval timeout{timeout_ms / 1000, (timeout_ms % 1000) * 1000};
-    if (::select(fd + 1, &set, nullptr, nullptr, &timeout) <= 0)
+static int timed_byte(int /*fd*/, unsigned char& byte, int timeout_ms) {
+    char ch = 0;
+    const int n = nebula::platform::read_stdin_timeout(&ch, 1, timeout_ms);
+    if (n <= 0)
         return -1;
-    return static_cast<int>(read(fd, &byte, 1));
+    byte = static_cast<unsigned char>(ch);
+    return 1;
 }
 static Key decode_key(int fd, unsigned char byte) {
     if (byte == '\r' || byte == '\n')
@@ -597,7 +582,7 @@ int select_rows(const std::string& prompt, const std::vector<LiveSelectRow>& row
     std::vector<std::string> options;
     for (const auto& row : rows)
         options.push_back(row.title + row.suffix + (row.status.empty() ? "" : "  " + row.status));
-    if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))
+    if (!nebula::platform::is_stdin_tty() || !nebula::platform::is_stdout_tty())
         return plain_select(prompt, options);
     std::lock_guard<std::recursive_mutex> display_guard(display_mutex());
     RawMode term;
@@ -617,7 +602,7 @@ int select_rows(const std::string& prompt, const std::vector<LiveSelectRow>& row
             break;
         }
         int shortcut = -1;
-        const auto key = read_live_key(STDIN_FILENO, 120, numbered ? &shortcut : nullptr);
+        const auto key = read_live_key(0, 120, numbered ? &shortcut : nullptr);
         if (key == LiveKey::Enter) {
             if (shortcut >= static_cast<int>(rows.size()))
                 continue;
@@ -767,7 +752,7 @@ LiveSelectResult live_select_rows(const std::string& prompt, const std::function
             plain.push_back(row.title + (row.meta.empty() ? "" : "  " + row.meta));
         return {plain_select(prompt, plain), '\n'};
     };
-    if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))
+    if (!nebula::platform::is_stdin_tty() || !nebula::platform::is_stdout_tty())
         return plain_fallback();
 
     std::lock_guard<std::recursive_mutex> display_guard(display_mutex());
@@ -829,7 +814,7 @@ LiveSelectResult live_select_rows(const std::string& prompt, const std::function
     while (true) {
         bool query_changed = false;
         const LiveKey k =
-            searchable ? read_search_key(STDIN_FILENO, refresh_ms, query, query_changed) : read_live_key(STDIN_FILENO, refresh_ms);
+            searchable ? read_search_key(0, refresh_ms, query, query_changed) : read_live_key(0, refresh_ms);
         const bool changed_scope = k == LiveKey::Scope && toggle_scope && on_scope;
         if (changed_scope)
             current_prompt = on_scope();
@@ -958,7 +943,7 @@ std::vector<SettingRow> settings_select(const std::string& prompt, const std::ve
             checked[i].enabled = selected[i];
         return checked;
     };
-    if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))
+    if (!nebula::platform::is_stdin_tty() || !nebula::platform::is_stdout_tty())
         return plain();
 
     std::lock_guard<std::recursive_mutex> display_guard(display_mutex());
@@ -1008,7 +993,7 @@ std::vector<SettingRow> settings_select(const std::string& prompt, const std::ve
     auto rendered = render_live_rows(prompt, rows(), current, 0, 0, {}, footer_for(), hints);
     int width = terminal_cols(), height = terminal_rows();
     while (true) {
-        const auto key = read_picker_key(STDIN_FILENO, 120);
+        const auto key = read_picker_key(0, 120);
         if (key == Key::Escape)
             break;
         if (key == Key::Cancel) {
@@ -1075,7 +1060,7 @@ EffortSliderResult effort_slider_select(const std::string& title, const std::vec
                                         const std::string& hints) {
     if (labels.empty())
         return {};
-    if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))
+    if (!nebula::platform::is_stdin_tty() || !nebula::platform::is_stdout_tty())
         return {plain_select(title, labels), false};
 
     std::lock_guard<std::recursive_mutex> display_guard(display_mutex());
@@ -1159,7 +1144,7 @@ EffortSliderResult effort_slider_select(const std::string& title, const std::vec
     int width = terminal_cols(), height = terminal_rows();
     EffortSliderResult result;
     while (true) {
-        const auto key = read_live_key(STDIN_FILENO, 120);
+        const auto key = read_live_key(0, 120);
         if (key == LiveKey::Cancel) {
             result = {-1, false};
             break;

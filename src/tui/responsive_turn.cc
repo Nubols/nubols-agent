@@ -24,10 +24,8 @@
 #include <iostream>
 #include <map>
 #include <mutex>
-#include <poll.h>
+#include "platform/terminal.hpp"
 #include <sstream>
-#include <sys/ioctl.h>
-#include <unistd.h>
 extern "C" {
 #include "linenoise.h"
 }
@@ -158,15 +156,7 @@ void write_screen(const std::string& output) {
     std::lock_guard<std::recursive_mutex> display(display_mutex());
     std::cout.flush();
     observe_terminal_output(output.data(), output.size());
-    size_t written = 0;
-    while (written < output.size()) {
-        const auto count = write(STDOUT_FILENO, output.data() + written, output.size() - written);
-        if (count < 0 && errno == EINTR)
-            continue;
-        if (count <= 0)
-            break;
-        written += static_cast<size_t>(count);
-    }
+    (void)nebula::platform::write_stdout_all(output.data(), output.size());
 }
 std::atomic<bool> persistent_screen{false};
 LiveViewport conversation_viewport;
@@ -274,7 +264,7 @@ char* read_conversation_input() {
     char buffer[65536];
     linenoiseState editor{};
     const std::string marker = prompt_marker();
-    if (linenoiseEditStart(&editor, STDIN_FILENO, STDOUT_FILENO, buffer, sizeof(buffer), marker.c_str()) != 0)
+    if (linenoiseEditStart(&editor, 0, 1, buffer, sizeof(buffer), marker.c_str()) != 0)
         return nullptr;
     int columns = 0, height = 0;
     size_t body_width = 0;
@@ -294,10 +284,9 @@ char* read_conversation_input() {
             body_width = 0;
             dirty = true;
         }
-        winsize size{};
-        ioctl(STDOUT_FILENO, TIOCGWINSZ, &size);
-        const int next_columns = std::max(2, size.ws_col ? int(size.ws_col) : 80);
-        const int next_height = std::max(2, size.ws_row ? int(size.ws_row) : 24);
+        const auto size = nebula::platform::terminal_size();
+        const int next_columns = std::max(2, size.cols);
+        const int next_height = std::max(2, size.rows);
         if (columns != next_columns || height != next_height || linenoiseTakeResize())
             dirty = true;
         columns = next_columns;
@@ -353,11 +342,13 @@ char* read_conversation_input() {
             result = linenoiseInterrupted;
             break;
         }
-        pollfd fd{STDIN_FILENO, POLLIN, 0};
-        if (!linenoisePendingInput() && poll(&fd, 1, 100) <= 0)
-            continue;
-        if (fd.revents & (POLLHUP | POLLERR))
-            break;
+        if (!linenoisePendingInput()) {
+            const int ready = nebula::platform::wait_stdin_readable(100);
+            if (ready == 0)
+                continue;
+            if (ready < 0)
+                break;
+        }
         const size_t previous_len = editor.len, previous_pos = editor.pos;
         result = linenoiseEditFeed(&editor);
         dirty = true;
@@ -632,7 +623,7 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
     set_prompt_mode(info.value("security_mode", ""));
     const std::string prompt = prompt_marker();
     LiveScreenScope screen;
-    if (linenoiseEditStart(&editor, STDIN_FILENO, STDOUT_FILENO, buffer, sizeof(buffer), prompt.c_str()) != 0) {
+    if (linenoiseEditStart(&editor, 0, 1, buffer, sizeof(buffer), prompt.c_str()) != 0) {
         return {TurnEnd::Status::Failed, "terminal_input", "Could not open the live composer."};
     }
     tui::push_hook_render_suppression();
@@ -670,9 +661,8 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
     size_t painted_begin = 0;
     std::vector<std::string> painted_rows;
     auto dimensions = [] {
-        winsize size{};
-        ioctl(STDOUT_FILENO, TIOCGWINSZ, &size);
-        return std::pair<int, int>{std::max(2, size.ws_col ? int(size.ws_col) : 80), std::max(2, size.ws_row ? int(size.ws_row) : 24)};
+        const auto size = nebula::platform::terminal_size();
+        return std::pair<int, int>{std::max(2, size.cols), std::max(2, size.rows)};
     };
     auto queue_lines = [&] {
         std::vector<std::string> lines;
@@ -1039,9 +1029,8 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
         spinner_frame = frame;
         previous_queue = previews;
         previous_dimensions = dimensions();
-        pollfd pending{STDIN_FILENO, POLLIN, 0};
         if (approval && approval->input_prompt != dismissed_approval && presentation.empty() && !editor.bracketed_paste &&
-            now - last_typing >= std::chrono::seconds(2) && !linenoisePendingInput() && poll(&pending, 1, 0) == 0 &&
+            now - last_typing >= std::chrono::seconds(2) && !linenoisePendingInput() && nebula::platform::wait_stdin_readable(0) == 0 &&
             !cancel_requested) {
             const std::string saved_draft(editor.buf, editor.len);
             const size_t position = editor.pos;
@@ -1094,7 +1083,7 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
                 answer_run(*approval, choice);
             write_screen("\033[?1000h\033[?1002h\033[?1006h");
             linenoiseSetInitialText(saved_draft.c_str());
-            linenoiseEditStart(&editor, STDIN_FILENO, STDOUT_FILENO, buffer, sizeof(buffer), prompt.c_str());
+            linenoiseEditStart(&editor, 0, 1, buffer, sizeof(buffer), prompt.c_str());
             editor.pos = std::min(position, editor.len);
             dirty = true;
             last_typing = std::chrono::steady_clock::now();
@@ -1130,23 +1119,23 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
             if (scroll_on_end || viewport.following() || !queued.empty() || quit.load() || runtime_lost() || cancel_requested)
                 break;
         }
-        pollfd input{STDIN_FILENO, POLLIN, 0};
-        if (!linenoisePendingInput() && poll(&input, 1, backlog ? 8 : 50) <= 0) {
-            if (quit.load()) {
+        if (!linenoisePendingInput()) {
+            const int ready = nebula::platform::wait_stdin_readable(backlog ? 8 : 50);
+            if (ready == 0) {
+                if (quit.load()) {
+                    if (finished_result)
+                        break;
+                    request_cancel();
+                }
+                continue;
+            }
+            if (ready < 0) {
                 if (finished_result)
                     break;
                 request_cancel();
+                continue;
             }
-            continue;
         }
-        if (input.revents & (POLLHUP | POLLERR)) {
-            if (finished_result)
-                break;
-            request_cancel();
-            continue;
-        }
-        if (!(input.revents & POLLIN) && !linenoisePendingInput())
-            continue;
         char next;
         if (linenoiseReadInput(&next, 1) != 1)
             continue;
@@ -1155,15 +1144,14 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
         // (\033[<code>;5u). Normalize those four here so live streaming shortcuts
         // behave identically; push back any other escape sequence for linenoise.
         if (next == 27 && !editor.bracketed_paste) {
-            pollfd esc_fd{STDIN_FILENO, POLLIN, 0};
-            if (linenoisePendingInput() || poll(&esc_fd, 1, 10) > 0) {
+            if (linenoisePendingInput() || nebula::platform::wait_stdin_readable(10) > 0) {
                 char seq[32];
                 size_t used = 0;
                 if (linenoiseReadInput(&seq[0], 1) == 1) {
                     used = 1;
                     if (seq[0] == '[') {
                         while (used < sizeof(seq) - 1) {
-                            if (!linenoisePendingInput() && poll(&esc_fd, 1, 10) <= 0)
+                            if (!linenoisePendingInput() && nebula::platform::wait_stdin_readable(10) <= 0)
                                 break;
                             char ch = 0;
                             if (linenoiseReadInput(&ch, 1) != 1)
@@ -1382,7 +1370,7 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
                 hint_until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
             }
             dirty = true;
-            linenoiseEditStart(&editor, STDIN_FILENO, STDOUT_FILENO, buffer, sizeof(buffer), prompt.c_str());
+            linenoiseEditStart(&editor, 0, 1, buffer, sizeof(buffer), prompt.c_str());
             continue;
         }
         {
@@ -1395,7 +1383,7 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
             }
         }
         add_recall(input_text);
-        linenoiseEditStart(&editor, STDIN_FILENO, STDOUT_FILENO, buffer, sizeof(buffer), prompt.c_str());
+        linenoiseEditStart(&editor, 0, 1, buffer, sizeof(buffer), prompt.c_str());
     }
     if (persistent_screen)
         conversation_viewport = viewport;

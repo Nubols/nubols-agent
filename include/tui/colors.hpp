@@ -1,12 +1,12 @@
 #pragma once
+#include "platform/terminal.hpp"
 #include <cstdlib>
-#include <unistd.h>
 
 namespace tui {
 
 // Returns true when ANSI escape codes should be emitted.
 inline bool color_ok() {
-    static const bool v = isatty(STDOUT_FILENO) && !std::getenv("NO_COLOR");
+    static const bool v = nebula::platform::is_stdout_tty() && !std::getenv("NO_COLOR");
     return v;
 }
 

@@ -1,7 +1,5 @@
 #include "tui/runtime.hpp"
-
-#include <termios.h>
-#include <unistd.h>
+#include "platform/terminal.hpp"
 
 namespace tui {
 void connect_runtime(nebula::client::Endpoint endpoint) {
@@ -17,21 +15,7 @@ std::optional<nlohmann::json> wait_for_chat(const std::string& method, const std
     // The continuous editor leaves ISIG disabled between prompts, and no
     // editor reads Ctrl+C now: let the terminal deliver SIGINT meanwhile,
     // without flushing queued input.
-    struct InterruptScope {
-        termios saved{};
-        bool changed = false;
-        InterruptScope() {
-            if (tcgetattr(STDIN_FILENO, &saved) != 0)
-                return;
-            auto waiting = saved;
-            waiting.c_lflag |= ISIG | NOFLSH;
-            changed = tcsetattr(STDIN_FILENO, TCSANOW, &waiting) == 0;
-        }
-        ~InterruptScope() {
-            if (changed)
-                tcsetattr(STDIN_FILENO, TCSANOW, &saved);
-        }
-    } interrupts;
+    nebula::platform::InterruptScope interrupts;
     try {
         return runtime().request(method, path, body, stopped);
     } catch (const nebula::client::RuntimeError& error) {

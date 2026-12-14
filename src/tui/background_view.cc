@@ -10,7 +10,7 @@
 #include <iostream>
 #include <map>
 #include <mutex>
-#include <unistd.h>
+#include "platform/terminal.hpp"
 #include <vector>
 namespace tui {
 static std::atomic<int> g_render_suppression{0};
@@ -87,7 +87,7 @@ static void render_hook_output_locked(const std::string& target_chat, const std:
     if (open_chat() != target_chat)
         return;
 
-    if (isatty(STDOUT_FILENO))
+    if (nebula::platform::is_stdout_tty())
         std::cout << "\r\033[2K" << std::flush;
 
     // The event and its input (gray), then the agent's reply in full, as in a
@@ -113,7 +113,7 @@ static void render_hook_output_locked(const std::string& target_chat, const std:
     if (!out.text.empty())
         tui::render_assistant_message(out.text);
 
-    if (isatty(STDOUT_FILENO) && !conversation_screen.load())
+    if (nebula::platform::is_stdout_tty() && !conversation_screen.load())
         std::cout << "\r" << PROMPT << std::flush;
 }
 
@@ -177,7 +177,7 @@ static void flush_subagent_output(const std::string& child, const BufferedRunOut
     if (!display_guard.owns_lock() || open_chat() != child || g_render_suppression.load(std::memory_order_relaxed) > 0)
         return;
 
-    if (isatty(STDOUT_FILENO))
+    if (nebula::platform::is_stdout_tty())
         std::cout << "\r\033[2K" << std::flush;
 
     if (!out.thinking.empty())
@@ -186,7 +186,7 @@ static void flush_subagent_output(const std::string& child, const BufferedRunOut
     if (!out.text.empty())
         tui::render_assistant_message(out.text);
 
-    if (isatty(STDOUT_FILENO))
+    if (nebula::platform::is_stdout_tty())
         std::cout << "\r\033[38;5;244m> \033[0m" << std::flush;
 }
 
@@ -198,7 +198,7 @@ static void render_subagent_tool_pending(const std::string& child, const std::st
         return;
     if (open_chat() != child || g_render_suppression.load(std::memory_order_relaxed) > 0)
         return;
-    if (isatty(STDOUT_FILENO))
+    if (nebula::platform::is_stdout_tty())
         std::cout << "\r\033[2K" << std::flush;
     tui::render_tool_call_pending(name, args);
 }

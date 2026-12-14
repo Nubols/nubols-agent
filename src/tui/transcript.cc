@@ -14,8 +14,7 @@
 #include <iomanip>
 #include <iostream>
 #include <sstream>
-#include <sys/ioctl.h>
-#include <unistd.h>
+#include "platform/terminal.hpp"
 #include <utility>
 
 namespace tui {
@@ -57,11 +56,7 @@ static std::string clip_cells(const std::string& text, std::size_t budget) {
             std::size_t size = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
             if (end + size > text.size())
                 break;
-            unsigned int glyph = lead & (size == 1 ? 0x7f : size == 2 ? 0x1f : size == 3 ? 0x0f : 0x07);
-            for (std::size_t i = 1; i < size; ++i)
-                glyph = (glyph << 6) | (static_cast<unsigned char>(text[end + i]) & 0x3f);
-            const int measured = wcwidth(static_cast<wchar_t>(glyph));
-            const auto width = static_cast<std::size_t>(measured < 0 ? 1 : measured);
+            const auto width = linenoiseDisplayWidth(text.data() + end, size);
             if (cells + width > limit)
                 break;
             cells += width;
@@ -82,9 +77,7 @@ static void render_tool_header(const std::string& name, const json& args, std::s
         primary = args.value("cmd", args.value("command", ""));
     if (name == "search_files")
         primary = args.value("pattern", "") + " in " + args.value("path", ".");
-    winsize size{};
-    ioctl(STDOUT_FILENO, TIOCGWINSZ, &size);
-    const std::size_t width = size.ws_col ? size.ws_col : 100;
+    const std::size_t width = static_cast<std::size_t>(nebula::platform::terminal_size().cols);
     const auto overhead = label.size() + 10 + reserved;
     const auto budget = width > overhead ? width - overhead : 1;
     // Commands remain a compact overview; the approval shows the full command.
@@ -494,9 +487,7 @@ void render_event_message(const std::string& hook, const std::string& source, co
         headline = label;
         input = text;
     }
-    winsize size{};
-    ioctl(STDOUT_FILENO, TIOCGWINSZ, &size);
-    const std::size_t width = size.ws_col ? size.ws_col : 100;
+    const std::size_t width = static_cast<std::size_t>(nebula::platform::terminal_size().cols);
     // Reserve the prefix and one terminal cell to prevent automatic wrapping.
     const auto budget = width > 8 ? width - 8 : 1;
     std::cout << (blank_row ? "\r\n" : "\r\033[2K") << c(kCyan) << "[hook]" << c(kReset) << " " << c(kWhite)
@@ -521,9 +512,7 @@ void render_event(const json& message, bool blank_row) {
 void render_event_output(const std::string& text) {
     if (text.empty())
         return;
-    winsize size{};
-    ioctl(STDOUT_FILENO, TIOCGWINSZ, &size);
-    const std::size_t width = size.ws_col ? size.ws_col : 100;
+    const std::size_t width = static_cast<std::size_t>(nebula::platform::terminal_size().cols);
     const auto preview = make_preview(text, 5, width > 3 ? width - 3 : 1);
     for (const auto& line : preview.lines)
         std::cout << c(kGray) << "  " << line << c(kReset) << "\r\n";
