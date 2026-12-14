@@ -169,6 +169,23 @@ int read_stdin_timeout(char* buf, std::size_t max_bytes, int timeout_ms) {
     return got > 0 ? static_cast<int>(got) : -1;
 }
 
+namespace {
+void (*g_interrupt_cb)(void) = nullptr;
+BOOL WINAPI handle_console_ctrl(DWORD ctrl_type) {
+    if (ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT || ctrl_type == CTRL_CLOSE_EVENT) {
+        if (g_interrupt_cb)
+            g_interrupt_cb();
+        return TRUE;
+    }
+    return FALSE;
+}
+} // namespace
+
+void install_interrupt_handler(void (*handler)(void)) {
+    g_interrupt_cb = handler;
+    SetConsoleCtrlHandler(handle_console_ctrl, TRUE);
+}
+
 bool write_stdout_all(const char* data, std::size_t size) {
     const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
     if (out == INVALID_HANDLE_VALUE || out == nullptr)

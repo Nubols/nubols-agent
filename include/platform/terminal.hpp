@@ -66,6 +66,10 @@ int wait_stdin_readable(int timeout_ms);
 // Returns > 0 bytes read, 0 on timeout, -1 on EOF or error.
 int read_stdin_timeout(char* buf, std::size_t max_bytes, int timeout_ms);
 
+// Install a process-wide Ctrl+C / termination handler (SIGINT+SIGTERM & ignore
+// SIGPIPE on POSIX; SetConsoleCtrlHandler on Windows).
+void install_interrupt_handler(void (*handler)(void));
+
 // Write all `size` bytes to stdout, retrying on EINTR / short writes.
 bool write_stdout_all(const char* data, std::size_t size);
 

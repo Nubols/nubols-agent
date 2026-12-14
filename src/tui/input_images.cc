@@ -1,17 +1,14 @@
 #include "tui/input_images.hpp"
 #include "linenoise.h"
+#include "platform/process.hpp"
+#include "platform/subprocess.hpp"
 #include "tui/runtime.hpp"
+#include "util/crypto.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
-#include <fcntl.h>
 #include <filesystem>
 #include <map>
-#include "util/crypto.hpp"
-#include <poll.h>
-#include <signal.h>
-#include <sys/wait.h>
-#include <unistd.h>
 #include <vector>
 
 namespace tui {
@@ -35,67 +32,30 @@ std::string copied_text_token(unsigned number) {
 }
 struct DraftCleanup {
     ~DraftCleanup() {
+        std::error_code ec;
         for (const auto& entry : images)
-            unlink(entry.second.c_str());
+            std::filesystem::remove(entry.second, ec);
     }
 } draft_cleanup;
 
 // The clipboard belongs to the terminal host, not the agent loop or HTTP server.
 std::string clipboard_command(const std::vector<std::string>& arguments) {
-    int pipefd[2];
-    if (pipe(pipefd) != 0)
+    nebula::platform::SubprocessOptions opts;
+    opts.argv = arguments;
+    opts.stdin_null = true;
+    opts.stderr_null = true;
+    const auto out = nebula::platform::run_command_capture(opts, {}, 6000, 14 * 1024 * 1024);
+    if (out.spawn_failed || out.timed_out || out.truncated || out.exit_code != 0)
         return {};
-    std::vector<char*> argv;
-    for (const auto& arg : arguments)
-        argv.push_back(const_cast<char*>(arg.c_str()));
-    argv.push_back(nullptr);
-    const auto pid = fork();
-    if (pid == 0) {
-        dup2(pipefd[1], STDOUT_FILENO);
-        const int nullfd = open("/dev/null", O_RDWR);
-        if (nullfd >= 0) {
-            dup2(nullfd, STDERR_FILENO);
-            dup2(nullfd, STDIN_FILENO);
-            close(nullfd);
-        }
-        close(pipefd[0]);
-        close(pipefd[1]);
-        execvp(argv[0], argv.data());
-        _exit(127);
-    }
-    close(pipefd[1]);
-    if (pid < 0) {
-        close(pipefd[0]);
-        return {};
-    }
-    std::string output;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(6);
-    bool complete = false;
-    while (std::chrono::steady_clock::now() < deadline && output.size() <= 14 * 1024 * 1024) {
-        pollfd descriptor{pipefd[0], POLLIN | POLLHUP, 0};
-        if (poll(&descriptor, 1, 100) <= 0)
-            continue;
-        char bytes[8192];
-        const auto count = read(pipefd[0], bytes, sizeof(bytes));
-        if (count <= 0) {
-            complete = true;
-            break;
-        }
-        output.append(bytes, count);
-    }
-    close(pipefd[0]);
-    if (!complete)
-        kill(pid, SIGKILL);
-    int status = 0;
-    waitpid(pid, &status, 0);
-    return complete && WIFEXITED(status) && WEXITSTATUS(status) == 0 ? output : std::string{};
+    return out.stdout_data;
 }
 
 char* paste_image(const char* draft, size_t available) {
     size_t total = 0;
     for (auto it = images.begin(); it != images.end();) {
         if (std::string(draft).find(image_token(it->first)) == std::string::npos) {
-            unlink(it->second.c_str());
+            std::error_code ec;
+            std::filesystem::remove(it->second, ec);
             it = images.erase(it);
         } else {
             std::error_code error;
@@ -109,7 +69,7 @@ char* paste_image(const char* draft, size_t available) {
     if (available < token.size())
         return nullptr;
     std::string png;
-    if (getenv("WSL_DISTRO_NAME") || getenv("WSL_INTEROP")) {
+    if (std::string(nebula::platform::os_name()) == "windows" || getenv("WSL_DISTRO_NAME") || getenv("WSL_INTEROP")) {
         const auto encoded =
             clipboard_command({"powershell.exe", "-NoProfile", "-STA", "-Command",
                                "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; "
@@ -251,8 +211,10 @@ std::string attach_draft_images(const std::string& text) {
         const std::string tok = image_token(number);
         if (expanded.find(tok) != std::string::npos)
             paths += tok + "\t" + path + "\n";
-        else
-            unlink(path.c_str());
+        else {
+            std::error_code ec;
+            std::filesystem::remove(path, ec);
+        }
     }
     images.clear();
     next_image = 1;
