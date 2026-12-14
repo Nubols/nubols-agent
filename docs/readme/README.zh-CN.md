@@ -80,7 +80,7 @@ nubols --serve                              # 需身份验证的 HTTP / SSE API
 
 ## 快速开始
 
-**Linux x86_64 · Windows 通过 WSL 2 使用 · macOS 为实验性支持**
+**Linux x86_64 · Windows x86_64（原生与 WSL 2）· macOS 为实验性支持**
 
 在 Linux 或 WSL 2 中的 Ubuntu 上安装：
 
@@ -100,14 +100,14 @@ nubols
 <details>
 <summary><strong>Windows 安装</strong></summary>
 
-在 PowerShell 中运行以下命令。它会安装到默认 WSL 发行版中，并在 Windows 中添加
-`nubols` 命令；该命令会在 WSL 中以当前文件夹为工作目录运行：
+在 PowerShell 中运行以下命令。它会直接安装原生 Windows 可执行文件 `nubols.exe` 到
+`%LOCALAPPDATA%\Nubols\bin` 并添加到用户 `PATH`（无需 WSL 或管理员权限）：
 
 ```powershell
 irm https://nubols.com/install.ps1 | iex
 ```
 
-Agent 并非 Windows 原生可执行文件。前置条件和其他平台的说明见[安装指南](../installation.md)。
+如需改在 WSL 2 中安装，请先设置 `$env:NUBOLS_WSL = '1'`。前置条件和其他平台的说明见[安装指南](../installation.md)。
 
 </details>
 
@@ -125,7 +125,7 @@ make -j2 nubols
 受支持的 Linux 发行构建会动态链接发行版的库，需要 CA 证书、供 Shell 工具使用的 Bash，
 以及供编辑跟踪使用的 Git。它不是完全静态链接的可执行文件。
 详见[构建产物兼容性约定](../linux-compatibility.md)。
-macOS 支持仍处于实验阶段；不支持原生 Windows。
+Windows x86_64 提供零外部 DLL 依赖的独立 `nubols.exe`；macOS 支持仍处于实验阶段。
 
 </details>
 

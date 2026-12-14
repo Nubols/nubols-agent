@@ -10,6 +10,12 @@ On Linux or in WSL 2 on Windows:
 curl -fsSL https://nubols.com/install.sh | bash
 ```
 
+On native Windows (PowerShell):
+
+```powershell
+irm https://nubols.com/install.ps1 | iex
+```
+
 Or build from source (Ubuntu, Debian, WSL):
 
 ```sh

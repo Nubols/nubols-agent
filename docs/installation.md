@@ -7,7 +7,7 @@ Nubols is one program, `nubols`, that you run in a terminal inside a project. Th
 | System | How to install | Status |
 | --- | --- | --- |
 | Linux x86_64 | [Install script](#install-with-the-script) | Supported; Ubuntu 22.04 and 24.04 are the qualification targets |
-| Windows | `irm https://nubols.com/install.ps1 \| iex` in PowerShell installs it inside WSL 2; or run the install script in a WSL 2 Ubuntu terminal | Supported through WSL |
+| Windows x86_64 | `irm https://nubols.com/install.ps1 \| iex` in PowerShell installs native `nubols.exe` (set `$env:NUBOLS_WSL = '1'` to install inside WSL 2 instead) | Native Windows (x86_64) & WSL 2 |
 | macOS (Apple Silicon or Intel) | [Install script](#install-with-the-script) (experimental prebuilt) or [build from source](#build-on-macos) | Experimental; not release-tested; sandbox mode is not available |
 | Linux arm64, other distributions | [Install script with `--from-source`](#compile-it-yourself) | Not yet tested |
 
@@ -27,6 +27,20 @@ curl -fsSL https://nubols.com/install.sh | bash -s -- --uninstall       # remove
 ```
 
 For the default installation, the script adds `~/.local/bin` to your Bash, Zsh or POSIX shell startup files when it is missing from `PATH`. Open a new terminal, or run `export PATH="$HOME/.local/bin:$PATH"` in the current one, then [check the installation](#check-the-installation). Other shells and custom `--prefix` locations receive manual PATH instructions. Uninstall preserves shell configuration. To read the script before running it, download it with `curl -fsSL https://nubols.com/install.sh -o install.sh`, read it, then run `bash install.sh`.
+
+### Install on Windows (native)
+
+In PowerShell (Windows 10/11 x86_64, no admin rights or WSL required):
+
+```powershell
+irm https://nubols.com/install.ps1 | iex
+```
+
+This downloads `nubols-windows-x86_64.zip`, verifies its SHA-256 checksum, installs `nubols.exe` into `%LOCALAPPDATA%\Nubols\bin`, and adds that folder to your user `PATH`. Shell tools use PowerShell (`pwsh.exe` if installed, otherwise `powershell.exe`; override with `NUBOLS_SHELL`). To install the Linux runtime inside WSL 2 instead, run:
+
+```powershell
+$env:NUBOLS_WSL = '1'; irm https://nubols.com/install.ps1 | iex
+```
 
 ### Compile it yourself
 

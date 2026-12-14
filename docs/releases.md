@@ -12,7 +12,7 @@ see GitHub addresses: `https://nubols.com` redirects stable paths there
 | Address | Redirects to |
 | --- | --- |
 | `https://nubols.com/install.sh` | `install.sh` of the latest release |
-| `https://nubols.com/install.ps1` | `install.ps1` (Windows, installs inside WSL) of the latest release |
+| `https://nubols.com/install.ps1` | `install.ps1` (Windows native `nubols.exe`, or WSL with `NUBOLS_WSL=1`) of the latest release |
 | `https://nubols.com/releases/agent/latest.txt` | `latest.txt` of the latest release |
 | `https://nubols.com/releases/agent/v<version>/<file>` | that file of release `v<version>` |
 
@@ -20,10 +20,11 @@ Each release holds:
 
 ```
 install.sh
-install.ps1                      Windows: runs install.sh inside WSL, adds a nubols command
+install.ps1                      Windows: installs native nubols.exe (or WSL with NUBOLS_WSL=1)
 latest.txt                       the version, for example 0.2.5
 SHA256SUMS                       one line per archive
 nubols-linux-x86_64.tar.gz       built on Ubuntu 22.04, runs on 22.04 and newer
+nubols-windows-x86_64.zip        standalone native Windows x86_64 nubols.exe (zero third-party DLLs)
 nubols-darwin-arm64.tar.gz       macOS 13+, OpenSSL linked in (experimental)
 nubols-darwin-x86_64.tar.gz      the same for Intel Macs (experimental)
 ```
