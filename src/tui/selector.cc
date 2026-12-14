@@ -525,13 +525,25 @@ static Key decode_key_ex(int fd, unsigned char byte, unsigned char* csi_control_
             return Key::Left;
         return Key::Other;
     }
-    // Reporting can have an in-flight event when focus transfers to a picker.
-    // Consume its coordinates together; digits must never become shortcuts.
+    // SGR mouse events (\033[<btn;x;yM): turn wheel up/down (64/65) into menu
+    // navigation and consume other mouse coordinates so digits never leak.
     if (direction == '<') {
+        int button = 0;
+        bool in_button = true;
         unsigned char next;
-        while (timed_byte(fd, next, 100) == 1)
-            if (next == 'M' || next == 'm')
+        while (timed_byte(fd, next, 100) == 1) {
+            if (in_button && next >= '0' && next <= '9')
+                button = button * 10 + (next - '0');
+            else if (next == ';')
+                in_button = false;
+            if (next == 'M' || next == 'm') {
+                if (next == 'M' && button == 64)
+                    return Key::Up;
+                if (next == 'M' && button == 65)
+                    return Key::Down;
                 break;
+            }
+        }
         return Key::Other;
     }
     if (direction == 'M') {

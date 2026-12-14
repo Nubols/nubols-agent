@@ -151,6 +151,15 @@ bool pump_console_events_locked(HANDLE h) {
         for (DWORD i = 0; i < got; ++i) {
             if (records[i].EventType == KEY_EVENT) {
                 translate_key_event(records[i].Event.KeyEvent);
+            } else if (records[i].EventType == MOUSE_EVENT) {
+                const auto& mouse = records[i].Event.MouseEvent;
+                if ((mouse.dwEventFlags & MOUSE_WHEELED) != 0) {
+                    const short delta = static_cast<short>(HIWORD(mouse.dwButtonState));
+                    if (delta > 0)
+                        g_input_buf += "\033[<64;1;1M";
+                    else if (delta < 0)
+                        g_input_buf += "\033[<65;1;1M";
+                }
             } else if (records[i].EventType == WINDOW_BUFFER_SIZE_EVENT) {
                 if (g_resize_cb)
                     g_resize_cb();
@@ -166,7 +175,7 @@ bool set_raw_console_mode(HANDLE in) {
     // Do not set ENABLE_VIRTUAL_TERMINAL_INPUT with ReadConsoleInputW: Windows
     // conhost only translates VT sequences for ReadFile/ReadConsole, whereas
     // ReadConsoleInputW delivers clean KEY_EVENT_RECORDs with UnicodeChar + VK codes.
-    return SetConsoleMode(in, ENABLE_EXTENDED_FLAGS | ENABLE_WINDOW_INPUT) != 0;
+    return SetConsoleMode(in, ENABLE_EXTENDED_FLAGS | ENABLE_WINDOW_INPUT | ENABLE_MOUSE_INPUT) != 0;
 }
 
 bool is_console_handle(DWORD std_id) {
