@@ -16,5 +16,6 @@ void install_frontend_events(const std::string& terminal_hint);
 // (active_chat) reach it instead of starting a background turn.
 std::shared_ptr<EventChannel> connect_frontend();
 void disconnect_frontend(const std::shared_ptr<EventChannel>& channel);
+void close_frontend_events();
 
 } // namespace nebula::http

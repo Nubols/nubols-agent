@@ -100,4 +100,12 @@ void disconnect_frontend(const std::shared_ptr<EventChannel>& channel) {
         connected.reset();
 }
 
+void close_frontend_events() {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (connected) {
+        connected->finish();
+        connected.reset();
+    }
+}
+
 } // namespace nebula::http

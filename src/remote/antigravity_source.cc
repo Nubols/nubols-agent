@@ -2,6 +2,7 @@
 
 #include "config/mcp.hpp"
 #include "platform/process.hpp"
+#include "runtime/execution/process_state.hpp"
 #include "runtime/execution/run_context.hpp"
 #include "runtime/execution/run_registry.hpp"
 #include "runtime/input_images.hpp"
@@ -277,7 +278,7 @@ std::optional<json> rpc_call(AcpProcess& proc, const std::string& method, const 
     while (std::chrono::steady_clock::now() < deadline) {
         if (stop_flag && stop_flag->load())
             return std::nullopt;
-        const auto msg = proc.next(100ms);
+        const auto msg = proc.next(25ms);
         if (!msg) {
             if (proc.ended())
                 return std::nullopt;
@@ -505,6 +506,8 @@ bool has_standby_process(const std::string& exe, SecurityMode mode) {
 std::atomic<bool> prewarm_running{false};
 
 CachedStatus probe_status() {
+    if (g_stop.load())
+        return {{{"status", "error"}, {"authenticated", false}}, {}, {}, {}};
     const std::string exe = executable_path();
     if (exe.empty())
         return {{{"status", "missing"}, {"authenticated", false}}, {}, {}, std::chrono::steady_clock::now() + 30s};
@@ -520,11 +523,11 @@ CachedStatus probe_status() {
                                {{"protocolVersion", 1},
                                 {"clientCapabilities", json::object()},
                                 {"clientInfo", {{"name", "nubols"}, {"version", nebula::runtime::kVersion}}}},
-                               kStartupLimit, nullptr, &err);
+                               kStartupLimit, &g_stop, &err);
     if (!init)
         return {{{"status", is_auth_error(err) ? "signed_out" : "error"}, {"authenticated", false}}, {}, {}, negative_expiry()};
     err = nullptr;
-    const auto session = rpc_call(*proc, "session/new", {{"cwd", cwd}, {"mcpServers", json::array()}}, kStartupLimit, nullptr, &err);
+    const auto session = rpc_call(*proc, "session/new", {{"cwd", cwd}, {"mcpServers", json::array()}}, kStartupLimit, &g_stop, &err);
     if (!session) {
         if (is_auth_error(err))
             return {{{"status", "signed_out"}, {"authenticated", false}}, {}, {}, negative_expiry()};

@@ -418,8 +418,15 @@ static void open_first_chat(AppState& app, const tui::Options& options) {
         std::cerr << "[warn] agent not found: " << options.agent << "\n";
     else if (info.at("agent").is_string())
         app.agent = info.at("agent");
-    app.view.load(app.chat_name);
-    app.pending_input = tui::load_queued_input(app.chat_name);
+    if (continued.empty()) {
+        app.view.clear();
+        app.pending_input.clear();
+    } else {
+        app.view.load(app.chat_name);
+        app.pending_input = tui::load_queued_input(app.chat_name);
+    }
+    if (options.initial_cwd.empty())
+        app.cached_info = info;
     if (options.show_banner) {
         print_banner();
         print_session_info(info);

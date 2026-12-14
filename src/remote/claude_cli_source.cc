@@ -5,6 +5,7 @@
 #include "remote/provider_process.hpp"
 #include "remote/tool_protocol.hpp"
 
+#include "runtime/execution/process_state.hpp"
 #include "runtime/execution/run_context.hpp"
 #include "runtime/input_images.hpp"
 #include "runtime/runtime_info.hpp"
@@ -98,7 +99,9 @@ Connection recent_connection() {
     const std::lock_guard lock(mutex);
     if (std::chrono::steady_clock::now() < expires)
         return last;
-    last = connection();
+    if (g_stop.load())
+        return {{}, "error", {}, {}};
+    last = connection(&g_stop);
     expires = std::chrono::steady_clock::now() + (last.status == "connected" ? 30s : 5s);
     return last;
 }

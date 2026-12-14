@@ -117,6 +117,7 @@ void shutdown_runtime(httplib::Server* server, RuntimeThreads& threads) noexcept
     }
     try {
         SessionManager::instance().close_all_event_buses();
+        nebula::http::close_frontend_events();
     } catch (...) {
     }
     try {
