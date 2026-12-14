@@ -24,7 +24,7 @@ std::vector<InputImage> input_images(const std::string& content) {
         const auto separator = path.find('\t');
         if (separator != std::string::npos && path.front() == '[') {
             label = path.substr(0, separator);
-            if (!std::regex_match(label, std::regex("\\[Image [1-9][0-9]*\\]")))
+            if (!std::regex_match(label, std::regex("\\[Image #?[1-9][0-9]*\\]")))
                 throw std::runtime_error("Invalid image attachment label");
             path.erase(0, separator + 1);
         }

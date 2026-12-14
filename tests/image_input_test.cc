@@ -64,31 +64,31 @@ int main() {
     editor.ifd = STDIN_FILENO;
     editor.ofd = STDOUT_FILENO;
     assert(linenoiseEditFeedChar(&editor, 22) == linenoiseEditMore);
-    assert(std::string(buffer) == "[Image 1]" && editor.pos == 9);
+    assert(std::string(buffer) == "[Image #1]" && editor.pos == 10);
     linenoiseEditFeedChar(&editor, 2);
     assert(editor.pos == 0);
     linenoiseEditFeedChar(&editor, 6);
-    assert(editor.pos == 9);
+    assert(editor.pos == 10);
     linenoiseEditFeedChar(&editor, 127);
     assert(editor.len == 0 && editor.pos == 0);
     linenoiseEditFeedChar(&editor, 22);
-    assert(std::string(buffer) == "[Image 2]");
+    assert(std::string(buffer) == "[Image #2]");
     const auto content = tui::attach_draft_images(buffer);
-    assert(content.find("[Image 2]\n\nAttached files:\n") == 0);
+    assert(content.find("[Image #2]\n\nAttached files:\n") == 0);
     assert(std::distance(std::filesystem::directory_iterator(root / "nubols/clipboard"), std::filesystem::directory_iterator{}) == 1);
     const auto images = nebula::runtime::input_images(content);
-    assert(images.size() == 1 && images[0].media_type == "image/png" && images[0].label == "[Image 2]");
+    assert(images.size() == 1 && images[0].media_type == "image/png" && images[0].label == "[Image #2]");
     json request = {{"system", ""}, {"messages", json::array({{{"role", "user"}, {"content", content}}})}};
     const auto responses = build_openai_responses_request(request, {{"model", "test"}});
     assert(responses["input"][0]["content"].back()["type"] == "input_image");
-    assert(responses["input"][0]["content"][1]["text"] == "[Image 2]");
+    assert(responses["input"][0]["content"][1]["text"] == "[Image #2]");
     const auto chat = build_openai_chat_completions_request(request, {{"model", "test"}});
     assert(chat["messages"][0]["content"].back()["type"] == "image_url");
     const auto anthropic = build_anthropic_messages_request(request, {{"model", "test"}});
     assert(anthropic["messages"][0]["content"].back()["source"]["media_type"] == "image/png");
     linenoiseEditFeedChar(&editor, 127);
     linenoiseEditFeedChar(&editor, 22);
-    assert(std::string(buffer) == "[Image 1]");
+    assert(std::string(buffer) == "[Image #1]");
     linenoiseEditFeedChar(&editor, 2);
     linenoiseEditFeedChar(&editor, 4);
     assert(editor.len == 0);
@@ -98,7 +98,7 @@ int main() {
     chmod((root / "wl-paste").c_str(), 0700);
     setenv("WAYLAND_DISPLAY", "wayland-test", 1);
     linenoiseEditFeedChar(&editor, 22);
-    assert(std::string(buffer) == "[Image 1]");
+    assert(std::string(buffer) == "[Image #1]");
     linenoiseEditFeedChar(&editor, 23); // Ctrl+W must not split at the marker's internal space.
     assert(editor.len == 0);
     tui::attach_draft_images("");
@@ -106,14 +106,14 @@ int main() {
     chmod((root / "powershell.exe").c_str(), 0700);
     setenv("WSL_DISTRO_NAME", "test", 1);
     linenoiseEditFeedChar(&editor, 22);
-    assert(std::string(buffer) == "[Image 1]");
+    assert(std::string(buffer) == "[Image #1]");
     const auto windows_content = tui::attach_draft_images(buffer);
     assert(nebula::runtime::input_images(windows_content).size() == 1);
     linenoiseEditFeedChar(&editor, 127);
     for (const std::string sequence : {"[86;6u", "[118;6u", "[27;6;86~", "[27;6;118~", "[118;6:1u", "[118;6:2u"}) {
         assert(linenoiseBufferInput(sequence.data(), sequence.size()) == 1);
         assert(linenoiseEditFeedChar(&editor, 27) == linenoiseEditMore);
-        assert(std::string(buffer) == "[Image 1]");
+        assert(std::string(buffer) == "[Image #1]");
         linenoiseEditFeedChar(&editor, 127);
         tui::attach_draft_images("");
     }
@@ -124,9 +124,33 @@ int main() {
     const std::string alt_paste = "v";
     assert(linenoiseBufferInput(alt_paste.data(), alt_paste.size()) == 1);
     linenoiseEditFeedChar(&editor, 27);
-    assert(std::string(buffer) == "[Image 1]");
+    assert(std::string(buffer) == "[Image #1]");
     linenoiseEditFeedChar(&editor, 127);
     tui::attach_draft_images("");
+    // Large bracketed text paste collapses to [Copied text #1] with expand hint;
+    // pasting the same chunk again expands it inline.
+    const std::string big(450, 'A');
+    auto feed_paste = [&](const std::string& text) {
+        const std::string begin = "[200~";
+        assert(linenoiseBufferInput(begin.data(), begin.size()) == 1);
+        linenoiseEditFeedChar(&editor, 27);
+        for (char ch : text)
+            linenoiseEditFeedChar(&editor, ch);
+        const std::string end = "[201~";
+        assert(linenoiseBufferInput(end.data(), end.size()) == 1);
+        linenoiseEditFeedChar(&editor, 27);
+    };
+    feed_paste(big);
+    assert(std::string(buffer) == "[Copied text #1]");
+    assert(tui::paste_expand_hint_active(buffer));
+    feed_paste(big);
+    assert(std::string(buffer) == big);
+    assert(!tui::paste_expand_hint_active(buffer));
+    editor.len = editor.pos = 0;
+    buffer[0] = '\0';
+    feed_paste(big);
+    assert(std::string(buffer) == "[Copied text #2]");
+    assert(tui::attach_draft_images(buffer) == big);
     server.stop();
     listener.join();
     std::filesystem::current_path("/tmp");
