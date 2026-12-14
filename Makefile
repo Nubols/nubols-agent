@@ -28,16 +28,26 @@ endif
 
 # Operating-system code lives only in src/platform/<os>/ behind the headers in
 # include/platform/. A new OS adds a folder and a branch here.
-ifeq ($(shell uname -s),Darwin)
-    PLATFORM := darwin
-    LDFLAGS += -Wl,-dead_strip
-else
-    PLATFORM := linux
-    LDFLAGS += -Wl,--gc-sections
+ifndef PLATFORM
+    ifeq ($(shell uname -s),Darwin)
+        PLATFORM := darwin
+    else
+        PLATFORM := linux
+    endif
 endif
-# posix/ is shared by Linux and macOS; portable/ builds everywhere.
-PLATFORM_SRCS = $(wildcard $(SRC_DIR)/platform/$(PLATFORM)/*.cc) $(wildcard $(SRC_DIR)/platform/posix/*.cc) \
-                $(SRC_DIR)/platform/portable/polling_file_watch.cc
+ifeq ($(PLATFORM),darwin)
+    LDFLAGS += -Wl,-dead_strip
+    PLATFORM_SRCS = $(wildcard $(SRC_DIR)/platform/darwin/*.cc) $(wildcard $(SRC_DIR)/platform/posix/*.cc) \
+                    $(SRC_DIR)/platform/portable/polling_file_watch.cc
+else ifeq ($(PLATFORM),windows)
+    LDFLAGS += -Wl,--gc-sections
+    PLATFORM_SRCS = $(wildcard $(SRC_DIR)/platform/windows/*.cc) \
+                    $(SRC_DIR)/platform/portable/polling_file_watch.cc
+else
+    LDFLAGS += -Wl,--gc-sections
+    PLATFORM_SRCS = $(wildcard $(SRC_DIR)/platform/linux/*.cc) $(wildcard $(SRC_DIR)/platform/posix/*.cc) \
+                    $(SRC_DIR)/platform/portable/polling_file_watch.cc
+endif
 PLATFORM_OBJS = $(PLATFORM_SRCS:$(SRC_DIR)/%.cc=$(OBJ_DIR)/%.o)
 
 # macOS: libcurl comes with the system; OpenSSL 3 comes from Homebrew

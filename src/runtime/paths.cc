@@ -1,4 +1,5 @@
 #include "runtime/paths.hpp"
+#include "platform/fs.hpp"
 #include "runtime/execution/run_context.hpp"
 #include <algorithm>
 #include <vector>
@@ -34,7 +35,7 @@ fs::path absolute_from(const std::string& value, const fs::path& base) {
 }
 
 fs::path default_nebula_dir(const fs::path& original_cwd) {
-    const std::string home = env_value("HOME");
+    const std::string home = nebula::platform::home_dir();
     return absolute_from(home.empty() ? ".nubols" : home + "/.nubols", original_cwd);
 }
 
@@ -44,11 +45,8 @@ void ensure_directory(const fs::path& path, const char* label) {
     fs::create_directories(path, ec);
     if (ec || !fs::is_directory(path))
         throw std::runtime_error(std::string("cannot use Nubols ") + label + " directory: " + path.string());
-    if (!existed) {
-        fs::permissions(path, fs::perms::owner_all, fs::perm_options::replace, ec);
-        if (ec)
-            throw std::runtime_error(std::string("cannot protect Nubols ") + label + " directory: " + path.string());
-    }
+    if (!existed && !nebula::platform::restrict_dir_permissions(path))
+        throw std::runtime_error(std::string("cannot protect Nubols ") + label + " directory: " + path.string());
 }
 
 ResolvedPaths standalone_defaults() {
@@ -105,9 +103,9 @@ std::string capability_cwd(const std::string& cwd) {
 }
 std::vector<std::string> capability_directories(const std::string& cwd) {
     std::vector<fs::path> ancestors;
-    const char* home = std::getenv("HOME");
+    const std::string home = nebula::platform::home_dir();
     for (auto p = fs::path(capability_cwd(cwd));; p = p.parent_path()) {
-        if (home && p == fs::path(home).lexically_normal())
+        if (!home.empty() && p == fs::path(home).lexically_normal())
             break;
         ancestors.push_back(p / ".nubols");
         if (p == p.parent_path())

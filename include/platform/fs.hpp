@@ -1,0 +1,59 @@
+#pragma once
+
+// Operating-system filesystem, file-locking, permission, and host-identity
+// primitives. Implemented in src/platform/posix/fs.cc and
+// src/platform/windows/fs.cc; no other code checks the OS.
+
+#include <chrono>
+#include <cstddef>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <string>
+
+namespace nebula::platform {
+
+struct HostInfo {
+    std::string os;           // e.g. "Linux", "Darwin", "Windows"
+    std::string architecture; // e.g. "x86_64", "arm64"
+};
+
+HostInfo host_info();
+
+// User home directory ($HOME on POSIX; %USERPROFILE% / %HOMEDRIVE%%HOMEPATH% on Windows).
+std::string home_dir();
+
+// Per-user config directory ($HOME/.config/nubols on POSIX; %APPDATA%\nubols on Windows).
+std::filesystem::path config_dir();
+
+// Create a brand-new file exclusively (fails if `path` already exists) and write `data`.
+bool create_new_file(const std::filesystem::path& path, const char* data, std::size_t size, int permissions = 0600);
+
+// Exclusive lock on a stable sidecar `<target>.lock` file. Never unlinks the
+// lock file on release so atomic replacement of `target` stays serialized.
+class ExclusiveFileLock {
+public:
+    ExclusiveFileLock(const std::string& target, std::chrono::milliseconds timeout, const std::function<bool()>& stopped);
+    ~ExclusiveFileLock();
+    bool owns_lock() const;
+
+    ExclusiveFileLock(const ExclusiveFileLock&) = delete;
+    ExclusiveFileLock& operator=(const ExclusiveFileLock&) = delete;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+// Stream content into a sibling temporary file, flush to disk, run optional
+// `before_rename` hook (e.g. backup), and atomically replace `path`.
+// `permissions` is a POSIX file mode (e.g. 0600) or -1 for default (0600).
+bool atomic_write_file(const std::string& path,
+                       const std::function<bool(const std::function<bool(const char*, std::size_t)>&)>& writer, int permissions = -1,
+                       const std::function<void()>& before_rename = {});
+
+// Set restrictive owner-only permissions on a file (0600) or directory (0700).
+bool restrict_file_permissions(const std::filesystem::path& path);
+bool restrict_dir_permissions(const std::filesystem::path& path);
+
+} // namespace nebula::platform
