@@ -2316,11 +2316,22 @@ char* linenoiseEditFeed(struct linenoiseState* l) {
                 return NULL;
         }
         break;
-    case CTRL_U: /* Ctrl+u, delete the whole line. */
-        l->buf[0] = '\0';
-        l->pos = l->len = 0;
+    case CTRL_U: /* Ctrl+u, delete to start of current line (or preceding newline if at line start). */
+    {
+        if (l->pos == 0)
+            break;
+        size_t line_start = l->pos;
+        while (line_start > 0 && l->buf[line_start - 1] != '\n')
+            line_start--;
+        if (line_start == l->pos)
+            line_start--;
+        const size_t removed = l->pos - line_start;
+        memmove(l->buf + line_start, l->buf + l->pos, l->len - l->pos + 1);
+        l->len -= removed;
+        l->pos = line_start;
         refreshLine(l);
         break;
+    }
     case CTRL_K: /* Ctrl+k, delete from current to end of line. */
         l->buf[l->pos] = '\0';
         l->len = l->pos;

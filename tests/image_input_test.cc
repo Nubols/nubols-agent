@@ -151,6 +151,17 @@ int main() {
     feed_paste(big);
     assert(std::string(buffer) == "[Copied text #2]");
     assert(tui::attach_draft_images(buffer) == big);
+    // Ctrl+U deletes only the current line on multiline input.
+    editor.len = editor.pos = 0;
+    buffer[0] = '\0';
+    feed_paste("line1\nline2");
+    assert(std::string(buffer) == "line1\nline2");
+    linenoiseEditFeedChar(&editor, 21); // Ctrl+U deletes "line2" only
+    assert(std::string(buffer) == "line1\n");
+    linenoiseEditFeedChar(&editor, 21); // Ctrl+U at line start removes '\n'
+    assert(std::string(buffer) == "line1");
+    linenoiseEditFeedChar(&editor, 21); // Ctrl+U deletes "line1"
+    assert(editor.len == 0);
     server.stop();
     listener.join();
     std::filesystem::current_path("/tmp");
