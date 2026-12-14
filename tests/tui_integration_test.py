@@ -247,7 +247,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         for frame in output()[draft_start:].split('\x1b[?2026l')[:-1]:
             frame_output += frame + '\x1b[?2026l'
             assert '> kept-draft' in terminal_lines(frame_output) and 'second-draft' in terminal_lines(frame_output), 'every completed redraw retains the composer'
-        send(b'\x15')
+        send(b'\x15\x15\x15')
         assert 'Visible answer without newline' in lines, 'composer must not erase a streamed answer'
         assert not any(line.startswith('  During runs:') for line in lines), 'help begins at the left margin'
         # Reflow a preceding line while editing below explicit newlines.
@@ -261,7 +261,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
             draft_lines = terminal_lines(output())
             assert 'Visible answer without newline' in draft_lines, 'wrapped draft must preserve preceding response'
             assert 'second' in draft_lines and 'third' in draft_lines, 'wrapped draft keeps following logical lines'
-            send(b'\x15')
+            send(b'\x15\x0b')
             until(lambda: not visible('third'), pump)
         send('BURST\r'); until(burst_done.is_set, pump)
         until(lambda: any(line.startswith('Catch-up') for line in terminal_lines(output())), pump)

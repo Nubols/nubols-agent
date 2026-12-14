@@ -58,6 +58,7 @@ const char* linenoiseInterruptedDraft(void);
 struct linenoiseState {
     int pending_byte;
     int bracketed_paste;
+    size_t paste_start;    /* Cursor offset where the active bracketed paste began. */
     int in_completion;     /* The user pressed TAB and we are now in completion
                             * mode, so input is handled by completeLine(). */
     size_t completion_idx; /* Index of next completion to propose. */
@@ -94,6 +95,7 @@ int linenoiseQueryCursorRow(int timeout_ms);
 int linenoisePendingInput(void);
 int linenoiseInputRoom(void);
 int linenoiseBufferInput(const char* data, size_t size);
+int linenoisePrependInput(const char* data, size_t size);
 int linenoiseReadInput(char* data, size_t size);
 typedef void(linenoiseOutputCallback)(const char*, size_t);
 void linenoiseSetOutputCallback(linenoiseOutputCallback* callback);
@@ -111,9 +113,12 @@ typedef char*(linenoiseEditorCallback)(const char* text);
 void linenoiseSetEditorCallback(linenoiseEditorCallback* callback);
 /* Host-owned paste and protected spans; the editor has no image/storage policy. */
 typedef char*(linenoisePasteCallback)(const char* text, size_t available);
+typedef char*(linenoiseTextPasteCallback)(const char* draft, size_t paste_start, size_t paste_end, size_t* replace_start,
+                                          size_t* replace_end);
 typedef char*(linenoiseSubmitCallback)(const char* text);
 typedef int(linenoiseSpanCallback)(const char* text, size_t length, size_t position, size_t* start, size_t* end);
 void linenoiseSetPasteCallback(linenoisePasteCallback* callback);
+void linenoiseSetTextPasteCallback(linenoiseTextPasteCallback* callback);
 void linenoiseSetSubmitCallback(linenoiseSubmitCallback* callback);
 void linenoiseSetSpanCallback(linenoiseSpanCallback* callback);
 void linenoiseEditStop(struct linenoiseState* l);

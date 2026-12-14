@@ -84,6 +84,11 @@ static char* hints_callback(const char* buf, int* color, int* bold) {
     }
     if (!buf)
         return nullptr;
+    if (tui::paste_expand_hint_active(buf)) {
+        *color = 90;
+        *bold = 0;
+        return strdup("  [Copy again to expand]");
+    }
     if (buf[0] == '!') {
         *color = 90;
         *bold = 0;

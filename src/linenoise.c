@@ -163,6 +163,15 @@ int linenoiseBufferInput(const char* data, size_t size) {
     queryInputLen += size;
     return 1;
 }
+int linenoisePrependInput(const char* data, size_t size) {
+    if (size > sizeof(queryInput) - queryInputLen)
+        return 0;
+    memmove(queryInput + size, queryInput + queryInputStart, queryInputLen);
+    memcpy(queryInput, data, size);
+    queryInputStart = 0;
+    queryInputLen += size;
+    return 1;
+}
 
 static ssize_t linenoiseRead(int fd, void* data, size_t size) {
     if (fd == STDIN_FILENO && queryInputLen) {
@@ -265,10 +274,14 @@ void linenoiseSetEditorCallback(linenoiseEditorCallback* callback) {
     editorCallback = callback;
 }
 static linenoisePasteCallback* pasteCallback = NULL;
+static linenoiseTextPasteCallback* textPasteCallback = NULL;
 static linenoiseSubmitCallback* submitCallback = NULL;
 static linenoiseSpanCallback* spanCallback = NULL;
 void linenoiseSetPasteCallback(linenoisePasteCallback* callback) {
     pasteCallback = callback;
+}
+void linenoiseSetTextPasteCallback(linenoiseTextPasteCallback* callback) {
+    textPasteCallback = callback;
 }
 void linenoiseSetSubmitCallback(linenoiseSubmitCallback* callback) {
     submitCallback = callback;
@@ -1782,6 +1795,7 @@ int linenoiseEditStart(struct linenoiseState* l, int stdin_fd, int stdout_fd, ch
      * specific editing functionalities. */
     l->pending_byte = -1;
     l->bracketed_paste = initial_paste;
+    l->paste_start = 0;
     initial_paste = 0;
     l->in_completion = 0;
     l->ifd = stdin_fd != -1 ? stdin_fd : STDIN_FILENO;
@@ -1822,7 +1836,7 @@ int linenoiseEditStart(struct linenoiseState* l, int stdin_fd, int stdout_fd, ch
         free(initial_text);
         initial_text = NULL;
     }
-    if (linenoiseWrite(l->ofd, "\033[?2004h\033[>4;2m", 15) < 0)
+    if (linenoiseWrite(l->ofd, "\033[?2004h\033[>4;2m\033[>1u", 20) < 0)
         return -1;
     installWinchHandler();
 
@@ -1889,7 +1903,7 @@ char* linenoiseEditFeed(struct linenoiseState* l) {
         return linenoiseEditMore;
 
     /* When Ctrl+C is pending, use select() so we can auto-expire the hint after 3s. */
-    if (ctrl_c_pending) {
+    if (ctrl_c_pending && l->pending_byte < 0) {
         time_t now = time(NULL);
         long elapsed = (long)(now - ctrl_c_time);
         if (elapsed >= 3) {
@@ -1948,7 +1962,9 @@ char* linenoiseEditFeed(struct linenoiseState* l) {
     /* Only autocomplete when the callback is set. completeLine()
      * returns the character to be handled next, or zero when the
      * key was consumed to navigate completions. */
-    /* Any key other than Ctrl+C clears the double-press hint. */
+    /* Any key other than Ctrl+C clears the double-press hint. ESC is deferred
+     * until after CSI-u decoding so \033[99;5u (Ctrl+C) preserves it. */
+    const int saved_ctrl_c_pending = ctrl_c_pending;
     if (c != CTRL_C)
         ctrl_c_pending = 0;
 
@@ -2125,92 +2141,117 @@ char* linenoiseEditFeed(struct linenoiseState* l) {
                         wheelCallback((button & 1) ? 1 : -1);
                 }
             } else if (seq[1] >= '0' && seq[1] <= '9') {
-                /* Extended escape, read additional byte. */
-                if (!readEscapeByte(l->ifd, seq + 2))
-                    break;
-                if ((seq[1] == '1' && seq[2] == '3') || (seq[1] == '2' && seq[2] == '7') || (seq[1] == '8' && seq[2] == '6') ||
-                    (seq[1] == '1' && seq[2] == '1')) {
-                    /* CSI-u / modifyOtherKeys encode modified Enter and V explicitly. */
-                    char sequence[48] = {seq[1], seq[2], 0}, extra;
-                    size_t used = 2;
-                    while (readEscapeByte(l->ifd, &extra)) {
-                        if (used + 1 < sizeof(sequence))
-                            sequence[used++] = extra;
-                        if (extra >= '@' && extra <= '~')
-                            break;
+                /* Read the full CSI parameter sequence up to its final byte ('@'..'~'). */
+                char sequence[48] = {seq[1], 0}, extra;
+                size_t used = 1;
+                while (readEscapeByte(l->ifd, &extra)) {
+                    if (used + 1 < sizeof(sequence))
+                        sequence[used++] = extra;
+                    if (extra >= '@' && extra <= '~')
+                        break;
+                }
+                sequence[used] = '\0';
+                const char final_byte = used > 0 ? sequence[used - 1] : 0;
+                if (final_byte == 'u') {
+                    /* Kitty keyboard protocol (CSI code[;modifier[:event]]u). */
+                    unsigned int code = 0, modifier = 1, event = 1;
+                    int consumed = 0, parsed = 0;
+                    if (sscanf(sequence, "%uu%n", &code, &consumed) == 1 && consumed == (int)used) {
+                        parsed = 1;
+                    } else if (sscanf(sequence, "%u;%uu%n", &code, &modifier, &consumed) == 2 && consumed == (int)used) {
+                        parsed = 1;
+                    } else if (sscanf(sequence, "%u;%u:%uu%n", &code, &modifier, &event, &consumed) == 3 && consumed == (int)used) {
+                        parsed = 1;
                     }
-                    sequence[used] = '\0';
-                    unsigned int code = 0, modifier = 0, key = 0, event = 0;
+                    if (parsed && (event == 1 || event == 2)) {
+                        if (code == 13) {
+                            if (modifier == 1)
+                                return linenoiseEditFeedChar(l, ENTER);
+                            if (modifier == 2 || modifier == 3 || modifier == 4) {
+                                char nl = '\n';
+                                if (linenoiseEditInsert(l, &nl, 1))
+                                    return NULL;
+                            }
+                        } else if (code == 9 && modifier == 1) {
+                            return linenoiseEditFeedChar(l, TAB);
+                        } else if (code == 127) {
+                            if (modifier == 1)
+                                linenoiseEditBackspace(l);
+                            else if (modifier == 3 || modifier == 5)
+                                linenoiseEditDeletePrevWord(l);
+                        } else if (code == 27 && modifier == 1) {
+                            if (saved_ctrl_c_pending) {
+                                ctrl_c_pending = 0;
+                                refreshLine(l);
+                            }
+                        } else if ((code == 86 || code == 118) && (modifier == 5 || modifier == 6) && pasteCallback) {
+                            char* pasted = pasteCallback(l->buf, l->buflen - l->len);
+                            if (pasted) {
+                                linenoiseEditInsert(l, pasted, strlen(pasted));
+                                free(pasted);
+                            }
+                        } else if (modifier == 5 && ((code >= 'a' && code <= 'z') || (code >= 'A' && code <= 'Z'))) {
+                            const char ctrl_byte = (char)(code & 0x1f);
+                            if (ctrl_byte == CTRL_C)
+                                ctrl_c_pending = saved_ctrl_c_pending;
+                            return linenoiseEditFeedChar(l, ctrl_byte);
+                        } else if (modifier == 3 && (code == 'b' || code == 'B')) {
+                            linenoiseEditMoveWordPrev(l);
+                        } else if (modifier == 3 && (code == 'f' || code == 'F')) {
+                            linenoiseEditMoveWordNext(l);
+                        }
+                    }
+                } else if (final_byte == '~') {
+                    unsigned int code = 0, modifier = 0, key = 0;
                     int consumed = 0;
-                    int enter = 0;
-                    int paste = 0;
-                    if (used > 0 && sequence[used - 1] == 'u') {
-                        if (sscanf(sequence, "%u;%uu%n", &code, &modifier, &consumed) == 2 && consumed == (int)used) {
-                            enter = code == 13;
-                            paste = code == 86 || code == 118;
-                        } else {
-                            consumed = 0;
-                            if (sscanf(sequence, "%u;%u:%uu%n", &code, &modifier, &event, &consumed) == 3 && consumed == (int)used) {
-                                enter = code == 13 && (event == 1 || event == 2);
-                                paste = (code == 86 || code == 118) && (event == 1 || event == 2);
+                    if (strcmp(sequence, "200~") == 0) {
+                        l->bracketed_paste = 1;
+                        l->paste_start = l->pos;
+                    } else if (strcmp(sequence, "201~") == 0) {
+                        l->bracketed_paste = 0;
+                        if (textPasteCallback && l->pos > l->paste_start && l->pos <= l->len) {
+                            size_t r_start = l->paste_start;
+                            size_t r_end = l->pos;
+                            char* replacement = textPasteCallback(l->buf, l->paste_start, l->pos, &r_start, &r_end);
+                            if (replacement) {
+                                const size_t rep_len = strlen(replacement);
+                                if (r_start <= r_end && r_end <= l->len && l->len - (r_end - r_start) + rep_len < l->buflen) {
+                                    memmove(l->buf + r_start + rep_len, l->buf + r_end, l->len - r_end + 1);
+                                    memcpy(l->buf + r_start, replacement, rep_len);
+                                    l->len = l->len - (r_end - r_start) + rep_len;
+                                    l->pos = r_start + rep_len;
+                                }
+                                free(replacement);
                             }
                         }
-                    } else if (used > 0 && sequence[used - 1] == '~') {
-                        if (sscanf(sequence, "%u;%u;%u~%n", &code, &modifier, &key, &consumed) == 3 && consumed == (int)used) {
-                            enter = code == 27 && key == 13;
-                            paste = code == 27 && (key == 86 || key == 118);
-                        }
-                    }
-                    if (enter && (modifier == 2 || modifier == 3 || modifier == 4)) {
-                        char nl = '\n';
-                        if (linenoiseEditInsert(l, &nl, 1))
-                            return NULL;
-                    }
-                    if (paste && (modifier == 5 || modifier == 6) && pasteCallback) {
-                        char* pasted = pasteCallback(l->buf, l->buflen - l->len);
-                        if (pasted) {
-                            linenoiseEditInsert(l, pasted, strlen(pasted));
-                            free(pasted);
-                        }
-                    }
-                } else if (seq[1] == '2' && seq[2] == '0') {
-                    char marker = 0, terminator = 0;
-                    if (readEscapeByte(l->ifd, &marker) && readEscapeByte(l->ifd, &terminator) && terminator == '~')
-                        l->bracketed_paste = marker == '0';
-                    if (terminator != '~') {
-                        char extra = terminator;
-                        while (!(extra >= '@' && extra <= '~') && readEscapeByte(l->ifd, &extra)) {
-                        }
-                    }
-                    if (!l->bracketed_paste)
                         refreshLine(l);
-                } else if (seq[2] == '~') {
-                    switch (seq[1]) {
-                    case '5':
+                    } else if (strcmp(sequence, "5~") == 0) {
                         if (pageCallback)
                             pageCallback(-1);
-                        break;
-                    case '6':
+                    } else if (strcmp(sequence, "6~") == 0) {
                         if (pageCallback)
                             pageCallback(1);
-                        break;
-                    case '3': /* Delete key. */
+                    } else if (strcmp(sequence, "3~") == 0) {
                         linenoiseEditDelete(l);
-                        break;
+                    } else if (sscanf(sequence, "%u;%u;%u~%n", &code, &modifier, &key, &consumed) == 3 && consumed == (int)used) {
+                        if (code == 27 && key == 13 && (modifier == 2 || modifier == 3 || modifier == 4)) {
+                            char nl = '\n';
+                            if (linenoiseEditInsert(l, &nl, 1))
+                                return NULL;
+                        } else if (code == 27 && (key == 86 || key == 118) && (modifier == 5 || modifier == 6) && pasteCallback) {
+                            char* pasted = pasteCallback(l->buf, l->buflen - l->len);
+                            if (pasted) {
+                                linenoiseEditInsert(l, pasted, strlen(pasted));
+                                free(pasted);
+                            }
+                        }
                     }
-                } else if (seq[1] == '1' && seq[2] == ';') {
-                    /* Ctrl+Arrow: \033[1;5A/B/C/D */
-                    char mod, dir;
-                    if (!readEscapeByte(l->ifd, &mod))
-                        break;
-                    if (!readEscapeByte(l->ifd, &dir))
-                        break;
-                    if (mod == '5') {
-                        if (dir == 'D')
-                            linenoiseEditMoveWordPrev(l);
-                        else if (dir == 'C')
-                            linenoiseEditMoveWordNext(l);
-                    }
+                } else if (used == 4 && sequence[0] == '1' && sequence[1] == ';' && (sequence[2] == '5' || sequence[2] == '3')) {
+                    /* Ctrl+Arrow / Alt+Arrow: \033[1;5A/B/C/D */
+                    if (final_byte == 'D')
+                        linenoiseEditMoveWordPrev(l);
+                    else if (final_byte == 'C')
+                        linenoiseEditMoveWordNext(l);
                 } else {
                     /* Late cursor reports must never become draft text. */
                     char extra = seq[2];
@@ -2275,11 +2316,22 @@ char* linenoiseEditFeed(struct linenoiseState* l) {
                 return NULL;
         }
         break;
-    case CTRL_U: /* Ctrl+u, delete the whole line. */
-        l->buf[0] = '\0';
-        l->pos = l->len = 0;
+    case CTRL_U: /* Ctrl+u, delete to start of current line (or preceding newline if at line start). */
+    {
+        if (l->pos == 0)
+            break;
+        size_t line_start = l->pos;
+        while (line_start > 0 && l->buf[line_start - 1] != '\n')
+            line_start--;
+        if (line_start == l->pos)
+            line_start--;
+        const size_t removed = l->pos - line_start;
+        memmove(l->buf + line_start, l->buf + l->pos, l->len - l->pos + 1);
+        l->len -= removed;
+        l->pos = line_start;
         refreshLine(l);
         break;
+    }
     case CTRL_K: /* Ctrl+k, delete from current to end of line. */
         l->buf[l->pos] = '\0';
         l->len = l->pos;
@@ -2305,7 +2357,7 @@ char* linenoiseEditFeed(struct linenoiseState* l) {
 void linenoiseSetContinuousMode(int active) {
     continuous_mode = active;
     if (!active) {
-        if (linenoiseWrite(STDOUT_FILENO, "\033[>4;0m\033[?2004l", 15) < 0) {
+        if (linenoiseWrite(STDOUT_FILENO, "\033[<u\033[>4;0m\033[?2004l", 19) < 0) {
         }
         disableRawMode(STDIN_FILENO);
     }
@@ -2324,7 +2376,7 @@ void linenoiseEditStop(struct linenoiseState* l) {
     if (!isatty(l->ifd) && !getenv("LINENOISE_ASSUME_TTY"))
         return;
     if (!continuous_mode) {
-        if (linenoiseWrite(l->ofd, "\033[>4;0m\033[?2004l", 15) < 0) {
+        if (linenoiseWrite(l->ofd, "\033[<u\033[>4;0m\033[?2004l", 19) < 0) {
         }
         disableRawMode(l->ifd);
     }

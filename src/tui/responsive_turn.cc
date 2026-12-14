@@ -1151,6 +1151,45 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
         if (linenoiseReadInput(&next, 1) != 1)
             continue;
         last_typing = std::chrono::steady_clock::now();
+        // With Kitty keyboard protocol (\033[>1u), Ctrl+C/S/Y/G arrive as CSI-u
+        // (\033[<code>;5u). Normalize those four here so live streaming shortcuts
+        // behave identically; push back any other escape sequence for linenoise.
+        if (next == 27 && !editor.bracketed_paste) {
+            pollfd esc_fd{STDIN_FILENO, POLLIN, 0};
+            if (linenoisePendingInput() || poll(&esc_fd, 1, 10) > 0) {
+                char seq[32];
+                size_t used = 0;
+                if (linenoiseReadInput(&seq[0], 1) == 1) {
+                    used = 1;
+                    if (seq[0] == '[') {
+                        while (used < sizeof(seq) - 1) {
+                            if (!linenoisePendingInput() && poll(&esc_fd, 1, 10) <= 0)
+                                break;
+                            char ch = 0;
+                            if (linenoiseReadInput(&ch, 1) != 1)
+                                break;
+                            seq[used++] = ch;
+                            if (ch >= '@' && ch <= '~')
+                                break;
+                        }
+                    }
+                    seq[used] = '\0';
+                    unsigned int code = 0, mod = 0, ev = 1;
+                    int consumed = 0;
+                    const bool is_csi_u =
+                        used >= 4 && seq[0] == '[' && seq[used - 1] == 'u' &&
+                        ((sscanf(seq + 1, "%u;%uu%n", &code, &mod, &consumed) == 2 && consumed == int(used - 1)) ||
+                         (sscanf(seq + 1, "%u;%u:%uu%n", &code, &mod, &ev, &consumed) == 3 && consumed == int(used - 1)));
+                    if (is_csi_u && mod == 5 && (ev == 1 || ev == 2) &&
+                        (code == 'c' || code == 'C' || code == 's' || code == 'S' || code == 'y' || code == 'Y' || code == 'g' ||
+                         code == 'G')) {
+                        next = static_cast<char>(code & 0x1f);
+                    } else {
+                        linenoisePrependInput(seq, used);
+                    }
+                }
+            }
+        }
         if (next == 25 && !editor.bracketed_paste) {
             viewport.follow();
             std::lock_guard<std::mutex> lock(input_mutex);
