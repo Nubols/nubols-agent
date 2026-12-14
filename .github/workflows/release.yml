@@ -63,7 +63,7 @@ jobs:
         with: { fetch-depth: 0, persist-credentials: false }
       - run: brew install openssl@3
       - name: Build
-        run: make -j3 nubols LIBS="-lcurl $(brew --prefix openssl@3)/lib/libcrypto.a -lpthread"
+        run: make -j3 nubols LIBS="-lcurl $(brew --prefix openssl@3)/lib/libcrypto.a -lz -lpthread"
       - name: Check that only system libraries are linked
         run: |
           otool -L nubols
