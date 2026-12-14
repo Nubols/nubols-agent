@@ -39,6 +39,12 @@ std::tm utc_time(std::time_t time) {
     return out;
 }
 
+std::tm local_time(std::time_t time) {
+    std::tm out{};
+    localtime_s(&out, &time);
+    return out;
+}
+
 std::string executable_path() {
     std::vector<wchar_t> buffer(512, L'\0');
     while (buffer.size() <= 32768) {

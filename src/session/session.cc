@@ -16,6 +16,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include "platform/fs.hpp"
 #include "util/crypto.hpp"
 #include <sstream>
 #include <stdexcept>
@@ -101,7 +102,9 @@ std::vector<std::string> find_nebula_dirs() {
 
 static std::string chats_dir() {
     std::string dir = nebula_dir() + "/chats";
-    mkdir(dir.c_str(), 0700);
+    std::error_code ec;
+    if (fs::create_directories(dir, ec))
+        nebula::platform::restrict_dir_permissions(dir);
     return dir;
 }
 

@@ -40,7 +40,9 @@ ifeq ($(PLATFORM),darwin)
     PLATFORM_SRCS = $(wildcard $(SRC_DIR)/platform/darwin/*.cc) $(wildcard $(SRC_DIR)/platform/posix/*.cc) \
                     $(SRC_DIR)/platform/portable/polling_file_watch.cc
 else ifeq ($(PLATFORM),windows)
+    CXXFLAGS += -D_WIN32_WINNT=0x0A00
     LDFLAGS += -Wl,--gc-sections
+    LIBS += -lws2_32 -lbcrypt -lcrypt32
     PLATFORM_SRCS = $(wildcard $(SRC_DIR)/platform/windows/*.cc) \
                     $(SRC_DIR)/platform/portable/polling_file_watch.cc
 else

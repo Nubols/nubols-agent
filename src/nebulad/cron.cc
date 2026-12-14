@@ -1,6 +1,7 @@
 #include "config/hooks.hpp"
 #include "hooks/hooks_runner.hpp"
 #include "nebulad/work_queue.hpp"
+#include "platform/process.hpp"
 #include "runtime/execution/background_events.hpp"
 #include "runtime/execution/hook_sources.hpp"
 #include <map>
@@ -71,8 +72,7 @@ void run_cron_source(const std::shared_ptr<nebula::runtime::HookSourceState>& so
         const auto current = source->snapshot();
         std::map<std::string, State> active;
         std::time_t wall = std::time(nullptr);
-        std::tm local{};
-        localtime_r(&wall, &local);
+        std::tm local = nebula::platform::local_time(wall);
         for (const auto& hook : current.hooks) {
             const auto key = hook.source_file + "#" + hook.name + "#" + hook.every + "#" + hook.at;
             const int interval = parse_interval(hook.every);

@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
-#include <fnmatch.h>
+#include "util/glob.hpp"
 #include <fstream>
 #include <regex>
 #include <string>
@@ -42,7 +42,7 @@ bool matches_globs(const fs::path& relative, const std::vector<std::string>& glo
     const std::string path = relative.generic_string();
     const std::string name = relative.filename().string();
     return std::any_of(globs.begin(), globs.end(), [&](const std::string& glob) {
-        return fnmatch(glob.c_str(), path.c_str(), FNM_PATHNAME) == 0 || fnmatch(glob.c_str(), name.c_str(), 0) == 0;
+        return nebula::util::glob_match(glob, path, true) || nebula::util::glob_match(glob, name, false);
     });
 }
 
