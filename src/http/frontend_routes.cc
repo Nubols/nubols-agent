@@ -22,11 +22,10 @@
 
 #include <cerrno>
 #include <cstdio>
-#include <fcntl.h>
+#include "platform/fs.hpp"
 #include <fstream>
 #include <map>
 #include <sstream>
-#include <unistd.h>
 
 // Routes for a frontend that shows one chat at a time and keeps its own
 // screen, such as the terminal. docs/api.md describes them.
@@ -113,24 +112,8 @@ void add_recall(const std::string& text) {
         out += '\n';
     }
     // Prompts are private: the file is only for its owner.
-    const std::string temporary = recall_path() + ".tmp";
-    const int fd = open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-    if (fd < 0)
-        return;
-    std::size_t written = 0;
-    while (written < out.size()) {
-        const ssize_t count = write(fd, out.data() + written, out.size() - written);
-        if (count < 0 && errno == EINTR)
-            continue;
-        if (count <= 0)
-            break;
-        written += static_cast<std::size_t>(count);
-    }
-    close(fd);
-    if (written == out.size())
-        std::rename(temporary.c_str(), recall_path().c_str());
-    else
-        unlink(temporary.c_str());
+    (void)nebula::platform::atomic_write_file(
+        recall_path(), [&out](const std::function<bool(const char*, std::size_t)>& sink) { return sink(out.data(), out.size()); }, 0600);
 }
 
 // Commands a client may still cancel, by the id it chose.

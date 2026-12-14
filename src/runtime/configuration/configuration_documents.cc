@@ -9,13 +9,10 @@
 #include "util/json_io.hpp"
 #include <algorithm>
 #include <array>
-#include <cerrno>
-#include <fcntl.h>
 #include <filesystem>
+#include "platform/fs.hpp"
 #include "util/crypto.hpp"
 #include <set>
-#include <sys/stat.h>
-#include <unistd.h>
 #include <vector>
 
 namespace nebula::runtime {
@@ -72,70 +69,25 @@ fs::path target(const std::string& kind, const std::string& name, const std::str
 }
 ConfigurationDocument read(const fs::path& path) {
     ConfigurationDocument result{"", "missing", path.string(), false};
-    int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-    if (fd < 0) {
-        if (errno == ENOENT)
-            return result;
-        throw DocumentError(DocumentFailure::Io, "Cannot read configuration document");
-    }
-    struct stat info {};
-    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0 ||
-        static_cast<unsigned long long>(info.st_size) > max_document_bytes) {
-        close(fd);
+    const auto status = nebula::platform::read_regular_file(path, max_document_bytes, result.content);
+    if (status == nebula::platform::RegularReadResult::Missing)
+        return result;
+    if (status == nebula::platform::RegularReadResult::Invalid)
         throw DocumentError(DocumentFailure::Invalid, "Configuration document must be a regular file of at most 4 MiB");
-    }
-    std::array<char, 8192> buffer{};
-    for (;;) {
-        const auto count = ::read(fd, buffer.data(), buffer.size());
-        if (count < 0 && errno == EINTR)
-            continue;
-        if (count < 0 || result.content.size() + (count > 0 ? count : 0) > max_document_bytes) {
-            close(fd);
-            throw DocumentError(DocumentFailure::Io, "Cannot read configuration document");
-        }
-        if (!count)
-            break;
-        result.content.append(buffer.data(), count);
-    }
-    close(fd);
+    if (status != nebula::platform::RegularReadResult::Ok)
+        throw DocumentError(DocumentFailure::Io, "Cannot read configuration document");
     result.exists = true;
     result.revision = revision(result.content);
     return result;
 }
 void write(const fs::path& path, const std::string& content, bool executable) {
-    auto pattern = path.string() + ".tmp.XXXXXX";
-    std::vector<char> temporary(pattern.begin(), pattern.end());
-    temporary.push_back(0);
-    int fd = mkostemp(temporary.data(), O_CLOEXEC);
-    if (fd < 0)
-        throw DocumentError(DocumentFailure::Io, "Cannot create configuration temporary file");
-    bool ok = fchmod(fd, executable ? 0750 : 0600) == 0;
-    size_t offset = 0;
-    while (ok && offset < content.size()) {
-        const auto count = ::write(fd, content.data() + offset, content.size() - offset);
-        if (count < 0 && errno == EINTR)
-            continue;
-        if (count <= 0) {
-            ok = false;
-            break;
-        }
-        offset += static_cast<size_t>(count);
-    }
-    if (ok)
-        ok = fsync(fd) == 0;
-    if (close(fd) != 0)
-        ok = false;
-    if (ok)
-        ok = rename(temporary.data(), path.c_str()) == 0;
-    if (!ok) {
-        unlink(temporary.data());
+    const bool ok = nebula::platform::atomic_write_file(
+        path.string(), [&content](const std::function<bool(const char*, std::size_t)>& sink) {
+            return sink(content.data(), content.size());
+        },
+        executable ? 0750 : 0600);
+    if (!ok)
         throw DocumentError(DocumentFailure::Io, "Cannot save configuration document");
-    }
-    int parent = open(path.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (parent >= 0) {
-        fsync(parent);
-        close(parent);
-    }
 }
 } // namespace
 ConfigurationDocument read_configuration_document(const std::string& kind, const std::string& name, const std::string& cwd) {
@@ -201,7 +153,8 @@ bool delete_configuration_document(const std::string& kind, const std::string& n
         throw DocumentError(DocumentFailure::Conflict, "Configuration changed since it was loaded; reload before deleting");
     if (!current.exists)
         return false;
-    if (unlink(path.c_str()) != 0)
+    std::error_code ec;
+    if (!fs::remove(path, ec) || ec)
         throw DocumentError(DocumentFailure::Io, "Cannot delete configuration document");
     (void)capabilities(cwd);
     return true;

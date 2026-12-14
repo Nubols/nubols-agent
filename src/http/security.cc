@@ -5,6 +5,7 @@
 #include "session/session.hpp"
 #include "util/debug_log.hpp"
 
+#include "platform/fs.hpp"
 #include "util/crypto.hpp"
 
 #include <cerrno>
@@ -13,10 +14,6 @@
 #include <fstream>
 #include <stdexcept>
 #include <string_view>
-
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 namespace fs = std::filesystem;
 
@@ -50,21 +47,8 @@ std::string read_token_file(const fs::path& path) {
         return "";
     std::string token((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
     if (!token.empty())
-        chmod(path.c_str(), S_IRUSR | S_IWUSR);
+        nebula::platform::restrict_file_permissions(path);
     return trim(std::move(token));
-}
-
-bool write_all(int fd, const std::string& value) {
-    const char* cursor = value.data();
-    std::size_t remaining = value.size();
-    while (remaining > 0) {
-        const ssize_t written = write(fd, cursor, remaining);
-        if (written <= 0)
-            return false;
-        cursor += written;
-        remaining -= static_cast<std::size_t>(written);
-    }
-    return true;
 }
 
 std::string load_or_create_token() {
@@ -81,17 +65,10 @@ std::string load_or_create_token() {
     if (generated.empty())
         return "";
 
-    const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR);
-    if (fd >= 0) {
-        const bool ok = write_all(fd, generated + "\n");
-        close(fd);
-        if (!ok) {
-            fs::remove(path, ec);
-            return "";
-        }
+    const std::string payload = generated + "\n";
+    if (nebula::platform::create_new_file(path, payload.data(), payload.size(), 0600))
         return generated;
-    }
-    if (errno == EEXIST)
+    if (fs::exists(path, ec))
         return read_token_file(path);
     return "";
 }

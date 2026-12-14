@@ -182,8 +182,8 @@ void prefetch_models() {
                 return chatgpt_has_credentials() ? chatgpt_list_models(nullptr) : std::vector<CodexModelInfo>{};
             });
             discover_catalog_models(nullptr);
-            claude.get();
-            chatgpt.get();
+            (void)claude.get();
+            (void)chatgpt.get();
         } catch (...) {
         }
         prefetch_running = false;

@@ -17,11 +17,10 @@
 #include <functional>
 #include <map>
 #include "platform/fs.hpp"
+#include "platform/process.hpp"
 #include "util/crypto.hpp"
 #include <sstream>
 #include <stdexcept>
-#include <sys/stat.h>
-#include <unistd.h>
 
 namespace fs = std::filesystem;
 
@@ -85,7 +84,7 @@ std::string new_transient_chat_id() {
     static std::mutex mtx;
     static unsigned long seq = 0;
     std::lock_guard<std::mutex> lock(mtx);
-    return "__nebula_untitled_" + std::to_string(getpid()) + "_" + std::to_string(++seq);
+    return "__nebula_untitled_" + std::to_string(nebula::platform::process_id()) + "_" + std::to_string(++seq);
 }
 
 std::string nebula_dir() {
@@ -160,7 +159,7 @@ static std::string usage_event_id() {
     static std::mutex fallback_mtx;
     static unsigned long long fallback_seq = 0;
     std::lock_guard<std::mutex> lock(fallback_mtx);
-    return std::to_string(getpid()) + "-" + std::to_string(message_timestamp_ms()) + "-" + std::to_string(++fallback_seq);
+    return std::to_string(nebula::platform::process_id()) + "-" + std::to_string(message_timestamp_ms()) + "-" + std::to_string(++fallback_seq);
 }
 
 std::vector<std::string> list_chats() {
@@ -325,16 +324,7 @@ static std::shared_ptr<std::mutex> session_doc_mutex(const std::string& name) {
     return registry_mutex(registry, name);
 }
 
-struct SessionDocStamp {
-    dev_t dev = 0;
-    ino_t ino = 0;
-    off_t size = 0;
-    time_t mtime_sec = 0;
-    long mtime_nsec = 0;
-    bool operator==(const SessionDocStamp& o) const {
-        return dev == o.dev && ino == o.ino && size == o.size && mtime_sec == o.mtime_sec && mtime_nsec == o.mtime_nsec;
-    }
-};
+using SessionDocStamp = nebula::platform::FileStamp;
 
 struct SessionDocCache {
     std::mutex mutex;
@@ -347,11 +337,7 @@ static SessionDocCache& session_doc_cache() {
 }
 
 static bool stat_session_stamp(const std::string& path, SessionDocStamp& out) {
-    struct stat info {};
-    if (stat(path.c_str(), &info) != 0)
-        return false;
-    out = {info.st_dev, info.st_ino, info.st_size, info.st_mtim.tv_sec, info.st_mtim.tv_nsec};
-    return true;
+    return nebula::platform::stat_file_stamp(path, out);
 }
 
 static std::shared_ptr<const json> load_session_doc_shared_raw(const std::string& chat_name) {
@@ -423,15 +409,11 @@ static std::shared_ptr<const json> load_session_doc(const std::string& chat_name
 std::string session_settings_revision(const std::string& chat_name) {
     if (is_transient_chat(chat_name))
         return "transient";
-    struct stat info {};
-    if (stat(session_path(chat_name).c_str(), &info) != 0) {
-        if (errno == ENOENT)
-            return "missing";
-        throw std::system_error(errno, std::generic_category(), "inspect session settings");
-    }
-    return std::to_string(info.st_dev) + ":" + std::to_string(info.st_ino) + ":" + std::to_string(info.st_size) + ":" +
-           std::to_string(info.st_mtim.tv_sec) + ":" + std::to_string(info.st_mtim.tv_nsec) + ":" +
-           std::to_string(info.st_ctim.tv_sec) + ":" + std::to_string(info.st_ctim.tv_nsec);
+    nebula::platform::FileStamp info{};
+    if (!nebula::platform::stat_file_stamp(session_path(chat_name), info))
+        return "missing";
+    return std::to_string(info.dev) + ":" + std::to_string(info.ino) + ":" + std::to_string(info.size) + ":" +
+           std::to_string(info.mtime_sec) + ":" + std::to_string(info.mtime_nsec);
 }
 
 SessionSettingsSnapshot load_session_settings_snapshot(const std::string& chat_name) {
@@ -466,7 +448,7 @@ static std::string random_session_id() {
     static std::mutex fallback_mutex;
     static unsigned long long fallback_sequence = 0;
     std::lock_guard<std::mutex> lock(fallback_mutex);
-    return "ses_" + std::to_string(getpid()) + "-" + std::to_string(message_timestamp_ms()) + "-" +
+    return "ses_" + std::to_string(nebula::platform::process_id()) + "-" + std::to_string(message_timestamp_ms()) + "-" +
            std::to_string(++fallback_sequence);
 }
 
