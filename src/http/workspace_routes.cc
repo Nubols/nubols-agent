@@ -1,43 +1,70 @@
 #include "http/http_server.hpp"
 #include "http/response.hpp"
 #include "http/route_groups.hpp"
+#include "platform/fs.hpp"
+#include "platform/process.hpp"
 #include "runtime/pasted_images.hpp"
 #include "session/session_manager.hpp"
 
-#include <dirent.h>
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
 
 namespace fs = std::filesystem;
 using nebula::http::set_cors;
 
 static std::mutex attachment_mutex;
-// Walk directory descriptors rather than following symlinks or trusting a client path.
-static int attachment_folder(const std::string& cwd, fs::path& folder, bool create) {
+
+// Walk each path component without following symlinks so a client path cannot escape the workspace.
+static bool resolve_no_symlink_dir(const fs::path& root, const fs::path& relative, fs::path& resolved) {
+    std::error_code ec;
+    auto st = fs::symlink_status(root, ec);
+    if (ec || fs::is_symlink(st) || !fs::is_directory(st))
+        return false;
+    fs::path current = root;
+    for (const auto& part : relative) {
+        if (part == "." || part.empty())
+            continue;
+        if (part == "..")
+            return false;
+        current /= part;
+        st = fs::symlink_status(current, ec);
+        if (ec || fs::is_symlink(st) || !fs::is_directory(st))
+            return false;
+    }
+    resolved = std::move(current);
+    return true;
+}
+
+static bool attachment_folder(const std::string& cwd, fs::path& folder, bool create) {
     const auto root = fs::absolute(nebula_workspace_root()).lexically_normal();
     const auto project = (cwd.empty() ? root : (root / fs::path(cwd))).lexically_normal();
     const auto relative = project.lexically_relative(root);
     if (relative.empty() || relative.is_absolute())
-        return -1;
+        return false;
     for (const auto& part : relative)
         if (part == "..")
-            return -1;
-    int dir = open(root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-    for (const auto& part : relative) {
-        if (dir < 0)
-            return -1;
-        if (part == "." || part.empty())
-            continue;
-        int next = openat(dir, part.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-        close(dir);
-        dir = next;
+            return false;
+    fs::path dir;
+    if (!resolve_no_symlink_dir(root, relative, dir))
+        return false;
+    const fs::path attachments = dir / "attachments";
+    std::error_code ec;
+    if (create) {
+        fs::create_directory(attachments, ec);
+        nebula::platform::restrict_dir_permissions(attachments);
+        ec.clear();
     }
-    if (dir < 0)
-        return -1;
-    if (create)
-        mkdirat(dir, "attachments", 0700);
-    int next = openat(dir, "attachments", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-    close(dir);
-    folder = project / "attachments";
-    return next;
+    const auto st = fs::symlink_status(attachments, ec);
+    if (ec || fs::is_symlink(st) || !fs::is_directory(st))
+        return false;
+    folder = attachments;
+    return true;
 }
 
 static bool valid_workspace_text(const std::string& text);
@@ -64,17 +91,9 @@ static bool workspace_relative_path(const std::string& input, fs::path& relative
     return true;
 }
 
-static int open_workspace_directory(const fs::path& relative) {
+static bool resolve_workspace_directory(const fs::path& relative, fs::path& resolved) {
     const fs::path root = fs::absolute(nebula_workspace_root()).lexically_normal();
-    int directory = open(root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    for (const auto& part : relative) {
-        if (directory < 0)
-            return -1;
-        const int next = openat(directory, part.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-        close(directory);
-        directory = next;
-    }
-    return directory;
+    return resolve_no_symlink_dir(root, relative, resolved);
 }
 
 static bool valid_workspace_text(const std::string& text) {
@@ -133,53 +152,38 @@ void nebula::http::setup_workspace_routes(httplib::Server& svr) {
             return;
         }
         fs::path folder;
-        int dir = attachment_folder(req.get_param_value("cwd"), folder, true);
-        if (dir < 0) {
+        if (!attachment_folder(req.get_param_value("cwd"), folder, true)) {
             fail(409, "Unsafe attachment directory");
             return;
         }
-        size_t used = 0;
-        DIR* listing = fdopendir(dup(dir));
-        if (!listing) {
-            close(dir);
+        std::size_t used = 0;
+        std::error_code ec;
+        fs::directory_iterator it(folder, ec);
+        if (ec) {
             fail(500, "Cannot inspect attachment storage");
             return;
         }
-        while (auto* entry = readdir(listing)) {
-            struct stat st {};
-            if (fstatat(dir, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(st.st_mode))
-                used += st.st_size;
+        for (const auto& entry : it) {
+            std::error_code entry_ec;
+            const auto st = entry.symlink_status(entry_ec);
+            if (!entry_ec && !fs::is_symlink(st) && fs::is_regular_file(st)) {
+                const auto sz = fs::file_size(entry.path(), entry_ec);
+                if (!entry_ec)
+                    used += static_cast<std::size_t>(sz);
+            }
         }
-        closedir(listing);
         if (used + req.body.size() > 25 * 1024 * 1024) {
-            close(dir);
             fail(413, "Attachment folder storage limit is 25 MiB; remove old attachments first");
             return;
         }
         const auto stored = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + name;
-        int file = openat(dir, stored.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
-        if (file < 0) {
-            close(dir);
-            fail(500, "Cannot create attachment");
-            return;
-        }
-        size_t written = 0;
-        while (written < req.body.size()) {
-            auto n = write(file, req.body.data() + written, req.body.size() - written);
-            if (n <= 0)
-                break;
-            written += n;
-        }
-        const bool ok = written == req.body.size() && fsync(file) == 0;
-        close(file);
-        if (!ok)
-            unlinkat(dir, stored.c_str(), 0);
-        close(dir);
-        if (!ok) {
+        const fs::path target = folder / stored;
+        if (!nebula::platform::create_new_file(target, req.body.data(), req.body.size(), 0600)) {
+            fs::remove(target, ec);
             fail(507, "Cannot store attachment");
             return;
         }
-        res.set_content(json{{"path", (folder / stored).string()}, {"size", written}}.dump(), "application/json");
+        res.set_content(json{{"path", target.string()}, {"size", req.body.size()}}.dump(), "application/json");
     });
     // A pasted image stays in the private state folder, not in the project.
     svr.Post("/files/pasted-image", [](const httplib::Request& req, httplib::Response& res) {
@@ -212,23 +216,21 @@ void nebula::http::setup_workspace_routes(httplib::Server& svr) {
             return;
         }
         fs::path folder;
-        int dir = attachment_folder(path.parent_path().parent_path().string(), folder, false);
-        if (dir < 0) {
+        if (!attachment_folder(path.parent_path().parent_path().string(), folder, false)) {
             res.status = 409;
             res.set_content("Unsafe attachment directory", "text/plain");
             return;
         }
-        struct stat st {};
-        const int found = fstatat(dir, name.c_str(), &st, AT_SYMLINK_NOFOLLOW);
-        if (found != 0 || !S_ISREG(st.st_mode)) {
-            close(dir);
+        const fs::path target = folder / name;
+        std::error_code ec;
+        const auto st = fs::symlink_status(target, ec);
+        if (ec || fs::is_symlink(st) || !fs::is_regular_file(st)) {
             res.status = 404;
             res.set_content("Attachment not found", "text/plain");
             return;
         }
-        const int removed = unlinkat(dir, name.c_str(), 0);
-        close(dir);
-        res.status = removed == 0 ? 204 : 500;
+        const bool removed = fs::remove(target, ec) && !ec;
+        res.status = removed ? 204 : 500;
     });
 
     svr.Get("/workspace/files", [](const httplib::Request& req, httplib::Response& res) {
@@ -239,43 +241,48 @@ void nebula::http::setup_workspace_routes(httplib::Server& svr) {
             res.set_content(json{{"error", "Invalid workspace path"}}.dump(), "application/json");
             return;
         }
-        const int directory = open_workspace_directory(relative);
-        if (directory < 0) {
+        fs::path directory;
+        if (!resolve_workspace_directory(relative, directory)) {
             res.status = 404;
             res.set_content(json{{"error", "Workspace directory not found"}}.dump(), "application/json");
             return;
         }
-        DIR* listing = fdopendir(dup(directory));
-        if (!listing) {
-            close(directory);
+        std::error_code ec;
+        fs::directory_iterator it(directory, ec);
+        if (ec) {
             res.status = 500;
             res.set_content(json{{"error", "Cannot inspect workspace directory"}}.dump(), "application/json");
             return;
         }
         json entries = json::array();
         bool truncated = false;
-        while (auto* entry = readdir(listing)) {
-            const std::string name = entry->d_name;
+        for (const auto& entry : it) {
+            const std::string name = entry.path().filename().string();
             if (name == "." || name == ".." || !valid_workspace_text(name))
                 continue;
-            struct stat info {};
-            if (fstatat(directory, name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0)
+            std::error_code entry_ec;
+            const auto st = entry.symlink_status(entry_ec);
+            if (entry_ec || fs::is_symlink(st))
                 continue;
-            const bool is_directory = S_ISDIR(info.st_mode);
-            if (!is_directory && !S_ISREG(info.st_mode))
+            const bool is_directory = fs::is_directory(st);
+            if (!is_directory && !fs::is_regular_file(st))
                 continue;
             if (entries.size() >= 2000) {
                 truncated = true;
                 break;
             }
+            std::uint64_t size = 0;
+            if (!is_directory) {
+                const auto sz = fs::file_size(entry.path(), entry_ec);
+                if (!entry_ec)
+                    size = static_cast<std::uint64_t>(sz);
+            }
             const fs::path child = relative / name;
             entries.push_back({{"name", name},
                                {"path", child.empty() ? "." : child.generic_string()},
                                {"type", is_directory ? "directory" : "file"},
-                               {"size", is_directory ? 0 : static_cast<std::uint64_t>(std::max<off_t>(0, info.st_size))}});
+                               {"size", size}});
         }
-        closedir(listing);
-        close(directory);
         std::sort(entries.begin(), entries.end(), [](const json& a, const json& b) {
             const bool a_directory = a.value("type", "") == "directory";
             const bool b_directory = b.value("type", "") == "directory";
@@ -301,52 +308,49 @@ void nebula::http::setup_workspace_routes(httplib::Server& svr) {
         }
         const std::string filename = relative.filename().string();
         const fs::path parent = relative.parent_path();
-        const int directory = open_workspace_directory(parent);
-        if (directory < 0) {
+        fs::path directory;
+        if (!resolve_workspace_directory(parent, directory)) {
             res.status = 404;
             res.set_content(json{{"error", "Workspace file not found"}}.dump(), "application/json");
             return;
         }
-        const int file = openat(directory, filename.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-        close(directory);
-        if (file < 0) {
+        const fs::path target = directory / filename;
+        std::error_code ec;
+        const auto st = fs::symlink_status(target, ec);
+        if (ec || !fs::exists(st)) {
             res.status = 404;
             res.set_content(json{{"error", "Workspace file not found"}}.dump(), "application/json");
             return;
         }
-        struct stat info {};
-        if (fstat(file, &info) != 0 || !S_ISREG(info.st_mode)) {
-            close(file);
+        if (fs::is_symlink(st) || !fs::is_regular_file(st)) {
             res.status = 400;
             res.set_content(json{{"error", "Path is not a regular file"}}.dump(), "application/json");
             return;
         }
         constexpr std::size_t max_preview_bytes = 2 * 1024 * 1024;
-        const std::size_t size = static_cast<std::size_t>(std::max<off_t>(0, info.st_size));
+        const auto raw_size = fs::file_size(target, ec);
+        if (ec) {
+            res.status = 500;
+            res.set_content(json{{"error", "Cannot read workspace file"}}.dump(), "application/json");
+            return;
+        }
+        const std::size_t size = static_cast<std::size_t>(raw_size);
         if (size > max_preview_bytes) {
-            close(file);
             res.status = 413;
             res.set_content(json{{"error", "File is larger than the 2 MiB preview limit"}, {"too_large", true}, {"size", size}}.dump(),
                             "application/json");
             return;
         }
-        std::string content(size, '\0');
-        std::size_t read_bytes = 0;
-        while (read_bytes < size) {
-            const ssize_t count = read(file, content.data() + read_bytes, size - read_bytes);
-            if (count <= 0)
-                break;
-            read_bytes += static_cast<std::size_t>(count);
-        }
-        close(file);
-        if (read_bytes != size) {
-            res.status = 500;
+        std::string content;
+        const auto read_status = nebula::platform::read_regular_file(target, max_preview_bytes, content);
+        if (read_status != nebula::platform::RegularReadResult::Ok) {
+            res.status = read_status == nebula::platform::RegularReadResult::Missing ? 404 : 500;
             res.set_content(json{{"error", "Cannot read workspace file"}}.dump(), "application/json");
             return;
         }
         const bool binary = content.find('\0') != std::string::npos || !valid_workspace_text(content);
         res.set_content(
-            json{{"path", relative.generic_string()}, {"content", binary ? "" : content}, {"size", size}, {"binary", binary}}.dump(),
+            json{{"path", relative.generic_string()}, {"content", binary ? "" : content}, {"size", content.size()}, {"binary", binary}}.dump(),
             "application/json");
     });
 
@@ -375,74 +379,60 @@ void nebula::http::setup_workspace_routes(httplib::Server& svr) {
             res.set_content(R"({"error":"Only UTF-8 text files can be edited"})", "application/json");
             return;
         }
-        const int directory = open_workspace_directory(relative.parent_path());
-        const std::string name = relative.filename().string();
-        const int file = directory < 0 ? -1 : openat(directory, name.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-        struct stat info {};
-        if (file < 0 || fstat(file, &info) != 0 || !S_ISREG(info.st_mode)) {
-            if (file >= 0)
-                close(file);
-            if (directory >= 0)
-                close(directory);
+        fs::path directory;
+        if (!resolve_workspace_directory(relative.parent_path(), directory)) {
             res.status = 404;
             res.set_content(R"({"error":"Workspace file not found"})", "application/json");
             return;
         }
-        if (info.st_size < 0 || static_cast<std::uint64_t>(info.st_size) > limit) {
-            close(file);
-            close(directory);
+        const std::string name = relative.filename().string();
+        const fs::path target = directory / name;
+        std::error_code ec;
+        const auto st = fs::symlink_status(target, ec);
+        nebula::platform::FileStamp before_stamp;
+        if (ec || fs::is_symlink(st) || !fs::is_regular_file(st) ||
+            !nebula::platform::stat_file_stamp(target.string(), before_stamp)) {
+            res.status = 404;
+            res.set_content(R"({"error":"Workspace file not found"})", "application/json");
+            return;
+        }
+        if (before_stamp.size > limit) {
             res.status = 413;
             res.set_content(R"({"error":"File exceeds the 2 MiB editing limit"})", "application/json");
             return;
         }
-        std::string current(static_cast<std::size_t>(info.st_size), '\0');
-        std::size_t offset = 0;
-        while (offset < current.size()) {
-            const ssize_t count = read(file, current.data() + offset, current.size() - offset);
-            if (count <= 0)
-                break;
-            offset += static_cast<std::size_t>(count);
-        }
-        close(file);
-        if (offset != current.size()) {
-            close(directory);
+        std::string current;
+        if (nebula::platform::read_regular_file(target, limit, current) != nebula::platform::RegularReadResult::Ok) {
             res.status = 500;
             res.set_content(R"({"error":"Cannot read workspace file"})", "application/json");
             return;
         }
         if (current != expected) {
-            close(directory);
             res.status = 409;
             res.set_content(R"({"error":"File changed on disk; reload before saving"})", "application/json");
             return;
         }
         static std::atomic<unsigned long> write_sequence{0};
-        const std::string temporary = ".nubols-write-" + std::to_string(getpid()) + "-" + std::to_string(++write_sequence);
-        const int output = openat(directory, temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-        if (output < 0) {
-            close(directory);
+        const fs::path temporary =
+            directory / (".nubols-write-" + std::to_string(nebula::platform::process_id()) + "-" + std::to_string(++write_sequence));
+        if (!nebula::platform::create_new_file(temporary, content.data(), content.size(), 0600)) {
             res.status = 500;
             res.set_content(R"({"error":"Cannot create temporary workspace file"})", "application/json");
             return;
         }
-        offset = 0;
-        while (offset < content.size()) {
-            const ssize_t count = write(output, content.data() + offset, content.size() - offset);
-            if (count <= 0)
-                break;
-            offset += static_cast<std::size_t>(count);
+        fs::permissions(temporary, st.permissions(), ec);
+        ec.clear();
+        nebula::platform::FileStamp latest_stamp;
+        const auto latest_st = fs::symlink_status(target, ec);
+        const bool unchanged = !ec && !fs::is_symlink(latest_st) && fs::is_regular_file(latest_st) &&
+                               nebula::platform::stat_file_stamp(target.string(), latest_stamp) && latest_stamp == before_stamp;
+        bool saved = false;
+        if (unchanged) {
+            fs::rename(temporary, target, ec);
+            saved = !ec;
         }
-        const bool written = offset == content.size() && fchmod(output, info.st_mode & 0777) == 0 && fsync(output) == 0;
-        close(output);
-        struct stat latest {};
-        const bool unchanged = fstatat(directory, name.c_str(), &latest, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(latest.st_mode) &&
-                               latest.st_dev == info.st_dev && latest.st_ino == info.st_ino && latest.st_size == info.st_size &&
-                               latest.st_mtim.tv_sec == info.st_mtim.tv_sec && latest.st_mtim.tv_nsec == info.st_mtim.tv_nsec &&
-                               latest.st_ctim.tv_sec == info.st_ctim.tv_sec && latest.st_ctim.tv_nsec == info.st_ctim.tv_nsec;
-        const bool saved = written && unchanged && renameat(directory, temporary.c_str(), directory, name.c_str()) == 0;
         if (!saved)
-            unlinkat(directory, temporary.c_str(), 0);
-        close(directory);
+            fs::remove(temporary, ec);
         if (!saved) {
             res.status = unchanged ? 500 : 409;
             res.set_content(unchanged ? R"({"error":"Cannot save workspace file"})"

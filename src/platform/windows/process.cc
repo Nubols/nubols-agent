@@ -5,6 +5,7 @@
 #endif
 #include <windows.h>
 
+#include <csignal>
 #include <ctime>
 #include <string>
 #include <vector>
@@ -83,6 +84,45 @@ void close_descriptors_except(int, int) {}
 
 const char* reexec_path() {
     return nullptr;
+}
+
+void install_stop_signals(void (*handler)(int)) {
+    std::signal(SIGINT, handler);
+    std::signal(SIGTERM, handler);
+}
+
+bool write_owner_message(int /*owner*/, const std::string& data) {
+    HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (!hOut || hOut == INVALID_HANDLE_VALUE)
+        return false;
+    std::size_t written = 0;
+    while (written < data.size()) {
+        DWORD chunk = 0;
+        if (!WriteFile(hOut, data.data() + written, static_cast<DWORD>(data.size() - written), &chunk, nullptr) || chunk == 0)
+            return false;
+        written += chunk;
+    }
+    return true;
+}
+
+OwnerLinkEvent wait_for_owner(int /*owner*/, const std::atomic<bool>& stop) {
+    HANDLE hIn = GetStdHandle(STD_INPUT_HANDLE);
+    if (!hIn || hIn == INVALID_HANDLE_VALUE)
+        return OwnerLinkEvent::Died;
+    while (!stop.load()) {
+        DWORD avail = 0;
+        if (!PeekNamedPipe(hIn, nullptr, 0, nullptr, &avail, nullptr))
+            return OwnerLinkEvent::Died;
+        if (avail > 0) {
+            char goodbye = 0;
+            DWORD got = 0;
+            if (ReadFile(hIn, &goodbye, 1, &got, nullptr) && got == 1)
+                return OwnerLinkEvent::Goodbye;
+            return OwnerLinkEvent::Died;
+        }
+        Sleep(50);
+    }
+    return OwnerLinkEvent::Interrupted;
 }
 
 } // namespace nebula::platform

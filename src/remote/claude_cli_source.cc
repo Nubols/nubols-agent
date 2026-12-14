@@ -1,7 +1,9 @@
 #include "remote/claude_cli_source.hpp"
 #include "runtime/usage/plan_limits.hpp"
 
+#include "platform/fs.hpp"
 #include "platform/process.hpp"
+#include "platform/subprocess.hpp"
 #include "remote/provider_process.hpp"
 #include "remote/tool_protocol.hpp"
 
@@ -23,19 +25,12 @@
 #include <cstring>
 #include <ctime>
 #include <deque>
-#include <fcntl.h>
 #include <filesystem>
 #include <map>
 #include <mutex>
 #include <set>
-#include <signal.h>
-#include <spawn.h>
 #include <sstream>
-#include <sys/wait.h>
 #include <thread>
-#include <unistd.h>
-
-extern char** environ;
 
 namespace {
 using json = nlohmann::json;
@@ -51,7 +46,7 @@ struct Connection {
 std::string executable_path() {
     const auto usable = [](const std::filesystem::path& path) {
         std::error_code error;
-        return std::filesystem::is_regular_file(path, error) && access(path.c_str(), X_OK) == 0;
+        return std::filesystem::is_regular_file(path, error);
     };
     if (const auto* override = std::getenv("NUBOLS_CLAUDE_CODE"); override && *override)
         return usable(override) ? override : "";
@@ -362,54 +357,17 @@ public:
     }
 
     bool start(std::vector<std::string> args, const std::map<std::string, std::string>& set, const std::vector<std::string>& unset) {
-        int input[2], output[2];
-        if (nebula::platform::pipe_cloexec(input) != 0)
+        nebula::platform::SubprocessOptions opts;
+        opts.argv = std::move(args);
+        opts.env = set;
+        opts.unset_env = unset;
+        opts.stdin_pipe = true;
+        opts.stdout_pipe = true;
+        opts.stderr_null = true;
+        opts.own_process_tree = true;
+        proc_ = nebula::platform::Subprocess::spawn(opts);
+        if (!proc_)
             return false;
-        if (nebula::platform::pipe_cloexec(output) != 0) {
-            close(input[0]);
-            close(input[1]);
-            return false;
-        }
-        std::vector<std::string> environment;
-        for (char** entry = environ; entry && *entry; ++entry) {
-            const std::string item = *entry;
-            const auto name = item.substr(0, item.find('='));
-            if (set.count(name) || std::find(unset.begin(), unset.end(), name) != unset.end())
-                continue;
-            environment.push_back(item);
-        }
-        for (const auto& [name, value] : set)
-            environment.push_back(name + "=" + value);
-        std::vector<char*> envp, argv;
-        for (auto& item : environment)
-            envp.push_back(item.data());
-        envp.push_back(nullptr);
-        for (auto& argument : args)
-            argv.push_back(argument.data());
-        argv.push_back(nullptr);
-
-        posix_spawn_file_actions_t actions;
-        posix_spawnattr_t attributes;
-        posix_spawn_file_actions_init(&actions);
-        posix_spawnattr_init(&attributes);
-        const bool spawned = posix_spawn_file_actions_adddup2(&actions, input[0], STDIN_FILENO) == 0 &&
-                             posix_spawn_file_actions_adddup2(&actions, output[1], STDOUT_FILENO) == 0 &&
-                             posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) == 0 &&
-                             posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP) == 0 &&
-                             posix_spawnattr_setpgroup(&attributes, 0) == 0 &&
-                             posix_spawnp(&pid_, argv.front(), &actions, &attributes, argv.data(), envp.data()) == 0;
-        posix_spawnattr_destroy(&attributes);
-        posix_spawn_file_actions_destroy(&actions);
-        close(input[0]);
-        close(output[1]);
-        if (!spawned) {
-            pid_ = -1;
-            close(input[1]);
-            close(output[0]);
-            return false;
-        }
-        in_ = input[1];
-        out_ = output[0];
         reader_ = std::thread([this] {
             read_lines();
         });
@@ -418,19 +376,10 @@ public:
 
     bool send(const json& message) {
         const std::lock_guard lock(write_mutex_);
-        if (in_ < 0)
+        if (!proc_)
             return false;
         const std::string line = message.dump() + "\n";
-        size_t written = 0;
-        while (written < line.size()) {
-            const auto count = nebula::platform::write_no_sigpipe(in_, line.data() + written, line.size() - written);
-            if (count < 0 && errno == EINTR)
-                continue;
-            if (count <= 0)
-                return false;
-            written += static_cast<size_t>(count);
-        }
-        return true;
+        return proc_->write_stdin(line.data(), line.size());
     }
 
     // The next output line; nothing after `timeout`, or once the process has
@@ -455,40 +404,22 @@ public:
     void stop() {
         {
             const std::lock_guard lock(write_mutex_);
-            if (in_ >= 0)
-                close(in_);
-            in_ = -1;
+            if (proc_)
+                proc_->close_stdin();
         }
-        if (pid_ > 0) {
-            kill(-pid_, SIGTERM);
-            int status = 0;
-            const auto deadline = std::chrono::steady_clock::now() + 1s;
-            while (waitpid(pid_, &status, WNOHANG) == 0) {
-                if (std::chrono::steady_clock::now() >= deadline) {
-                    kill(-pid_, SIGKILL);
-                    while (waitpid(pid_, &status, 0) < 0 && errno == EINTR) {
-                    }
-                    break;
-                }
-                std::this_thread::sleep_for(20ms);
-            }
-            pid_ = -1;
-        }
+        if (proc_)
+            proc_->terminate(1000);
         if (reader_.joinable())
             reader_.join();
-        if (out_ >= 0)
-            close(out_);
-        out_ = -1;
+        proc_.reset();
     }
 
 private:
     void read_lines() {
         std::string partial;
         char buffer[16384];
-        while (true) {
-            const auto count = read(out_, buffer, sizeof(buffer));
-            if (count < 0 && errno == EINTR)
-                continue;
+        while (proc_) {
+            const int count = proc_->read_stdout(buffer, sizeof(buffer), -1);
             if (count <= 0)
                 break;
             partial.append(buffer, static_cast<size_t>(count));
@@ -512,8 +443,7 @@ private:
         ready_.notify_one();
     }
 
-    pid_t pid_ = -1;
-    int in_ = -1, out_ = -1;
+    std::unique_ptr<nebula::platform::Subprocess> proc_;
     std::thread reader_;
     std::mutex mutex_, write_mutex_;
     std::condition_variable ready_;
@@ -630,25 +560,15 @@ class ClaudeCliSource final : public EventSource {
                                                  const std::string& system, const json& tools, const std::string& directory,
                                                  std::string& error) {
         auto session = std::make_shared<ClaudeSession>();
-        char prompt_name[] = "/tmp/nubols-claude-system-XXXXXX";
-        const int prompt_fd = mkstemp(prompt_name);
-        if (prompt_fd < 0) {
+        static std::atomic<unsigned long> prompt_seq{0};
+        const auto prompt_path =
+            std::filesystem::temp_directory_path() /
+            ("nubols-claude-system-" + std::to_string(nebula::platform::process_id()) + "-" + std::to_string(++prompt_seq) + ".txt");
+        if (!nebula::platform::create_new_file(prompt_path, system.data(), system.size(), 0600)) {
             error = "Could not prepare the Claude Code system prompt.";
             return nullptr;
         }
-        session->prompt_path = prompt_name;
-        size_t written = 0;
-        while (written < system.size()) {
-            const auto count = write(prompt_fd, system.data() + written, system.size() - written);
-            if (count <= 0)
-                break;
-            written += static_cast<size_t>(count);
-        }
-        close(prompt_fd);
-        if (written != system.size()) {
-            error = "Could not prepare the Claude Code system prompt.";
-            return nullptr;
-        }
+        session->prompt_path = prompt_path.string();
         for (const auto& tool : tools)
             if (tool.is_object() && tool.contains("name"))
                 session->tools[short_tool_name(tool.value("name", ""))] = tool.value("name", "");

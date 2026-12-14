@@ -1,7 +1,9 @@
 #include "remote/antigravity_source.hpp"
 
 #include "config/mcp.hpp"
+#include "platform/fs.hpp"
 #include "platform/process.hpp"
+#include "platform/subprocess.hpp"
 #include "runtime/execution/process_state.hpp"
 #include "runtime/execution/run_context.hpp"
 #include "runtime/execution/run_registry.hpp"
@@ -17,19 +19,11 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <deque>
-#include <errno.h>
-#include <fcntl.h>
 #include <filesystem>
 #include <map>
 #include <mutex>
-#include <signal.h>
-#include <spawn.h>
 #include <sstream>
-#include <sys/wait.h>
 #include <thread>
-#include <unistd.h>
-
-extern char** environ;
 
 namespace {
 using json = nlohmann::json;
@@ -43,7 +37,7 @@ constexpr size_t kMaximumSessions = 4;
 std::string executable_path() {
     const auto usable = [](const std::filesystem::path& path) {
         std::error_code error;
-        return std::filesystem::is_regular_file(path, error) && access(path.c_str(), X_OK) == 0;
+        return std::filesystem::is_regular_file(path, error);
     };
     if (const auto* override = std::getenv("NUBOLS_ANTIGRAVITY_CLI"); override && *override)
         return usable(override) ? override : "";
@@ -89,60 +83,20 @@ public:
     }
 
     bool start(const std::string& executable, SecurityMode security_mode) {
-        int to_child[2]{-1, -1}, from_child[2]{-1, -1};
-        if (pipe(to_child) != 0)
-            return false;
-        if (pipe(from_child) != 0) {
-            close(to_child[0]);
-            close(to_child[1]);
-            return false;
-        }
-        const int devnull = open("/dev/null", O_WRONLY);
-        posix_spawn_file_actions_t actions;
-        posix_spawn_file_actions_init(&actions);
-        posix_spawn_file_actions_adddup2(&actions, to_child[0], STDIN_FILENO);
-        posix_spawn_file_actions_adddup2(&actions, from_child[1], STDOUT_FILENO);
-        if (devnull >= 0)
-            posix_spawn_file_actions_adddup2(&actions, devnull, STDERR_FILENO);
-        posix_spawn_file_actions_addclose(&actions, to_child[0]);
-        posix_spawn_file_actions_addclose(&actions, to_child[1]);
-        posix_spawn_file_actions_addclose(&actions, from_child[0]);
-        posix_spawn_file_actions_addclose(&actions, from_child[1]);
-        if (devnull >= 0)
-            posix_spawn_file_actions_addclose(&actions, devnull);
-
-        posix_spawnattr_t attr;
-        posix_spawnattr_init(&attr);
-        posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP);
-        posix_spawnattr_setpgroup(&attr, 0);
-
-        std::vector<std::string> args = {executable, "acp", "--stdio"};
+        nebula::platform::SubprocessOptions opts;
+        opts.argv = {executable, "acp", "--stdio"};
         if (security_mode == SecurityMode::Sandbox)
-            args.push_back("--sandbox");
+            opts.argv.push_back("--sandbox");
         else if (security_mode == SecurityMode::Full)
-            args.push_back("--dangerously-skip-permissions");
-        std::vector<char*> argv;
-        argv.reserve(args.size() + 1);
-        for (auto& arg : args)
-            argv.push_back(arg.data());
-        argv.push_back(nullptr);
-
-        pid_t child = -1;
-        const int rc = posix_spawn(&child, executable.c_str(), &actions, &attr, argv.data(), environ);
-        posix_spawn_file_actions_destroy(&actions);
-        posix_spawnattr_destroy(&attr);
-        close(to_child[0]);
-        close(from_child[1]);
-        if (devnull >= 0)
-            close(devnull);
-        if (rc != 0) {
-            close(to_child[1]);
-            close(from_child[0]);
+            opts.argv.push_back("--dangerously-skip-permissions");
+        opts.path_search = false;
+        opts.stdin_pipe = true;
+        opts.stdout_pipe = true;
+        opts.stderr_null = true;
+        opts.own_process_tree = true;
+        proc_ = nebula::platform::Subprocess::spawn(opts);
+        if (!proc_)
             return false;
-        }
-        pid_ = child;
-        in_ = to_child[1];
-        out_ = from_child[0];
         reader_ = std::thread([this] {
             read_lines();
         });
@@ -151,19 +105,10 @@ public:
 
     bool send(const json& message) {
         const std::lock_guard lock(write_mutex_);
-        if (in_ < 0)
+        if (!proc_)
             return false;
         const std::string line = message.dump() + "\n";
-        size_t written = 0;
-        while (written < line.size()) {
-            const auto count = nebula::platform::write_no_sigpipe(in_, line.data() + written, line.size() - written);
-            if (count < 0 && errno == EINTR)
-                continue;
-            if (count <= 0)
-                return false;
-            written += static_cast<size_t>(count);
-        }
-        return true;
+        return proc_->write_stdin(line.data(), line.size());
     }
 
     std::optional<json> next(std::chrono::milliseconds timeout) {
@@ -190,40 +135,22 @@ public:
     void stop() {
         {
             const std::lock_guard lock(write_mutex_);
-            if (in_ >= 0)
-                close(in_);
-            in_ = -1;
+            if (proc_)
+                proc_->close_stdin();
         }
-        if (pid_ > 0) {
-            kill(-pid_, SIGTERM);
-            int status = 0;
-            const auto deadline = std::chrono::steady_clock::now() + 1s;
-            while (waitpid(pid_, &status, WNOHANG) == 0) {
-                if (std::chrono::steady_clock::now() >= deadline) {
-                    kill(-pid_, SIGKILL);
-                    while (waitpid(pid_, &status, 0) < 0 && errno == EINTR) {
-                    }
-                    break;
-                }
-                std::this_thread::sleep_for(20ms);
-            }
-            pid_ = -1;
-        }
+        if (proc_)
+            proc_->terminate(1000);
         if (reader_.joinable())
             reader_.join();
-        if (out_ >= 0)
-            close(out_);
-        out_ = -1;
+        proc_.reset();
     }
 
 private:
     void read_lines() {
         std::string partial;
         char buffer[16384];
-        while (true) {
-            const auto count = read(out_, buffer, sizeof(buffer));
-            if (count < 0 && errno == EINTR)
-                continue;
+        while (proc_) {
+            const int count = proc_->read_stdout(buffer, sizeof(buffer), -1);
             if (count <= 0)
                 break;
             partial.append(buffer, static_cast<size_t>(count));
@@ -257,9 +184,7 @@ private:
         ready_.notify_all();
     }
 
-    pid_t pid_ = -1;
-    int in_ = -1;
-    int out_ = -1;
+    std::unique_ptr<nebula::platform::Subprocess> proc_;
     int request_id_ = 0;
     std::mutex write_mutex_;
     std::mutex mutex_;
@@ -512,7 +437,7 @@ CachedStatus probe_status() {
     if (exe.empty())
         return {{{"status", "missing"}, {"authenticated", false}}, {}, {}, std::chrono::steady_clock::now() + 30s};
     auto proc = std::make_unique<AcpProcess>();
-    const std::string cwd = nebula::runtime::workspace_root();
+    const std::string cwd = nebula::runtime::workspace_root().string();
     const auto negative_expiry = [] {
         return std::chrono::steady_clock::now() + 5s;
     };

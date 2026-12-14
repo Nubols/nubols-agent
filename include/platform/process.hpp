@@ -4,6 +4,7 @@
 // src/platform/<os>/process.cc (selected by the Makefile); no other code
 // checks the platform. A Windows port adds src/platform/windows/.
 
+#include <atomic>
 #include <cstddef>
 #include <ctime>
 #include <string>
@@ -53,5 +54,14 @@ void close_descriptors_except(int keep_a, int keep_b);
 // Path the owner can exec to re-enter this binary with a small heap, or
 // nullptr where the owner keeps running in the forked image instead.
 const char* reexec_path();
+
+// Install SIGINT/SIGTERM stop handler (and ignore SIGPIPE on POSIX).
+void install_stop_signals(void (*handler)(int));
+
+// Private-runtime parent/child lifecycle channel. On POSIX `owner` is the
+// socketpair fd; on Windows the child talks to its owner over stdio pipes.
+enum class OwnerLinkEvent { Goodbye, Died, Interrupted };
+bool write_owner_message(int owner, const std::string& data);
+OwnerLinkEvent wait_for_owner(int owner, const std::atomic<bool>& stop);
 
 } // namespace nebula::platform
