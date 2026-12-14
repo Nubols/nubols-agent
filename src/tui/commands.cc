@@ -28,6 +28,7 @@
 #include <mutex>
 #include <optional>
 #include "platform/process.hpp"
+#include "platform/process.hpp"
 #include "platform/terminal.hpp"
 #include <set>
 #include <sstream>
@@ -386,9 +387,7 @@ struct ChatPickerOptions {
 };
 
 static void open_browser(const std::string& url) {
-    const std::string command =
-        "(xdg-open '" + url + "' || powershell.exe -NoProfile -Command \"Start-Process '" + url + "'\") </dev/null >/dev/null 2>&1 &";
-    (void)!std::system(command.c_str());
+    (void)nebula::platform::open_url(url);
 }
 
 // Where the key a provider uses comes from, "" without one.

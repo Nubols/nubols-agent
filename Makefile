@@ -48,7 +48,7 @@ else ifeq ($(PLATFORM),windows)
     EXE_EXT = .exe
     CXXFLAGS += -D_WIN32_WINNT=0x0a00 -DCURL_STATICLIB
     LDFLAGS += -Wl,--gc-sections
-    LIBS += -lws2_32 -lbcrypt -lcrypt32 -ladvapi32 -liphlpapi -luser32
+    LIBS += -lws2_32 -lbcrypt -lcrypt32 -ladvapi32 -liphlpapi -luser32 -lshell32
     PLATFORM_SRCS = $(filter-out %/private_runtime.cc %/ssh_tunnel.cc,$(wildcard $(SRC_DIR)/platform/windows/*.cc)) \
                     $(SRC_DIR)/platform/portable/polling_file_watch.cc
     NUBOLS_PLATFORM_SRCS = $(SRC_DIR)/platform/windows/private_runtime.cc $(SRC_DIR)/platform/windows/ssh_tunnel.cc
