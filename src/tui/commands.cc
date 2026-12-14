@@ -884,6 +884,7 @@ void register_builtin_commands() {
                  if (!default_dir.empty())
                      linenoiseSetInitialText(default_dir.c_str());
                  char* raw = linenoise("Directory (Enter to confirm): ");
+                 std::cout << "\n";
                  if (!raw) {
                      tui::print_status("Chat", "cancelled", "", tui::kGray);
                      return CommandResult::Continue;
