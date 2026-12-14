@@ -57,6 +57,16 @@ void translate_key_event(const KEY_EVENT_RECORD& key) {
         return;
     }
 
+    // Pure Ctrl+A..Z (not AltGr, which sets both Ctrl and Alt on international keyboards):
+    // always emit the ASCII control byte (0x01..0x1A) even if UnicodeChar holds the letter.
+    if (ctrl && !alt && vk >= 'A' && vk <= 'Z') {
+        const WORD repeat = key.wRepeatCount > 0 ? key.wRepeatCount : 1;
+        const char ctrl_byte = static_cast<char>(vk - 'A' + 1);
+        for (WORD r = 0; r < repeat; ++r)
+            g_input_buf.push_back(ctrl_byte);
+        return;
+    }
+
     // Printable / control character directly provided by ReadConsoleInputW.
     if (wch != 0) {
         if (wch >= 0xD800 && wch <= 0xDBFF) {
