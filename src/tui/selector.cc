@@ -412,7 +412,89 @@ static int timed_byte(int /*fd*/, unsigned char& byte, int timeout_ms) {
     byte = static_cast<unsigned char>(ch);
     return 1;
 }
-static Key decode_key(int fd, unsigned char byte) {
+struct CsiParsed {
+    unsigned char final_byte = 0;
+    int code = 0;
+    int mod = 1;
+};
+
+// Reads the remainder of a CSI sequence (after ESC '[') up to its final byte
+// (0x40..0x7E) so partial parameter bytes never leak into search queries.
+static CsiParsed read_csi_sequence(int fd, unsigned char first) {
+    CsiParsed parsed;
+    std::string params;
+    unsigned char ch = first;
+    while (true) {
+        if (ch >= 0x40 && ch <= 0x7E) {
+            parsed.final_byte = ch;
+            break;
+        }
+        if (params.size() < 32)
+            params.push_back(static_cast<char>(ch));
+        if (timed_byte(fd, ch, 100) != 1)
+            break;
+    }
+    if (parsed.final_byte == 'u' || parsed.final_byte == '~') {
+        int part = 0;
+        int val = 0;
+        bool has = false;
+        for (char c : params) {
+            if (c >= '0' && c <= '9') {
+                val = val * 10 + (c - '0');
+                has = true;
+            } else if (c == ';' || c == ':') {
+                if (part == 0 && has)
+                    parsed.code = val;
+                else if (part == 1 && has)
+                    parsed.mod = val;
+                if (c == ';') {
+                    ++part;
+                    val = 0;
+                    has = false;
+                } else {
+                    break;
+                }
+            }
+        }
+        if (part == 0 && has)
+            parsed.code = val;
+        else if (part == 1 && has)
+            parsed.mod = val;
+    }
+    return parsed;
+}
+
+static bool map_csi_to_control_byte(const CsiParsed& csi, unsigned char& out_byte) {
+    if (csi.final_byte != 'u')
+        return false;
+    const int mod_bits = csi.mod > 0 ? (csi.mod - 1) : 0;
+    const bool ctrl = (mod_bits & 4) != 0;
+    const bool alt = (mod_bits & 2) != 0;
+    if (csi.code == 27 && !ctrl && !alt) {
+        out_byte = 27;
+        return true;
+    }
+    if (csi.code == 13 && !ctrl && !alt) {
+        out_byte = '\r';
+        return true;
+    }
+    if ((csi.code == 127 || csi.code == 8) && !ctrl && !alt) {
+        out_byte = 127;
+        return true;
+    }
+    if (ctrl && !alt) {
+        const int lower = (csi.code >= 'A' && csi.code <= 'Z') ? (csi.code - 'A' + 'a') : csi.code;
+        if (lower >= 'a' && lower <= 'z') {
+            out_byte = static_cast<unsigned char>(lower - 'a' + 1);
+            return true;
+        }
+    }
+    return false;
+}
+
+static Key decode_key_ex(int fd, unsigned char byte, unsigned char* csi_control_byte = nullptr) {
+    if (csi_control_byte)
+        *csi_control_byte = 0;
     if (byte == '\r' || byte == '\n')
         return Key::Enter;
     if (byte == 3)
@@ -432,31 +514,62 @@ static Key decode_key(int fd, unsigned char byte) {
         return Key::Other;
     if (timed_byte(fd, direction, 100) != 1)
         return Key::Cancel;
+    if (prefix == 'O') {
+        if (direction == 'A')
+            return Key::Up;
+        if (direction == 'B')
+            return Key::Down;
+        if (direction == 'C')
+            return Key::Right;
+        if (direction == 'D')
+            return Key::Left;
+        return Key::Other;
+    }
     // Reporting can have an in-flight event when focus transfers to a picker.
     // Consume its coordinates together; digits must never become shortcuts.
-    if (prefix == '[' && direction == '<') {
+    if (direction == '<') {
         unsigned char next;
         while (timed_byte(fd, next, 100) == 1)
             if (next == 'M' || next == 'm')
                 break;
         return Key::Other;
     }
-    if (prefix == '[' && direction == 'M') {
+    if (direction == 'M') {
         unsigned char next;
         for (int i = 0; i < 3; ++i)
             if (timed_byte(fd, next, 100) != 1)
                 break;
         return Key::Other;
     }
-    if (direction == 'A')
+    const CsiParsed csi = read_csi_sequence(fd, direction);
+    if (csi.final_byte == 'A')
         return Key::Up;
-    if (direction == 'B')
+    if (csi.final_byte == 'B')
         return Key::Down;
-    if (direction == 'C')
+    if (csi.final_byte == 'C')
         return Key::Right;
-    if (direction == 'D')
+    if (csi.final_byte == 'D')
         return Key::Left;
+    unsigned char ctrl_byte = 0;
+    if (map_csi_to_control_byte(csi, ctrl_byte)) {
+        if (csi_control_byte)
+            *csi_control_byte = ctrl_byte;
+        if (ctrl_byte == 27)
+            return Key::Escape;
+        if (ctrl_byte == '\r')
+            return Key::Enter;
+        if (ctrl_byte == 3)
+            return Key::Cancel;
+        if (ctrl_byte == 16)
+            return Key::Up;
+        if (ctrl_byte == 14)
+            return Key::Down;
+    }
     return Key::Other;
+}
+
+static Key decode_key(int fd, unsigned char byte) {
+    return decode_key_ex(fd, byte, nullptr);
 }
 static Key read_picker_key(int fd, int timeout_ms) {
     unsigned char byte;
@@ -497,7 +610,17 @@ static LiveKey read_live_key(int fd, int timeout_ms, int* shortcut = nullptr) {
         return LiveKey::Scope;
     if (byte == 'd' || byte == 'D')
         return LiveKey::Default;
-    switch (decode_key(fd, byte)) {
+    unsigned char csi_ctrl = 0;
+    const Key decoded = decode_key_ex(fd, byte, &csi_ctrl);
+    if (csi_ctrl == 24)
+        return LiveKey::Stop;
+    if (csi_ctrl == 19)
+        return LiveKey::Hooks;
+    if (csi_ctrl == 4)
+        return LiveKey::Default;
+    if (csi_ctrl == 17)
+        return LiveKey::Scope;
+    switch (decoded) {
     case Key::Up:
         return LiveKey::Up;
     case Key::Down:
@@ -711,7 +834,30 @@ static LiveKey read_search_key(int fd, int timeout_ms, std::string& query, bool&
         break;
     }
     if (byte == 27 || byte == 14 || byte == 16) {
-        switch (decode_key(fd, byte)) {
+        unsigned char csi_ctrl = 0;
+        const Key decoded = decode_key_ex(fd, byte, &csi_ctrl);
+        if (csi_ctrl == 4)
+            return LiveKey::Default;
+        if (csi_ctrl == 17)
+            return LiveKey::Scope;
+        if (csi_ctrl == 19)
+            return LiveKey::Hooks;
+        if (csi_ctrl == 24)
+            return LiveKey::Stop;
+        if (csi_ctrl == 127 || csi_ctrl == 8) {
+            while (!query.empty() && (static_cast<unsigned char>(query.back()) & 0xC0) == 0x80)
+                query.pop_back();
+            if (!query.empty())
+                query.pop_back();
+            query_changed = true;
+            return LiveKey::Other;
+        }
+        if (csi_ctrl == 21) {
+            query_changed = !query.empty();
+            query.clear();
+            return LiveKey::Other;
+        }
+        switch (decoded) {
         case Key::Up:
             return LiveKey::Up;
         case Key::Down:
