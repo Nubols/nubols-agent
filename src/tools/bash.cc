@@ -22,7 +22,7 @@
 #include <cstdlib>
 #include <fcntl.h>
 #include <filesystem>
-#include <fnmatch.h>
+#include "util/glob.hpp"
 #include <mutex>
 #include <poll.h>
 #include <sys/wait.h>
@@ -66,7 +66,7 @@ static std::string trim_command(std::string cmd) {
 
 static bool matches_glob(const std::string& cmd, const std::vector<std::string>& patterns) {
     return std::any_of(patterns.begin(), patterns.end(), [&](const std::string& pattern) {
-        return fnmatch(pattern.c_str(), cmd.c_str(), 0) == 0;
+        return nebula::util::glob_match(pattern, cmd, false);
     });
 }
 

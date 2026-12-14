@@ -15,4 +15,10 @@ std::tm utc_time(std::time_t time) {
     return utc;
 }
 
+std::tm local_time(std::time_t time) {
+    std::tm local{};
+    localtime_r(&time, &local);
+    return local;
+}
+
 } // namespace nebula::platform

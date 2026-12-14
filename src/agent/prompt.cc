@@ -1,4 +1,5 @@
 #include "agent/prompt.hpp"
+#include "platform/process.hpp"
 #include "config/config.hpp"
 #include "config/rules.hpp"
 #include "runtime/configuration/tool_catalog.hpp"
@@ -14,8 +15,7 @@
 static std::string current_date() {
     auto now = std::chrono::system_clock::now();
     std::time_t t = std::chrono::system_clock::to_time_t(now);
-    std::tm local{};
-    localtime_r(&t, &local);
+    std::tm local = nebula::platform::local_time(t);
 
     std::ostringstream out;
     out << std::put_time(&local, "%Y-%m-%d");

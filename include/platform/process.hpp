@@ -17,8 +17,9 @@ const char* os_name();
 // This process's ID.
 long long process_id();
 
-// Thread-safe conversion of a time to UTC calendar fields.
+// Thread-safe conversion of a time to UTC / local calendar fields.
 std::tm utc_time(std::time_t time);
+std::tm local_time(std::time_t time);
 
 // Absolute path of the running executable, or "" when unknown.
 std::string executable_path();

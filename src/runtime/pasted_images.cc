@@ -1,12 +1,15 @@
 #include "runtime/pasted_images.hpp"
+#include "platform/fs.hpp"
+#include "platform/process.hpp"
 #include "runtime/paths.hpp"
 
-#include <cstdlib>
+#include <atomic>
 #include <filesystem>
-#include <sys/stat.h>
-#include <unistd.h>
 
 namespace nebula::runtime {
+namespace {
+std::atomic<unsigned long> g_image_seq{0};
+} // namespace
 
 std::string store_pasted_image(const std::string& png) {
     if (png.size() < 8 || png.size() > kMaximumInputImage || png.compare(0, 8, "\x89PNG\r\n\x1a\n", 8) != 0)
@@ -16,24 +19,14 @@ std::string store_pasted_image(const std::string& png) {
     std::filesystem::create_directories(directory, error);
     if (error)
         return {};
-    chmod(directory.c_str(), 0700);
-    std::string path = (directory / "image-XXXXXX.png").string();
-    const int fd = mkstemps(path.data(), 4);
-    if (fd < 0)
-        return {};
-    size_t written = 0;
-    while (written < png.size()) {
-        const auto count = write(fd, png.data() + written, png.size() - written);
-        if (count <= 0)
-            break;
-        written += count;
+    nebula::platform::restrict_dir_permissions(directory);
+    for (int attempt = 0; attempt < 32; ++attempt) {
+        const auto path = directory / ("image-" + std::to_string(nebula::platform::process_id()) + "-" +
+                                       std::to_string(++g_image_seq) + ".png");
+        if (nebula::platform::create_new_file(path, png.data(), png.size(), 0600))
+            return path.string();
     }
-    close(fd);
-    if (written != png.size()) {
-        unlink(path.c_str());
-        return {};
-    }
-    return path;
+    return {};
 }
 
 bool remove_pasted_image(const std::string& path) {
@@ -41,8 +34,9 @@ bool remove_pasted_image(const std::string& path) {
     const auto name = image.filename().string();
     if (image.parent_path() != nebula_root() / "clipboard" || name.rfind("image-", 0) != 0 || image.extension() != ".png")
         return false;
-    struct stat info {};
-    return lstat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode) && unlink(path.c_str()) == 0;
+    std::error_code ec;
+    const auto status = std::filesystem::symlink_status(image, ec);
+    return !ec && status.type() == std::filesystem::file_type::regular && std::filesystem::remove(image, ec) && !ec;
 }
 
 } // namespace nebula::runtime

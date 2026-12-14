@@ -1,4 +1,5 @@
 #include "tui/usage_view.hpp"
+#include "platform/process.hpp"
 #include "tui/colors.hpp"
 #include "tui/fields.hpp"
 #include <algorithm>
@@ -124,10 +125,11 @@ void tui::render_usage(const nlohmann::json& snapshot) {
         const auto provider = window.value("provider", std::string("claude-agent"));
         const std::string plan = provider == "codex" ? "Codex" : provider == "claude-agent" ? "Claude" : provider;
         const auto reset_at = static_cast<std::time_t>(window.value("resetsAt", 0LL));
-        std::tm local{};
         char reset_time[64]{};
-        if (reset_at > 0 && localtime_r(&reset_at, &local))
+        if (reset_at > 0) {
+            std::tm local = nebula::platform::local_time(reset_at);
             std::strftime(reset_time, sizeof(reset_time), "%a %H:%M", &local);
+        }
         std::vector<std::string> fields;
         if (window.contains("usedPercent") && window["usedPercent"].is_number())
             fields.push_back(field_value(std::to_string(int(std::round(window["usedPercent"].get<double>()))) + "% used"));
@@ -144,8 +146,7 @@ void tui::render_usage(const nlohmann::json& snapshot) {
         return daily[i].value("date", std::string{});
     };
     const auto now = std::time(nullptr);
-    std::tm local{};
-    localtime_r(&now, &local);
+    std::tm local = nebula::platform::local_time(now);
     auto label = [&](size_t i) {
         return short_date(date(i), local.tm_year + 1900);
     };

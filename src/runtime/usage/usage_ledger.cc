@@ -1,4 +1,5 @@
 #include "runtime/usage/usage.hpp"
+#include "platform/process.hpp"
 #include "session/session.hpp"
 #include "util/file_lock.hpp"
 #include "util/json_io.hpp"
@@ -31,8 +32,7 @@ bool day_file(const fs::path& path) {
 }
 std::string date(long long timestamp) {
     time_t t = timestamp;
-    tm local{};
-    localtime_r(&t, &local);
+    tm local = nebula::platform::local_time(t);
     char result[16];
     std::strftime(result, sizeof(result), "%Y-%m-%d", &local);
     return result;
