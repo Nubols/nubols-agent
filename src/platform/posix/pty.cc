@@ -36,8 +36,16 @@ constexpr auto kReaperDeadline = std::chrono::seconds(3);
             _exit(126);
         }
     }
-    if (spec.one_shot)
-        execlp("env", "env", term, "COLORTERM=truecolor", "bash", "-lic", spec.command.c_str(), static_cast<char*>(nullptr));
+    if (spec.one_shot) {
+        // Keep -lc (non-interactive) so heavy ~/.bashrc hooks (nvm, conda, etc.)
+        // don't add latency, while enabling standard color aliases on the PTY.
+        // The newline ensures bash parses the command after alias expansion is active.
+        const std::string wrapped =
+            "shopt -s expand_aliases 2>/dev/null\n"
+            "alias ls='ls --color=auto' grep='grep --color=auto' egrep='egrep --color=auto' fgrep='fgrep --color=auto' 2>/dev/null\n" +
+            spec.command;
+        execlp("env", "env", term, "COLORTERM=truecolor", "bash", "-lc", wrapped.c_str(), static_cast<char*>(nullptr));
+    }
     // Nothing should stop to page output nobody is looking at. `env` sets
     // these without allocating in this forked child.
     if (spec.command.empty())
