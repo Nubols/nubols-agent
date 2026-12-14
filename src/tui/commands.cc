@@ -793,8 +793,11 @@ static void authenticate_mcp(const std::string& name) {
     }
     const std::string state = login.at("state");
     callback->expect(state);
+    const std::string auth_url = login.at("authorization_url").get<std::string>();
+    if (tui::remote_prompt.empty())
+        open_browser(auth_url);
     std::cout << "Open this URL to authorize " << name << ":\n"
-              << login.at("authorization_url").get<std::string>() << "\nWaiting for login (Ctrl+C to cancel)...\n"
+              << auth_url << "\nWaiting for login (Ctrl+C to cancel)...\n"
               << std::flush;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(5);
     while (!callback->answer() && !interrupted() && !interrupt_typed() && std::chrono::steady_clock::now() < deadline)
@@ -1829,8 +1832,10 @@ void register_builtin_commands() {
                                    << login.at("authorization_url").get<std::string>() << "\nTo cancel, run /auth chatgpt cancel.\n";
                          return CommandResult::Continue;
                      }
-                     open_browser(login.at("authorization_url"));
-                     std::cout << "Finish sign-in in your browser. To cancel, run /auth chatgpt cancel.\n";
+                     const std::string auth_url = login.at("authorization_url").get<std::string>();
+                     open_browser(auth_url);
+                     std::cout << "Finish sign-in in your browser:\n"
+                               << auth_url << "\nTo cancel, run /auth chatgpt cancel.\n";
                  } catch (const RuntimeError& error) {
                      std::cout << error.what() << "\n";
                  }
