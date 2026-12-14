@@ -218,4 +218,65 @@ bool restrict_dir_permissions(const fs::path& /*path*/) {
     return true;
 }
 
+bool executable_on_path(const std::string& program) {
+    if (program.empty())
+        return false;
+    const std::wstring wprog = utf8_to_wide(program);
+    wchar_t found[MAX_PATH];
+    if (SearchPathW(nullptr, wprog.c_str(), L".exe", MAX_PATH, found, nullptr) > 0)
+        return true;
+    return SearchPathW(nullptr, wprog.c_str(), nullptr, MAX_PATH, found, nullptr) > 0;
+}
+
+bool stat_file_stamp(const std::string& path, FileStamp& out) {
+    const std::wstring wpath = utf8_to_wide(path);
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (!GetFileAttributesExW(wpath.c_str(), GetFileExInfoStandard, &data))
+        return false;
+    const std::uint64_t size = (static_cast<std::uint64_t>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
+    const std::uint64_t ft =
+        (static_cast<std::uint64_t>(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime;
+    // FILETIME is 100-ns intervals since 1601-01-01.
+    out = {0, 0, size, static_cast<std::int64_t>(ft / 10000000ULL), static_cast<std::int64_t>((ft % 10000000ULL) * 100ULL)};
+    return true;
+}
+
+RegularReadResult read_regular_file(const fs::path& path, std::size_t max_bytes, std::string& out) {
+    out.clear();
+    const std::wstring wpath = utf8_to_wide(path.string());
+    const DWORD attrs = GetFileAttributesW(wpath.c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+        const DWORD err = GetLastError();
+        return (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) ? RegularReadResult::Missing : RegularReadResult::Io;
+    }
+    if ((attrs & FILE_ATTRIBUTE_DIRECTORY) || (attrs & FILE_ATTRIBUTE_REPARSE_POINT))
+        return RegularReadResult::Invalid;
+    const HANDLE h = CreateFileW(wpath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return RegularReadResult::Io;
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(h, &size) || size.QuadPart < 0 || static_cast<std::size_t>(size.QuadPart) > max_bytes) {
+        CloseHandle(h);
+        return RegularReadResult::Invalid;
+    }
+    char buffer[8192];
+    for (;;) {
+        DWORD got = 0;
+        if (!ReadFile(h, buffer, sizeof(buffer), &got, nullptr)) {
+            CloseHandle(h);
+            return RegularReadResult::Io;
+        }
+        if (got == 0)
+            break;
+        if (out.size() + got > max_bytes) {
+            CloseHandle(h);
+            return RegularReadResult::Io;
+        }
+        out.append(buffer, got);
+    }
+    CloseHandle(h);
+    return RegularReadResult::Ok;
+}
+
 } // namespace nebula::platform

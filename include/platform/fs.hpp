@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -55,5 +56,24 @@ bool atomic_write_file(const std::string& path,
 // Set restrictive owner-only permissions on a file (0600) or directory (0700).
 bool restrict_file_permissions(const std::filesystem::path& path);
 bool restrict_dir_permissions(const std::filesystem::path& path);
+
+// Returns true if `program` exists as an executable on PATH.
+bool executable_on_path(const std::string& program);
+
+// File identity/modification stamp for cache invalidation (portable across Linux, macOS, Windows).
+struct FileStamp {
+    std::uint64_t dev = 0;
+    std::uint64_t ino = 0;
+    std::uint64_t size = 0;
+    std::int64_t mtime_sec = 0;
+    std::int64_t mtime_nsec = 0;
+    bool operator==(const FileStamp& o) const {
+        return dev == o.dev && ino == o.ino && size == o.size && mtime_sec == o.mtime_sec && mtime_nsec == o.mtime_nsec;
+    }
+};
+bool stat_file_stamp(const std::string& path, FileStamp& out);
+
+enum class RegularReadResult { Ok, Missing, Invalid, Io };
+RegularReadResult read_regular_file(const std::filesystem::path& path, std::size_t max_bytes, std::string& out);
 
 } // namespace nebula::platform

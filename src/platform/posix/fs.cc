@@ -194,4 +194,66 @@ bool restrict_dir_permissions(const fs::path& path) {
     return chmod(path.c_str(), 0700) == 0;
 }
 
+bool executable_on_path(const std::string& program) {
+    const char* raw = std::getenv("PATH");
+    if (!raw || !*raw || program.empty())
+        return false;
+    const std::string path(raw);
+    std::size_t start = 0;
+    while (start <= path.size()) {
+        const std::size_t end = path.find(':', start);
+        const std::string dir = path.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        if (!dir.empty() && access((fs::path(dir) / program).c_str(), X_OK) == 0)
+            return true;
+        if (end == std::string::npos)
+            break;
+        start = end + 1;
+    }
+    return false;
+}
+
+bool stat_file_stamp(const std::string& path, FileStamp& out) {
+    struct stat info {};
+    if (stat(path.c_str(), &info) != 0)
+        return false;
+#if defined(__APPLE__)
+    const std::int64_t sec = static_cast<std::int64_t>(info.st_mtimespec.tv_sec);
+    const std::int64_t nsec = static_cast<std::int64_t>(info.st_mtimespec.tv_nsec);
+#else
+    const std::int64_t sec = static_cast<std::int64_t>(info.st_mtim.tv_sec);
+    const std::int64_t nsec = static_cast<std::int64_t>(info.st_mtim.tv_nsec);
+#endif
+    out = {static_cast<std::uint64_t>(info.st_dev), static_cast<std::uint64_t>(info.st_ino),
+           static_cast<std::uint64_t>(info.st_size), sec, nsec};
+    return true;
+}
+
+RegularReadResult read_regular_file(const fs::path& path, std::size_t max_bytes, std::string& out) {
+    out.clear();
+    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0)
+        return errno == ENOENT ? RegularReadResult::Missing : RegularReadResult::Io;
+    struct stat info {};
+    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0 ||
+        static_cast<std::size_t>(info.st_size) > max_bytes) {
+        close(fd);
+        return RegularReadResult::Invalid;
+    }
+    char buffer[8192];
+    for (;;) {
+        const ssize_t count = read(fd, buffer, sizeof(buffer));
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count < 0 || out.size() + static_cast<std::size_t>(count) > max_bytes) {
+            close(fd);
+            return RegularReadResult::Io;
+        }
+        if (count == 0)
+            break;
+        out.append(buffer, static_cast<std::size_t>(count));
+    }
+    close(fd);
+    return RegularReadResult::Ok;
+}
+
 } // namespace nebula::platform
