@@ -1,8 +1,9 @@
 .DEFAULT_GOAL := all
 CXX      ?= g++
 CC       ?= gcc
-CXXFLAGS = -std=c++17 -Wall -Wextra -Werror -DCPPHTTPLIB_ZLIB_SUPPORT -I$(INC_DIR) -MMD -MP -O2 -ffunction-sections -fdata-sections
-CFLAGS   = -I$(INC_DIR) -O2 -ffunction-sections -fdata-sections
+OPT      ?= -Os
+CXXFLAGS = -std=c++17 -Wall -Wextra -Werror -DCPPHTTPLIB_ZLIB_SUPPORT -I$(INC_DIR) -MMD -MP $(OPT) -ffunction-sections -fdata-sections
+CFLAGS   = -I$(INC_DIR) $(OPT) -ffunction-sections -fdata-sections
 
 # Optional profiling targets are defined after the normal source/build rules.
 

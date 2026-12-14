@@ -1855,7 +1855,7 @@ void register_builtin_commands() {
                  return CommandResult::Continue;
              }
              if (args == "claude") {
-                 const auto status = tui::runtime().get("/auth/claude").value("status", "");
+                 const auto status = tui::runtime().get("/auth/claude", {{"refresh", "1"}}).value("status", "");
                  if (status == "missing") {
                      std::cout << "Install Claude Code from https://code.claude.com/docs/en/setup, then run /auth claude again.\n";
                      return CommandResult::Continue;
@@ -1881,7 +1881,7 @@ void register_builtin_commands() {
                  return CommandResult::Continue;
              }
              if (args == "antigravity" || args == "agy") {
-                 const auto status = tui::runtime().get("/auth/antigravity").value("status", "");
+                 const auto status = tui::runtime().get("/auth/antigravity", {{"refresh", "1"}}).value("status", "");
                  if (status == "missing") {
                      std::cout << "Install the Antigravity CLI (agy), then run /auth antigravity again.\n";
                      return CommandResult::Continue;

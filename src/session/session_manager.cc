@@ -13,6 +13,7 @@
 #include "runtime/execution/run_registry.hpp"
 #include "session/session.hpp"
 #include "tools/registry.hpp"
+#include "util/allocator.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -423,10 +424,66 @@ Session SessionManager::get_or_create(const std::string& chat_name, std::optiona
     }
     session.meta = load_session_meta(chat_name);
 
-    std::lock_guard<std::mutex> lock(mtx_);
-    auto [it, inserted] = sessions_.emplace(chat_name, session);
-    (void)inserted;
-    return it->second;
+    Session result;
+    bool check_eviction = false;
+    {
+        std::lock_guard<std::mutex> lock(mtx_);
+        auto [it, inserted] = sessions_.emplace(chat_name, session);
+        last_access_seq_[chat_name] = ++access_seq_;
+        check_eviction = inserted && sessions_.size() > kMaxIdleSessions;
+        result = it->second;
+    }
+    if (check_eviction)
+        evict_idle_sessions(chat_name);
+    return result;
+}
+
+void SessionManager::evict_idle_sessions(const std::string& keep_chat) {
+    const std::string active = active_chat();
+    std::unordered_set<std::string> busy;
+    for (const auto& run : RunRegistry::instance().snapshot())
+        busy.insert(run.chat_name);
+
+    size_t evicted = 0;
+    {
+        std::lock_guard<std::mutex> settings_lock(settings_mtx_);
+        std::lock_guard<std::mutex> lock(mtx_);
+        if (sessions_.size() <= kMaxIdleSessions)
+            return;
+
+        std::unordered_set<std::string> parents;
+        for (const auto& [name, s] : sessions_) {
+            if (!s.meta.parent_chat.empty())
+                parents.insert(s.meta.parent_chat);
+        }
+
+        std::vector<std::pair<uint64_t, std::string>> candidates;
+        for (const auto& [name, s] : sessions_) {
+            if (name == keep_chat || name == active || is_transient_chat(name))
+                continue;
+            if (busy.count(name) || parents.count(name) || event_buses_.count(name))
+                continue;
+            if (s.agent && s.agent->hooks && !s.agent->hooks->empty())
+                continue;
+            const auto seq_it = last_access_seq_.find(name);
+            candidates.push_back({seq_it == last_access_seq_.end() ? 0 : seq_it->second, name});
+        }
+        if (candidates.empty())
+            return;
+
+        std::sort(candidates.begin(), candidates.end());
+        const size_t excess = sessions_.size() - kMaxIdleSessions;
+        const size_t to_evict = std::min(excess, candidates.size());
+        for (size_t i = 0; i < to_evict; ++i) {
+            const auto& name = candidates[i].second;
+            sessions_.erase(name);
+            last_access_seq_.erase(name);
+            observed_settings_.erase(name);
+            ++evicted;
+        }
+    }
+    if (evicted > 0)
+        nebula::trim_process_memory();
 }
 
 void SessionManager::refresh_persisted_settings(const std::string& chat_name) const {
@@ -590,6 +647,7 @@ std::optional<Session> SessionManager::get(const std::string& chat_name) const {
         auto it = sessions_.find(chat_name);
         if (it == sessions_.end())
             return std::nullopt;
+        last_access_seq_[chat_name] = ++access_seq_;
         session = it->second;
     }
     // Resolve after releasing the session lock. Every caller receives one coherent
@@ -771,6 +829,7 @@ void SessionManager::remove(const std::string& chat_name) {
     std::lock_guard<std::mutex> settings_lock(settings_mtx_);
     std::lock_guard<std::mutex> lock(mtx_);
     sessions_.erase(chat_name);
+    last_access_seq_.erase(chat_name);
     observed_settings_.erase(chat_name);
     auto it = event_buses_.find(chat_name);
     if (it != event_buses_.end()) {
@@ -801,6 +860,7 @@ bool SessionManager::release_unused_transient(const std::string& chat_name) {
             if (name != chat_name && child.meta.parent_chat == chat_name)
                 return false;
         sessions_.erase(found);
+        last_access_seq_.erase(chat_name);
     }
     discard_transient_session_state(chat_name);
     return true;
@@ -831,6 +891,8 @@ void SessionManager::rename(const std::string& from, const std::string& to) {
         sessions_.erase(sit);
         moved.chat_name = to;
         sessions_[to] = std::move(moved);
+        last_access_seq_.erase(from);
+        last_access_seq_[to] = ++access_seq_;
     }
 
     auto bit = event_buses_.find(from);

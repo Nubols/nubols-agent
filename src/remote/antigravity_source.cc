@@ -510,8 +510,11 @@ CachedStatus probe_status() {
         return {{{"status", "missing"}, {"authenticated", false}}, {}, {}, std::chrono::steady_clock::now() + 30s};
     auto proc = std::make_unique<AcpProcess>();
     const std::string cwd = nebula::runtime::workspace_root();
+    const auto negative_expiry = [] {
+        return std::chrono::steady_clock::now() + 5s;
+    };
     if (!proc->start(exe, SecurityMode::Default))
-        return {{{"status", "error"}, {"authenticated", false}}, {}, {}, {}};
+        return {{{"status", "error"}, {"authenticated", false}}, {}, {}, negative_expiry()};
     json err;
     const auto init = rpc_call(*proc, "initialize",
                                {{"protocolVersion", 1},
@@ -519,13 +522,13 @@ CachedStatus probe_status() {
                                 {"clientInfo", {{"name", "nubols"}, {"version", nebula::runtime::kVersion}}}},
                                kStartupLimit, nullptr, &err);
     if (!init)
-        return {{{"status", is_auth_error(err) ? "signed_out" : "error"}, {"authenticated", false}}, {}, {}, {}};
+        return {{{"status", is_auth_error(err) ? "signed_out" : "error"}, {"authenticated", false}}, {}, {}, negative_expiry()};
     err = nullptr;
     const auto session = rpc_call(*proc, "session/new", {{"cwd", cwd}, {"mcpServers", json::array()}}, kStartupLimit, nullptr, &err);
     if (!session) {
         if (is_auth_error(err))
-            return {{{"status", "signed_out"}, {"authenticated", false}}, {}, {}, {}};
-        return {{{"status", "error"}, {"authenticated", false}}, {}, {}, {}};
+            return {{{"status", "signed_out"}, {"authenticated", false}}, {}, {}, negative_expiry()};
+        return {{{"status", "error"}, {"authenticated", false}}, {}, {}, negative_expiry()};
     }
     auto parsed = parse_acp_models(*session);
     // Keep the initialized process warm so the first chat turn skips the ~1.7s

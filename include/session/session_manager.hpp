@@ -133,9 +133,12 @@ public:
     json resource_snapshot() const;
 
 private:
+    static constexpr size_t kMaxIdleSessions = 16;
+
     // I/O is serialized separately from the live-session mutex. Only changed
     // persisted fields refresh, preserving unsaved overrides when disk is stable.
     void refresh_persisted_settings(const std::string& chat_name) const;
+    void evict_idle_sessions(const std::string& keep_chat);
     mutable std::mutex settings_mtx_;
     mutable std::unordered_map<std::string, SessionSettingsSnapshot> observed_settings_;
 
@@ -144,5 +147,7 @@ private:
     std::mutex create_mtx_;
     mutable std::mutex mtx_;
     mutable std::unordered_map<std::string, Session> sessions_;
+    mutable std::unordered_map<std::string, uint64_t> last_access_seq_;
+    mutable uint64_t access_seq_ = 0;
     std::unordered_map<std::string, std::shared_ptr<EventChannel>> event_buses_;
 };
