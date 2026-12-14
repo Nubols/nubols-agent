@@ -15,6 +15,7 @@
 #include "runtime/execution/interactive_turn.hpp"
 #include "runtime/execution/process_state.hpp"
 #include "runtime/execution/run_context.hpp"
+#include "runtime/execution/task_supervisor.hpp"
 #include "session/session.hpp"
 #include "session/session_manager.hpp"
 #include "util/json_io.hpp"
@@ -229,7 +230,18 @@ void open_chat(const httplib::Request& req, httplib::Response& res) {
     const bool found = requested.empty() || agent;
     set_active_chat(chat);
     auto& sessions = SessionManager::instance();
-    sessions.get_or_create(chat, agent);
+    const auto opened = sessions.get_or_create(chat, agent, /*warm_mcps_async=*/true);
+    if (!opened.loaded_mcps.empty()) {
+        auto mcps = opened.loaded_mcps;
+        auto cwd = opened.cwd;
+        TaskSupervisor::instance().start("mcp-warmup", [mcps = std::move(mcps), cwd = std::move(cwd)] {
+            for (const auto& mcp_name : mcps) {
+                if (g_stop.load())
+                    return;
+                ensure_mcp_server(mcp_name, cwd);
+            }
+        });
+    }
     if (agent)
         sessions.set_agent(chat, *agent);
     if (agent && !requested.empty())

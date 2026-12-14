@@ -344,7 +344,7 @@ SessionManager& SessionManager::instance() {
     return inst;
 }
 
-Session SessionManager::get_or_create(const std::string& chat_name, std::optional<AgentDef> agent) {
+Session SessionManager::get_or_create(const std::string& chat_name, std::optional<AgentDef> agent, bool warm_mcps_async) {
     if (auto existing = get(chat_name))
         return *existing;
 
@@ -415,12 +415,13 @@ Session SessionManager::get_or_create(const std::string& chat_name, std::optiona
                                                  return !session_mcp_enabled(session, mcp_name);
                                              }),
                               session.loaded_mcps.end());
-    for (const auto& mcp_name : session.loaded_mcps)
-        ensure_mcp_server(mcp_name, session.cwd);
     for (const auto& mcp_name : enabled_mcp_servers(session)) {
         if (std::find(session.loaded_mcps.begin(), session.loaded_mcps.end(), mcp_name) == session.loaded_mcps.end())
             session.loaded_mcps.push_back(mcp_name);
-        ensure_mcp_server(mcp_name, session.cwd);
+    }
+    if (!warm_mcps_async) {
+        for (const auto& mcp_name : session.loaded_mcps)
+            ensure_mcp_server(mcp_name, session.cwd);
     }
     session.meta = load_session_meta(chat_name);
 
