@@ -1,10 +1,10 @@
 #pragma once
+#include "platform/fs.hpp"
 #include "util/file_lock.hpp"
 #include "util/json_io.hpp"
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
-#include <sys/stat.h>
 
 namespace nebula::runtime {
 // Own the credential record from fresh read through refresh/exchange and save.
@@ -15,7 +15,7 @@ public:
     explicit CredentialTransaction(std::string path)
         : path_(std::move(path))
         , lock_(path_) {
-        if (chmod(std::filesystem::path(path_).parent_path().c_str(), 0700) != 0)
+        if (!nebula::platform::restrict_dir_permissions(std::filesystem::path(path_).parent_path()))
             throw std::runtime_error("Cannot protect credential directory");
     }
     nlohmann::json read() const {

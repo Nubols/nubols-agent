@@ -1,21 +1,19 @@
 #include "client/connections.hpp"
 #include "json.hpp"
+#include "platform/fs.hpp"
 #include <algorithm>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
-
-#include <unistd.h>
 
 namespace nebula::client {
 namespace fs = std::filesystem;
 namespace {
 fs::path location() {
-    const char* home = std::getenv("HOME");
-    if (!home || !fs::path(home).is_absolute())
+    const fs::path base = nebula::platform::config_dir();
+    if (base.empty())
         throw std::runtime_error("Cannot locate the connection list");
-    return fs::path(home) / ".config/nubols/connections";
+    return base / "connections";
 }
 
 fs::path file(const std::string& name) {
@@ -66,29 +64,23 @@ std::vector<Connection> connections() {
 
 void save_connection(const Connection& entry) {
     const auto path = file(entry.name);
-    fs::create_directories(path.parent_path());
     const auto bytes = nlohmann::json{{"address", entry.address}, {"workspace", entry.workspace}}.dump() + "\n";
-    std::string tmp = (path.parent_path() / ".new-XXXXXX").string();
-    const int fd = mkstemp(tmp.data());
-    if (fd < 0)
-        throw std::runtime_error("Cannot create connection file");
-    const auto written = write(fd, bytes.data(), bytes.size());
-    const int result = close(fd);
-    const bool saved = result == 0 && written == static_cast<ssize_t>(bytes.size()) && link(tmp.c_str(), path.c_str()) == 0;
-    unlink(tmp.c_str());
-    if (!saved)
+    if (!nebula::platform::create_new_file(path, bytes.data(), bytes.size(), 0600))
         throw std::runtime_error("Cannot save connection. Choose an unused name with --name.");
 }
 
 void rename_connection(const std::string& name, const std::string& replacement) {
     const auto source = file(name), dest = file(replacement);
-    if (link(source.c_str(), dest.c_str()) != 0)
+    std::error_code ec;
+    if (!fs::exists(source, ec) || fs::exists(dest, ec))
         throw std::runtime_error("Cannot rename connection. Check the names and choose an unused destination.");
-    if (unlink(source.c_str()) != 0)
-        throw std::runtime_error("Connection copied but original could not be removed");
+    fs::rename(source, dest, ec);
+    if (ec)
+        throw std::runtime_error("Cannot rename connection. Check the names and choose an unused destination.");
 }
 void remove_connection(const std::string& name) {
-    if (unlink(file(name).c_str()) != 0)
+    std::error_code ec;
+    if (!fs::remove(file(name), ec) || ec)
         throw std::runtime_error("Cannot remove connection " + name);
 }
 
@@ -119,7 +111,6 @@ std::optional<CloudSession> load_cloud_session() {
 
 void save_cloud_session(const CloudSession& session) {
     const auto path = cloud_file();
-    fs::create_directories(path.parent_path());
     const auto bytes = nlohmann::json{{"origin", session.origin},
                                       {"workspace_id", session.workspace_id},
                                       {"token", session.token},
@@ -127,16 +118,9 @@ void save_cloud_session(const CloudSession& session) {
                                       {"auto_connect", session.auto_connect}}
                            .dump() +
                        "\n";
-    std::string tmp = (path.parent_path() / ".cloud-XXXXXX").string();
-    const int fd = mkstemp(tmp.data());
-    if (fd < 0)
-        return;
-    const auto written = write(fd, bytes.data(), bytes.size());
-    const int closed = close(fd);
-    if (closed == 0 && written == static_cast<ssize_t>(bytes.size()))
-        (void)rename(tmp.c_str(), path.c_str());
-    else
-        unlink(tmp.c_str());
+    (void)nebula::platform::atomic_write_file(
+        path.string(), [&bytes](const std::function<bool(const char*, std::size_t)>& sink) { return sink(bytes.data(), bytes.size()); },
+        0600);
 }
 
 void set_cloud_auto_connect(bool enabled) {
@@ -148,9 +132,7 @@ void set_cloud_auto_connect(bool enabled) {
 }
 
 void clear_cloud_session() {
-    try {
-        unlink(cloud_file().c_str());
-    } catch (const std::exception&) {
-    }
+    std::error_code ec;
+    fs::remove(cloud_file(), ec);
 }
 } // namespace nebula::client

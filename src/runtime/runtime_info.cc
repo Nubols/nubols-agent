@@ -1,8 +1,8 @@
 #include "runtime/runtime_info.hpp"
 #include "build_version.hpp"
+#include "platform/fs.hpp"
 #include "platform/process.hpp"
 #include <filesystem>
-#include <sys/utsname.h>
 
 #include <atomic>
 #include <cstdlib>
@@ -20,8 +20,7 @@ std::atomic<bool> g_ready{false};
 json version_json() {
     const std::filesystem::path executable = nebula::platform::executable_path();
     const bool error = executable.empty();
-    utsname platform{};
-    const bool has_platform = uname(&platform) == 0;
+    const auto host = nebula::platform::host_info();
     return {{"name", kName},
             {"version", kVersion},
             {"api_version", kApiVersion},
@@ -29,8 +28,8 @@ json version_json() {
             {"installation",
              {{"executable", error ? "" : executable.string()},
               {"directory", error ? "" : executable.parent_path().string()},
-              {"os", has_platform ? platform.sysname : "unknown"},
-              {"architecture", has_platform ? platform.machine : "unknown"}}}};
+              {"os", host.os},
+              {"architecture", host.architecture}}}};
 }
 
 json capabilities_json() {
