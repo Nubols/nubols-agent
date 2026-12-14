@@ -1901,50 +1901,37 @@ void register_builtin_commands() {
                      std::cout << "Antigravity is not signed in. Run /auth antigravity to try again.\n";
                  return CommandResult::Continue;
              }
-             if (args == "opencode") {
-                 const auto source = key_source("/auth/opencode");
-                 if (!source.empty() && keep_existing("An OpenCode Go key is already configured (" + source + ")."))
+             auto auth_api_key = [&](const char* path, const std::string& existing_prefix, const char* help_line,
+                                     const char* prompt, const char* save_error, const char* saved_msg) {
+                 const auto source = key_source(path);
+                 if (!source.empty() && keep_existing(existing_prefix + " (" + source + ")."))
                      return CommandResult::Continue;
-                 const auto key = read_key("OpenCode API key: ");
+                 if (help_line && *help_line)
+                     std::cout << help_line << "\n";
+                 const auto key = read_key(prompt);
                  if (!key)
                      return CommandResult::Continue;
-                 if (!save_key("/auth/opencode", *key)) {
-                     std::cout << "Could not save the OpenCode API key.\n";
+                 if (!save_key(path, *key)) {
+                     std::cout << save_error << "\n";
                      return CommandResult::Continue;
                  }
-                 std::cout << "OpenCode API key saved. Use /models to choose an OpenCode model.\n";
+                 std::cout << saved_msg << "\n";
                  return CommandResult::Continue;
-             }
-             if (args == "firecrawl") {
-                 const auto source = key_source("/auth/firecrawl");
-                 if (!source.empty() && keep_existing("A Firecrawl key is already configured (" + source + ")."))
-                     return CommandResult::Continue;
-                 std::cout << "Web search and fetch use Firecrawl. Get a free API key at https://firecrawl.dev.\n";
-                 const auto key = read_key("Firecrawl API key: ");
-                 if (!key)
-                     return CommandResult::Continue;
-                 if (!save_key("/auth/firecrawl", *key)) {
-                     std::cout << "Could not save the Firecrawl API key.\n";
-                     return CommandResult::Continue;
-                 }
-                 std::cout << "Firecrawl API key saved. Web search and fetch will use it.\n";
-                 return CommandResult::Continue;
-             }
-             if (args == "openrouter") {
-                 const auto source = key_source("/auth/openrouter");
-                 if (!source.empty() && keep_existing("An OpenRouter key is already configured (" + source + ")."))
-                     return CommandResult::Continue;
-                 std::cout << "Create an API key at https://openrouter.ai/settings/keys.\n";
-                 const auto key = read_key("OpenRouter API key: ");
-                 if (!key)
-                     return CommandResult::Continue;
-                 if (!save_key("/auth/openrouter", *key)) {
-                     std::cout << "Could not save the OpenRouter API key.\n";
-                     return CommandResult::Continue;
-                 }
-                 std::cout << "OpenRouter API key saved. Use /models to choose an OpenRouter model.\n";
-                 return CommandResult::Continue;
-             }
+             };
+             if (args == "opencode")
+                 return auth_api_key("/auth/opencode", "An OpenCode Go key is already configured", nullptr, "OpenCode API key: ",
+                                     "Could not save the OpenCode API key.",
+                                     "OpenCode API key saved. Use /models to choose an OpenCode model.");
+             if (args == "firecrawl")
+                 return auth_api_key("/auth/firecrawl", "A Firecrawl key is already configured",
+                                     "Web search and fetch use Firecrawl. Get a free API key at https://firecrawl.dev.",
+                                     "Firecrawl API key: ", "Could not save the Firecrawl API key.",
+                                     "Firecrawl API key saved. Web search and fetch will use it.");
+             if (args == "openrouter")
+                 return auth_api_key("/auth/openrouter", "An OpenRouter key is already configured",
+                                     "Create an API key at https://openrouter.ai/settings/keys.", "OpenRouter API key: ",
+                                     "Could not save the OpenRouter API key.",
+                                     "OpenRouter API key saved. Use /models to choose an OpenRouter model.");
              if (args == "ollama") {
                  // Ollama has no sign-in: report whether the server answers.
                  const auto ollama = tui::runtime().get("/auth/ollama");

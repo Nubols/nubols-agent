@@ -44,19 +44,6 @@ std::string compact_preview(std::string text, std::size_t max_len) {
     return text;
 }
 
-std::string format_tool_args(const json& args) {
-    if (!args.is_object() || args.empty())
-        return "";
-    std::string out;
-    for (const auto& [key, value] : args.items()) {
-        if (!out.empty())
-            out += "  ";
-        out += key + "=";
-        out += value.is_string() ? compact_preview(value.get<std::string>(), 48) : compact_preview(value.dump(), 48);
-    }
-    return out;
-}
-
 std::string format_tool_name(const std::string& name) {
     return tool_display_label(name);
 }
