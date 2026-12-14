@@ -37,7 +37,7 @@ constexpr auto kReaperDeadline = std::chrono::seconds(3);
         }
     }
     if (spec.one_shot)
-        execlp("env", "env", term, "COLORTERM=truecolor", "bash", "-lc", spec.command.c_str(), static_cast<char*>(nullptr));
+        execlp("env", "env", term, "COLORTERM=truecolor", "bash", "-lic", spec.command.c_str(), static_cast<char*>(nullptr));
     // Nothing should stop to page output nobody is looking at. `env` sets
     // these without allocating in this forked child.
     if (spec.command.empty())
