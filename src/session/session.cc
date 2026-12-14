@@ -16,8 +16,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
-#include <openssl/evp.h>
-#include <openssl/rand.h>
+#include "util/crypto.hpp"
 #include <sstream>
 #include <stdexcept>
 #include <sys/stat.h>
@@ -144,7 +143,7 @@ long long message_timestamp_ms() {
 
 static std::string usage_event_id() {
     unsigned char bytes[16];
-    if (RAND_bytes(bytes, sizeof(bytes)) == 1) {
+    if (nebula::util::random_bytes(bytes, sizeof(bytes))) {
         static const char hex[] = "0123456789abcdef";
         std::string out;
         out.reserve(sizeof(bytes) * 2);
@@ -222,28 +221,15 @@ std::string history_lock_target(const std::string& name) {
 std::string file_revision(const std::string& path) {
     if (!fs::exists(path))
         return "missing";
-    std::ifstream input(path, std::ios::binary);
-    if (!input)
-        throw std::runtime_error("Cannot read chat history revision");
-    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> hash(EVP_MD_CTX_new(), EVP_MD_CTX_free);
-    if (!hash || EVP_DigestInit_ex(hash.get(), EVP_sha256(), nullptr) != 1)
-        throw std::runtime_error("Cannot initialize chat history revision");
-    std::array<char, 8192> buffer{};
-    while (input.read(buffer.data(), buffer.size()) || input.gcount()) {
-        if (EVP_DigestUpdate(hash.get(), buffer.data(), static_cast<size_t>(input.gcount())) != 1)
-            throw std::runtime_error("Cannot calculate chat history revision");
-    }
-    if (input.bad())
-        throw std::runtime_error("Cannot read chat history revision");
-    std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
-    unsigned length = 0;
-    if (EVP_DigestFinal_ex(hash.get(), digest.data(), &length) != 1)
-        throw std::runtime_error("Cannot finish chat history revision");
+    const auto digest = nebula::util::sha256_file(path);
+    if (!digest)
+        throw std::runtime_error("Cannot calculate chat history revision");
     static const char hex[] = "0123456789abcdef";
     std::string result;
-    for (unsigned i = 0; i < length; ++i) {
-        result += hex[digest[i] >> 4];
-        result += hex[digest[i] & 15];
+    result.reserve(digest->size() * 2);
+    for (unsigned char byte : *digest) {
+        result += hex[byte >> 4];
+        result += hex[byte & 15];
     }
     return result;
 }
@@ -463,7 +449,7 @@ SessionSettingsSnapshot load_session_settings_snapshot(const std::string& chat_n
 
 static std::string random_session_id() {
     unsigned char bytes[16];
-    if (RAND_bytes(bytes, sizeof(bytes)) == 1) {
+    if (nebula::util::random_bytes(bytes, sizeof(bytes))) {
         static const char hex[] = "0123456789abcdef";
         std::string out = "ses_";
         out.reserve(4 + sizeof(bytes) * 2);

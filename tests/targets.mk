@@ -37,11 +37,11 @@ debug_log_test: $(DEBUG_LOG_TEST_OBJ) $(OBJ_DIR)/util/debug_log.o $(OBJ_DIR)/cli
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/debug_log_test $^ -lpthread
 	./$(OBJ_DIR)/debug_log_test
 
-codex_auth_test: $(OBJ_DIR)/runtime/execution/background_events.o $(CODEX_AUTH_TEST_OBJ) $(OBJ_DIR)/auth/codex_auth.o $(OBJ_DIR)/runtime/usage/plan_limits.o $(OBJ_DIR)/remote/model_catalog.o $(OBJ_DIR)/remote/model_registry.o $(OBJ_DIR)/session/session.o $(OBJ_DIR)/runtime/usage/usage_ledger.o $(OBJ_DIR)/runtime/usage/usage_pricing.o $(OBJ_DIR)/runtime/paths.o $(OBJ_DIR)/runtime/execution/run_context.o $(OBJ_DIR)/util/json_io.o $(PLATFORM_OBJS)
+codex_auth_test: $(OBJ_DIR)/runtime/execution/background_events.o $(CODEX_AUTH_TEST_OBJ) $(OBJ_DIR)/httplib.o $(OBJ_DIR)/auth/codex_auth.o $(OBJ_DIR)/runtime/usage/plan_limits.o $(OBJ_DIR)/remote/model_catalog.o $(OBJ_DIR)/remote/model_registry.o $(OBJ_DIR)/session/session.o $(OBJ_DIR)/runtime/usage/usage_ledger.o $(OBJ_DIR)/runtime/usage/usage_pricing.o $(OBJ_DIR)/runtime/paths.o $(OBJ_DIR)/runtime/execution/run_context.o $(OBJ_DIR)/util/crypto.o $(OBJ_DIR)/util/json_io.o $(PLATFORM_OBJS)
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/codex_auth_test $^ $(LIBS)
 	./$(OBJ_DIR)/codex_auth_test
 
-opencode_auth_test: $(OPENCODE_AUTH_TEST_OBJ) $(OBJ_DIR)/auth/opencode_auth.o $(OBJ_DIR)/auth/api_key_store.o $(OBJ_DIR)/session/session.o $(OBJ_DIR)/runtime/usage/usage_ledger.o $(OBJ_DIR)/runtime/usage/usage_pricing.o $(OBJ_DIR)/runtime/paths.o $(OBJ_DIR)/runtime/execution/run_context.o $(OBJ_DIR)/util/json_io.o $(PLATFORM_OBJS)
+opencode_auth_test: $(OPENCODE_AUTH_TEST_OBJ) $(OBJ_DIR)/auth/opencode_auth.o $(OBJ_DIR)/auth/api_key_store.o $(OBJ_DIR)/session/session.o $(OBJ_DIR)/runtime/usage/usage_ledger.o $(OBJ_DIR)/runtime/usage/usage_pricing.o $(OBJ_DIR)/runtime/paths.o $(OBJ_DIR)/runtime/execution/run_context.o $(OBJ_DIR)/util/crypto.o $(OBJ_DIR)/util/json_io.o $(PLATFORM_OBJS)
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/opencode_auth_test $^ $(LIBS)
 	./$(OBJ_DIR)/opencode_auth_test
 
@@ -73,7 +73,7 @@ change_ledger_test: $(CHANGE_LEDGER_TEST_OBJ) $(SHARED_OBJS)
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/change_ledger_test $^ $(LIBS)
 	./$(OBJ_DIR)/change_ledger_test
 
-transcript_test: $(TRANSCRIPT_TEST_OBJ) $(OBJ_DIR)/tui/transcript.o $(OBJ_DIR)/tui/markdown.o $(OBJ_DIR)/util/tool_display.o $(OBJ_DIR)/linenoise.o $(OBJ_DIR)/runtime/input_images.o $(PLATFORM_OBJS)
+transcript_test: $(TRANSCRIPT_TEST_OBJ) $(OBJ_DIR)/tui/transcript.o $(OBJ_DIR)/tui/markdown.o $(OBJ_DIR)/util/tool_display.o $(OBJ_DIR)/linenoise.o $(OBJ_DIR)/runtime/input_images.o $(OBJ_DIR)/util/crypto.o $(PLATFORM_OBJS)
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/transcript_test $^ -lcrypto
 	./$(OBJ_DIR)/transcript_test
 
@@ -131,7 +131,7 @@ task_supervisor_test: $(TASK_SUPERVISOR_TEST_OBJ) $(OBJ_DIR)/runtime/execution/t
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/task_supervisor_test $^ -lpthread
 	./$(OBJ_DIR)/task_supervisor_test
 
-http_security_test: $(HTTP_SECURITY_TEST_OBJ) $(OBJ_DIR)/httplib.o $(OBJ_DIR)/http/security.o $(OBJ_DIR)/util/debug_log.o $(OBJ_DIR)/cli/options.o $(OBJ_DIR)/config/config.o $(OBJ_DIR)/config/env.o $(OBJ_DIR)/session/session.o $(OBJ_DIR)/runtime/usage/usage_ledger.o $(OBJ_DIR)/runtime/usage/usage_pricing.o $(OBJ_DIR)/runtime/paths.o $(OBJ_DIR)/runtime/execution/run_context.o $(OBJ_DIR)/util/json_io.o $(OBJ_DIR)/auth/opencode_auth.o $(OBJ_DIR)/auth/api_key_store.o $(PLATFORM_OBJS)
+http_security_test: $(HTTP_SECURITY_TEST_OBJ) $(OBJ_DIR)/httplib.o $(OBJ_DIR)/http/security.o $(OBJ_DIR)/util/debug_log.o $(OBJ_DIR)/cli/options.o $(OBJ_DIR)/config/config.o $(OBJ_DIR)/config/env.o $(OBJ_DIR)/session/session.o $(OBJ_DIR)/runtime/usage/usage_ledger.o $(OBJ_DIR)/runtime/usage/usage_pricing.o $(OBJ_DIR)/runtime/paths.o $(OBJ_DIR)/runtime/execution/run_context.o $(OBJ_DIR)/util/crypto.o $(OBJ_DIR)/util/json_io.o $(OBJ_DIR)/auth/opencode_auth.o $(OBJ_DIR)/auth/api_key_store.o $(PLATFORM_OBJS)
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/http_security_test $^ $(LIBS)
 	./$(OBJ_DIR)/http_security_test
 
@@ -139,7 +139,7 @@ runtime_info_test: $(RUNTIME_INFO_TEST_OBJ) $(OBJ_DIR)/runtime/runtime_info.o $(
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/runtime_info_test $^ $(LIBS)
 	./$(OBJ_DIR)/runtime_info_test
 
-runtime_paths_test: $(RUNTIME_PATHS_TEST_OBJ) $(OBJ_DIR)/runtime/paths.o $(OBJ_DIR)/runtime/execution/run_context.o $(OBJ_DIR)/session/session.o $(OBJ_DIR)/runtime/usage/usage_ledger.o $(OBJ_DIR)/runtime/usage/usage_pricing.o $(OBJ_DIR)/util/json_io.o $(PLATFORM_OBJS)
+runtime_paths_test: $(RUNTIME_PATHS_TEST_OBJ) $(OBJ_DIR)/runtime/paths.o $(OBJ_DIR)/runtime/execution/run_context.o $(OBJ_DIR)/session/session.o $(OBJ_DIR)/runtime/usage/usage_ledger.o $(OBJ_DIR)/runtime/usage/usage_pricing.o $(OBJ_DIR)/util/crypto.o $(OBJ_DIR)/util/json_io.o $(PLATFORM_OBJS)
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/runtime_paths_test $^ $(LIBS)
 	./$(OBJ_DIR)/runtime_paths_test
 
@@ -147,11 +147,11 @@ selector_viewport_test: $(SELECTOR_VIEWPORT_TEST_OBJ) $(OBJ_DIR)/tui/selector.o 
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/selector_viewport_test $^ -lpthread
 	./$(OBJ_DIR)/selector_viewport_test
 
-web_fetch_test: $(OBJ_DIR)/runtime/execution/run_context.o $(WEB_FETCH_TEST_OBJ) $(OBJ_DIR)/tools/web_fetch.o $(OBJ_DIR)/tools/firecrawl.o $(OBJ_DIR)/tools/registry.o $(OBJ_DIR)/auth/firecrawl_auth.o $(OBJ_DIR)/auth/api_key_store.o $(OBJ_DIR)/session/session.o $(OBJ_DIR)/runtime/usage/usage_ledger.o $(OBJ_DIR)/runtime/usage/usage_pricing.o $(OBJ_DIR)/runtime/paths.o $(OBJ_DIR)/util/json_io.o $(PLATFORM_OBJS)
+web_fetch_test: $(OBJ_DIR)/runtime/execution/run_context.o $(WEB_FETCH_TEST_OBJ) $(OBJ_DIR)/tools/web_fetch.o $(OBJ_DIR)/tools/firecrawl.o $(OBJ_DIR)/tools/registry.o $(OBJ_DIR)/auth/firecrawl_auth.o $(OBJ_DIR)/auth/api_key_store.o $(OBJ_DIR)/session/session.o $(OBJ_DIR)/runtime/usage/usage_ledger.o $(OBJ_DIR)/runtime/usage/usage_pricing.o $(OBJ_DIR)/runtime/paths.o $(OBJ_DIR)/util/crypto.o $(OBJ_DIR)/util/json_io.o $(PLATFORM_OBJS)
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/web_fetch_test $^ $(LIBS)
 	./$(OBJ_DIR)/web_fetch_test
 
-web_search_test: $(OBJ_DIR)/runtime/execution/run_context.o $(WEB_SEARCH_TEST_OBJ) $(OBJ_DIR)/tools/web_search.o $(OBJ_DIR)/tools/firecrawl.o $(OBJ_DIR)/tools/registry.o $(OBJ_DIR)/auth/firecrawl_auth.o $(OBJ_DIR)/auth/api_key_store.o $(OBJ_DIR)/session/session.o $(OBJ_DIR)/runtime/usage/usage_ledger.o $(OBJ_DIR)/runtime/usage/usage_pricing.o $(OBJ_DIR)/runtime/paths.o $(OBJ_DIR)/util/json_io.o $(PLATFORM_OBJS)
+web_search_test: $(OBJ_DIR)/runtime/execution/run_context.o $(WEB_SEARCH_TEST_OBJ) $(OBJ_DIR)/tools/web_search.o $(OBJ_DIR)/tools/firecrawl.o $(OBJ_DIR)/tools/registry.o $(OBJ_DIR)/auth/firecrawl_auth.o $(OBJ_DIR)/auth/api_key_store.o $(OBJ_DIR)/session/session.o $(OBJ_DIR)/runtime/usage/usage_ledger.o $(OBJ_DIR)/runtime/usage/usage_pricing.o $(OBJ_DIR)/runtime/paths.o $(OBJ_DIR)/util/crypto.o $(OBJ_DIR)/util/json_io.o $(PLATFORM_OBJS)
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/web_search_test $^ $(LIBS)
 	./$(OBJ_DIR)/web_search_test
 

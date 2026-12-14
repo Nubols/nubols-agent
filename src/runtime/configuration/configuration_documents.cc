@@ -12,7 +12,7 @@
 #include <cerrno>
 #include <fcntl.h>
 #include <filesystem>
-#include <openssl/sha.h>
+#include "util/crypto.hpp"
 #include <set>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -23,8 +23,8 @@ namespace {
 namespace fs = std::filesystem;
 constexpr size_t max_document_bytes = 4 * 1024 * 1024;
 std::string revision(const std::string& content) {
-    std::array<unsigned char, SHA256_DIGEST_LENGTH> digest{};
-    SHA256(reinterpret_cast<const unsigned char*>(content.data()), content.size(), digest.data());
+    std::array<unsigned char, nebula::util::kSha256DigestLength> digest{};
+    nebula::util::sha256(content.data(), content.size(), digest.data());
     static const char hex[] = "0123456789abcdef";
     std::string result;
     for (auto byte : digest) {
@@ -179,8 +179,8 @@ ConfigurationDocument save_configuration_document(const std::string& kind, const
     if (agent) {
         agent->name = is_default ? "Default" : name;
         agent->source_file = path.string();
-        std::array<unsigned char, SHA256_DIGEST_LENGTH> digest{};
-        SHA256(reinterpret_cast<const unsigned char*>(content.data()), content.size(), digest.data());
+        std::array<unsigned char, nebula::util::kSha256DigestLength> digest{};
+        nebula::util::sha256(content.data(), content.size(), digest.data());
         agent->source_revision.assign(reinterpret_cast<const char*>(digest.data()), digest.size());
         SessionManager::instance().refresh_agent_profile(agent->name, *agent, is_default);
     }
@@ -226,8 +226,8 @@ void update_default_agent(const std::function<void(AgentDef&)>& mutate, const st
         write(path, content, false);
         agent.name = "Default";
         agent.source_file = path.string();
-        std::array<unsigned char, SHA256_DIGEST_LENGTH> digest{};
-        SHA256(reinterpret_cast<const unsigned char*>(content.data()), content.size(), digest.data());
+        std::array<unsigned char, nebula::util::kSha256DigestLength> digest{};
+        nebula::util::sha256(content.data(), content.size(), digest.data());
         agent.source_revision.assign(reinterpret_cast<const char*>(digest.data()), digest.size());
         SessionManager::instance().refresh_agent_profile(agent.name, agent, true);
     }

@@ -4,7 +4,7 @@
 #include <cctype>
 #include <filesystem>
 #include <fstream>
-#include <openssl/evp.h>
+#include "util/crypto.hpp"
 #include <regex>
 #include <sstream>
 #include <stdexcept>
@@ -60,9 +60,7 @@ std::vector<InputImage> input_images(const std::string& content) {
                                    : bytes.compare(0, 6, "GIF87a") == 0 || bytes.compare(0, 6, "GIF89a") == 0;
         if (!valid)
             throw std::runtime_error("Unsupported or invalid attached image: " + path);
-        std::string encoded(4 * ((bytes.size() + 2) / 3), '\0');
-        EVP_EncodeBlock(reinterpret_cast<unsigned char*>(encoded.data()), reinterpret_cast<const unsigned char*>(bytes.data()),
-                        bytes.size());
+        std::string encoded = nebula::util::base64_encode_bytes(reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size());
         images.push_back({mime, std::move(encoded), std::move(label)});
     }
     return images;

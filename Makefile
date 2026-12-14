@@ -2,7 +2,7 @@
 CXX      ?= g++
 CC       ?= gcc
 OPT      ?= -Os
-CXXFLAGS = -std=c++17 -Wall -Wextra -Werror -DCPPHTTPLIB_ZLIB_SUPPORT $(if $(CURL_PREFIX),-I$(CURL_PREFIX)/include) -I$(INC_DIR) -MMD -MP $(OPT) -ffunction-sections -fdata-sections
+CXXFLAGS = -std=c++17 -Wall -Wextra -Werror -DCPPHTTPLIB_ZLIB_SUPPORT $(if $(MBEDTLS_PREFIX),-DNUBOLS_USE_MBEDTLS -I$(MBEDTLS_PREFIX)/include) $(if $(CURL_PREFIX),-I$(CURL_PREFIX)/include) -I$(INC_DIR) -MMD -MP $(OPT) -ffunction-sections -fdata-sections
 CFLAGS   = -I$(INC_DIR) $(OPT) -ffunction-sections -fdata-sections
 
 # Optional profiling targets are defined after the normal source/build rules.
@@ -11,10 +11,17 @@ SRC_DIR = src
 OBJ_DIR = obj
 INC_DIR = include
 
-# Optional: link a minimal static libcurl (see scripts/build-minimal-curl.sh)
-# so Linux release binaries avoid pulling in 27+ transitive shared libraries.
+# Default: dynamically link OS libcurl + OpenSSL (-lcurl -lcrypto -lz -lpthread).
+# Optional minimal static builds (see scripts/build-minimal-mbedtls.sh and
+# scripts/build-minimal-curl.sh):
+#   - CURL_PREFIX + MBEDTLS_PREFIX: static libcurl + static mbedTLS (no OpenSSL/libcurl runtime deps)
+#   - CURL_PREFIX only:             static libcurl + OS OpenSSL
 ifdef CURL_PREFIX
-    LIBS = $(CURL_PREFIX)/lib/libcurl.a -lssl -lcrypto -lz -lpthread
+    ifdef MBEDTLS_PREFIX
+        LIBS = $(CURL_PREFIX)/lib/libcurl.a $(MBEDTLS_PREFIX)/lib/libmbedtls.a $(MBEDTLS_PREFIX)/lib/libmbedx509.a $(MBEDTLS_PREFIX)/lib/libmbedcrypto.a -lz -lpthread
+    else
+        LIBS = $(CURL_PREFIX)/lib/libcurl.a -lssl -lcrypto -lz -lpthread
+    endif
 else
     LIBS = -lcurl -lcrypto -lz -lpthread
 endif
@@ -49,6 +56,7 @@ CORE_SRCS = \
     $(SRC_DIR)/runtime/input_images.cc \
     $(SRC_DIR)/runtime/pasted_images.cc \
     $(SRC_DIR)/util/allocator.cc \
+    $(SRC_DIR)/util/crypto.cc \
     $(SRC_DIR)/util/debug_log.cc \
     $(SRC_DIR)/util/json_io.cc \
     $(SRC_DIR)/session/session.cc \

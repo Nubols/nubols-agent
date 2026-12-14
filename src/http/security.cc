@@ -5,7 +5,7 @@
 #include "session/session.hpp"
 #include "util/debug_log.hpp"
 
-#include <openssl/rand.h>
+#include "util/crypto.hpp"
 
 #include <cerrno>
 #include <cstdlib>
@@ -22,7 +22,7 @@ namespace fs = std::filesystem;
 
 std::string random_http_token() {
     unsigned char bytes[32];
-    if (RAND_bytes(bytes, sizeof(bytes)) != 1)
+    if (!nebula::util::random_bytes(bytes, sizeof(bytes)))
         return "";
     static constexpr char hex[] = "0123456789abcdef";
     std::string token;

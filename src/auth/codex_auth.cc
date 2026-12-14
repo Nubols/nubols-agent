@@ -8,12 +8,7 @@
 #include "runtime/execution/background_events.hpp"
 
 #include <memory>
-#include <openssl/bn.h>
-#include <openssl/core_names.h>
-#include <openssl/evp.h>
-#include <openssl/param_build.h>
-#include <openssl/rand.h>
-#include <openssl/sha.h>
+#include "util/crypto.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -168,28 +163,22 @@ std::vector<unsigned char> base64_url_decode(std::string s) {
     while (s.size() % 4)
         s.push_back('=');
 
-    std::vector<unsigned char> out((s.size() * 3) / 4 + 3);
-    int n = EVP_DecodeBlock(out.data(), reinterpret_cast<const unsigned char*>(s.data()), static_cast<int>(s.size()));
-    if (n < 0)
+    const auto decoded = nebula::util::base64_decode_bytes(s.data(), s.size());
+    if (!decoded)
         return {};
-    while (!s.empty() && s.back() == '=') {
-        --n;
-        s.pop_back();
-    }
-    out.resize(static_cast<size_t>(std::max(0, n)));
-    return out;
+    return std::vector<unsigned char>(decoded->begin(), decoded->end());
 }
 
 std::string random_urlsafe(size_t bytes) {
     std::vector<unsigned char> buf(bytes);
-    if (RAND_bytes(buf.data(), static_cast<int>(buf.size())) != 1)
+    if (!nebula::util::random_bytes(buf.data(), buf.size()))
         throw std::runtime_error("Could not generate an OAuth secret.");
     return base64_url(buf.data(), buf.size());
 }
 
 std::string pkce_challenge(const std::string& verifier) {
-    unsigned char digest[SHA256_DIGEST_LENGTH];
-    SHA256(reinterpret_cast<const unsigned char*>(verifier.data()), verifier.size(), digest);
+    unsigned char digest[nebula::util::kSha256DigestLength];
+    nebula::util::sha256(verifier.data(), verifier.size(), digest);
     return base64_url(digest, sizeof(digest));
 }
 
@@ -222,7 +211,7 @@ std::string host_id() {
     if (!previous.empty())
         return previous;
     unsigned char bytes[16];
-    if (RAND_bytes(bytes, sizeof(bytes)) != 1)
+    if (!nebula::util::random_bytes(bytes, sizeof(bytes)))
         throw std::runtime_error("Could not generate the ChatGPT host identity.");
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
@@ -245,26 +234,7 @@ json decode_jwt_part(const std::string& part) {
 bool verify_rs256(const json& key, const std::string& input, const std::vector<unsigned char>& signature) {
     const auto modulus = base64_url_decode(string_field(key, "n"));
     const auto exponent = base64_url_decode(string_field(key, "e"));
-    if (modulus.size() < 256 || modulus.size() > 1024 || exponent.empty() || exponent.size() > 8 || signature.size() != modulus.size())
-        return false;
-    const std::unique_ptr<BIGNUM, decltype(&BN_free)> n(BN_bin2bn(modulus.data(), modulus.size(), nullptr), BN_free);
-    const std::unique_ptr<BIGNUM, decltype(&BN_free)> e(BN_bin2bn(exponent.data(), exponent.size(), nullptr), BN_free);
-    const std::unique_ptr<OSSL_PARAM_BLD, decltype(&OSSL_PARAM_BLD_free)> builder(OSSL_PARAM_BLD_new(), OSSL_PARAM_BLD_free);
-    if (!n || !e || !builder || OSSL_PARAM_BLD_push_BN(builder.get(), OSSL_PKEY_PARAM_RSA_N, n.get()) != 1 ||
-        OSSL_PARAM_BLD_push_BN(builder.get(), OSSL_PKEY_PARAM_RSA_E, e.get()) != 1)
-        return false;
-    const std::unique_ptr<OSSL_PARAM, decltype(&OSSL_PARAM_free)> params(OSSL_PARAM_BLD_to_param(builder.get()), OSSL_PARAM_free);
-    const std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> context(EVP_PKEY_CTX_new_from_name(nullptr, "RSA", nullptr),
-                                                                              EVP_PKEY_CTX_free);
-    EVP_PKEY* raw_key = nullptr;
-    if (!params || !context || EVP_PKEY_fromdata_init(context.get()) != 1 ||
-        EVP_PKEY_fromdata(context.get(), &raw_key, EVP_PKEY_PUBLIC_KEY, params.get()) != 1)
-        return false;
-    const std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> public_key(raw_key, EVP_PKEY_free);
-    const std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> digest(EVP_MD_CTX_new(), EVP_MD_CTX_free);
-    return digest && EVP_DigestVerifyInit(digest.get(), nullptr, EVP_sha256(), nullptr, public_key.get()) == 1 &&
-           EVP_DigestVerify(digest.get(), signature.data(), signature.size(), reinterpret_cast<const unsigned char*>(input.data()),
-                            input.size()) == 1;
+    return nebula::util::verify_rsa_sha256(modulus, exponent, input, signature);
 }
 
 } // namespace

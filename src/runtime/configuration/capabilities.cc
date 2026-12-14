@@ -9,7 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
-#include <openssl/sha.h>
+#include "util/crypto.hpp"
 #include <sstream>
 
 namespace nebula::runtime {
@@ -19,7 +19,7 @@ struct File {
     std::string kind, name, path, scope;
     fs::file_time_type modified;
     uintmax_t size;
-    std::array<unsigned char, SHA256_DIGEST_LENGTH> fingerprint;
+    std::array<unsigned char, nebula::util::kSha256DigestLength> fingerprint;
     std::string content;
     bool operator==(const File& other) const {
         return kind == other.kind && name == other.name && path == other.path && modified == other.modified && size == other.size &&
@@ -197,13 +197,13 @@ std::shared_ptr<const CapabilitySnapshot> capabilities(const std::string& cwd) {
             errors.push_back({path.string(), ec.message(), 0});
             return;
         }
-        std::array<unsigned char, SHA256_DIGEST_LENGTH> fingerprint{};
+        std::array<unsigned char, nebula::util::kSha256DigestLength> fingerprint{};
         std::string content;
         // Filesystems can coalesce timestamps for rapid same-size edits. Hash
         // definitions only, never sibling skill assets.
         try {
             content = read(path.string());
-            SHA256(reinterpret_cast<const unsigned char*>(content.data()), content.size(), fingerprint.data());
+            nebula::util::sha256(content.data(), content.size(), fingerprint.data());
         } catch (const std::exception& error) {
             errors.push_back({path.string(), error.what(), 0});
             return;
@@ -305,8 +305,8 @@ std::shared_ptr<const CapabilitySnapshot> capabilities(const std::string& cwd) {
                             auto hook = parse_hook_definition(item);
                             const auto identity = hook.name.empty() ? file.path + "#" + std::to_string(index) : hook.name;
                             const auto definition = item.dump();
-                            std::array<unsigned char, SHA256_DIGEST_LENGTH> revision{};
-                            SHA256(reinterpret_cast<const unsigned char*>(definition.data()), definition.size(), revision.data());
+                            std::array<unsigned char, nebula::util::kSha256DigestLength> revision{};
+                            nebula::util::sha256(definition.data(), definition.size(), revision.data());
                             hook.source_file = file.path;
                             hook.source_id = file.path + "#" + identity +
                                              std::string(reinterpret_cast<const char*>(revision.data()), revision.size());

@@ -11,9 +11,7 @@
 #include <filesystem>
 #include <map>
 #include <mutex>
-#include <openssl/evp.h>
-#include <openssl/rand.h>
-#include <openssl/sha.h>
+#include "util/crypto.hpp"
 #include <stdexcept>
 #include <sys/stat.h>
 
@@ -65,8 +63,7 @@ Url parse_url(const std::string& text) {
     return url;
 }
 std::string base64(const unsigned char* bytes, size_t size, bool url = true) {
-    std::string encoded(4 * ((size + 2) / 3), '\0');
-    EVP_EncodeBlock(reinterpret_cast<unsigned char*>(encoded.data()), bytes, static_cast<int>(size));
+    std::string encoded = nebula::util::base64_encode_bytes(bytes, size);
     if (url) {
         for (char& c : encoded) {
             if (c == '+')
@@ -81,13 +78,13 @@ std::string base64(const unsigned char* bytes, size_t size, bool url = true) {
 }
 std::string random() {
     unsigned char bytes[32];
-    if (RAND_bytes(bytes, sizeof(bytes)) != 1)
+    if (!nebula::util::random_bytes(bytes, sizeof(bytes)))
         throw std::runtime_error("cannot generate authorization nonce");
     return base64(bytes, sizeof(bytes));
 }
 std::string hash(const std::string& text) {
-    unsigned char digest[SHA256_DIGEST_LENGTH];
-    SHA256(reinterpret_cast<const unsigned char*>(text.data()), text.size(), digest);
+    unsigned char digest[nebula::util::kSha256DigestLength];
+    nebula::util::sha256(text.data(), text.size(), digest);
     return base64(digest, sizeof(digest));
 }
 std::string escape(const std::string& value) {

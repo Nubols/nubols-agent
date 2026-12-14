@@ -1,5 +1,6 @@
 #!/bin/sh
-# Build a minimal static libcurl (HTTP/HTTPS + OpenSSL + zlib only) into PREFIX.
+# Build a minimal static libcurl (HTTP/HTTPS + TLS + zlib only) into PREFIX.
+# Set MBEDTLS_PREFIX to build against static mbedTLS instead of OpenSSL.
 # Avoids pulling in 27+ transitive shared libraries (gnutls, ldap, rtmp, ssh,
 # krb5, brotli, zstd, libpsl, idn2, ...) on Linux release binaries.
 set -eu
@@ -22,12 +23,27 @@ printf '%s  %s\n' "$CURL_SHA256" "$TARBALL" | sha256sum -c -
 tar -xzf "$TARBALL" -C "$WORK"
 
 cd "$WORK/curl-${CURL_VERSION}"
+if [ -n "${MBEDTLS_PREFIX:-}" ]; then
+  TLS_ARGS="--without-openssl --with-mbedtls=$MBEDTLS_PREFIX --with-ca-bundle=/etc/ssl/certs/ca-certificates.crt --with-ca-path=/etc/ssl/certs"
+  EXTRA_CPPFLAGS="-I$MBEDTLS_PREFIX/include"
+  EXTRA_LDFLAGS="-L$MBEDTLS_PREFIX/lib"
+  EXTRA_LIBS="-lmbedtls -lmbedx509 -lmbedcrypto -lpthread"
+else
+  TLS_ARGS="--with-openssl"
+  EXTRA_CPPFLAGS=""
+  EXTRA_LDFLAGS=""
+  EXTRA_LIBS=""
+fi
+
 CFLAGS="${CFLAGS:--Os -ffunction-sections -fdata-sections}" \
+CPPFLAGS="${CPPFLAGS:-} $EXTRA_CPPFLAGS" \
+LDFLAGS="${LDFLAGS:-} $EXTRA_LDFLAGS" \
+LIBS="${LIBS:-} $EXTRA_LIBS" \
 ./configure \
   --prefix="$PREFIX" \
   --disable-shared \
   --enable-static \
-  --with-openssl \
+  $TLS_ARGS \
   --with-zlib \
   --without-libpsl \
   --without-libidn2 \

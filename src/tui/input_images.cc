@@ -7,7 +7,7 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <map>
-#include <openssl/evp.h>
+#include "util/crypto.hpp"
 #include <poll.h>
 #include <signal.h>
 #include <sys/wait.h>
@@ -116,18 +116,9 @@ char* paste_image(const char* draft, size_t available) {
                                "$i=[Windows.Forms.Clipboard]::GetImage(); if($null -ne $i){$s=New-Object IO.MemoryStream; "
                                "$i.Save($s,[Drawing.Imaging.ImageFormat]::Png); "
                                "[Console]::Write([Convert]::ToBase64String($s.ToArray())); $i.Dispose(); $s.Dispose()}"});
-        if (!encoded.empty() && encoded.size() % 4 == 0) {
-            png.resize(encoded.size() / 4 * 3);
-            const auto length = EVP_DecodeBlock(reinterpret_cast<unsigned char*>(png.data()),
-                                                reinterpret_cast<const unsigned char*>(encoded.data()), encoded.size());
-            if (length < 0)
-                png.clear();
-            else {
-                size_t padding = encoded.back() == '=' ? 1 : 0;
-                if (encoded.size() > 1 && encoded[encoded.size() - 2] == '=')
-                    ++padding;
-                png.resize(length - padding);
-            }
+        if (!encoded.empty()) {
+            if (auto decoded = nebula::util::base64_decode_bytes(encoded.data(), encoded.size()))
+                png = std::move(*decoded);
         }
     } else if (getenv("WAYLAND_DISPLAY"))
         png = clipboard_command({"wl-paste", "--no-newline", "--type", "image/png"});
