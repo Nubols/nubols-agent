@@ -33,7 +33,7 @@ jobs:
         run: |
           version=$(cat VERSION)
           docker run --rm -v "$RUNNER_TEMP/release:/release:ro" ubuntu:24.04 sh -c "
-            apt-get update -qq && apt-get install -y -qq libcurl4t64 ca-certificates >/dev/null &&
+            apt-get update -qq && apt-get install -y -qq libssl3t64 ca-certificates >/dev/null &&
             mkdir /x && tar -xzf /release/v$version/nubols-linux-x86_64.tar.gz -C /x && /x/nubols --version"
       - uses: actions/upload-artifact@v4
         with:

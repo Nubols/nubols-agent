@@ -18,7 +18,7 @@ for family in ('GLIBC', 'GLIBCXX', 'CXXABI', 'OPENSSL', 'openssl_soname'):
         continue
     raise AssertionError('Artifact policy did not enforce ' + family)
 stricter = copy.deepcopy(matrix)
-stricter['needed'].remove('libcurl.so.4')
+stricter['needed'].remove('libssl.so.3')
 try:
     inspect(binary, stricter)
 except AssertionError:
