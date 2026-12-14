@@ -6,10 +6,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <iostream>
 #include <limits>
 #include <optional>
 #include <sstream>
+#include <thread>
 #include <tuple>
 
 namespace tui {
@@ -1171,6 +1173,71 @@ EffortSliderResult effort_slider_select(const std::string& title, const std::vec
     clear_selector(erase_lines);
     std::cout << std::flush;
     return result;
+}
+
+BrowserAuthStatus wait_for_browser_auth(const BrowserAuthOptions& options, const std::function<BrowserAuthPoll()>& poll_fn) {
+    const bool tty = nebula::platform::is_stdin_tty() && nebula::platform::is_stdout_tty();
+    const char* heading = c(kHeading);
+    const char* white = c(kWhite);
+    const char* gray = c(kGray);
+    const char* blue = c(kBlue);
+    const char* reset = c(kReset);
+
+    if (!options.title.empty())
+        std::cout << heading << options.title << reset << "\n";
+    if (!options.url.empty())
+        std::cout << gray << "  Open " << white << options.url << gray << " in your browser." << reset << "\n";
+    if (!options.code.empty())
+        std::cout << gray << "  Enter code " << heading << "\033[1m" << options.code << reset << "\n";
+    std::cout << "\n" << std::flush;
+
+    std::unique_ptr<nebula::platform::RawModeGuard> raw;
+    if (tty)
+        raw = std::make_unique<nebula::platform::RawModeGuard>(nebula::platform::RawModeKind::Menu);
+
+    const auto started = std::chrono::steady_clock::now();
+    const auto deadline = started + std::chrono::seconds(options.timeout_seconds > 0 ? options.timeout_seconds : 300);
+    const auto poll_every = std::chrono::milliseconds(options.poll_interval_ms > 0 ? options.poll_interval_ms : 250);
+    auto next_poll = started + poll_every;
+
+    auto paint_wait = [&] {
+        if (!tty)
+            return;
+        static constexpr const char* kSpin[4] = {"|", "/", "-", "\\"};
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+        const std::string dots(static_cast<std::size_t>((ms / 600) % 3 + 1), '.');
+        const std::string padded = dots + std::string(3 - dots.size(), ' ');
+        std::cout << "\r\033[2K  " << blue << kSpin[(ms / 150) % 4] << " " << options.wait_label << padded << reset << "  " << gray
+                  << "Esc to cancel" << reset << std::flush;
+    };
+
+    auto finish = [&](BrowserAuthStatus status) {
+        if (tty)
+            std::cout << "\r\033[2K" << std::flush;
+        return status;
+    };
+
+    paint_wait();
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (tty) {
+            const auto key = read_live_key(0, 120);
+            if (key == LiveKey::Cancel)
+                return finish(BrowserAuthStatus::Cancelled);
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        }
+        paint_wait();
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= next_poll) {
+            next_poll = now + poll_every;
+            const auto state = poll_fn();
+            if (state == BrowserAuthPoll::Done)
+                return finish(BrowserAuthStatus::Done);
+            if (state == BrowserAuthPoll::Failed)
+                return finish(BrowserAuthStatus::Failed);
+        }
+    }
+    return finish(BrowserAuthStatus::TimedOut);
 }
 
 } // namespace tui

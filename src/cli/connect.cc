@@ -114,56 +114,47 @@ Endpoint cloud_login(bool announce_commands) {
     const auto code = challenge.at("user_code").get<std::string>();
     if (code.size() != 9 || code[4] != '-' || code.find_first_not_of("ABCDEFGHJKLMNPQRSTUVWXYZ23456789-") != std::string::npos)
         throw std::runtime_error("Invalid device code");
-    const bool tty = nebula::platform::is_stdout_tty();
     const char* gray = tui::c(tui::kGray);
     const char* white = tui::c(tui::kWhite);
-    const char* heading = tui::c(tui::kHeading);
-    const char* blue = tui::c(tui::kBlue);
     const char* reset = tui::c(tui::kReset);
-    std::cout << gray << "Open " << white << origin << "/app#connect" << gray << " in your browser and sign in.\n"
-              << "Enter code " << heading << "\033[1m" << code << reset << "\n\n"
-              << std::flush;
-    const auto started = std::chrono::steady_clock::now();
-    auto deadline = started + 5min;
-    auto delay = 3s;
     const auto body = json{{"device_code", challenge.at("device_code")}}.dump();
-    auto paint_wait = [&] {
-        if (!tty)
-            return;
-        static constexpr const char* kSpin[4] = {"|", "/", "-", "\\"};
-        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
-        const std::string dots(static_cast<size_t>((ms / 600) % 3 + 1), '.');
-        const std::string padded = dots + std::string(3 - dots.size(), ' ');
-        std::cout << "\r\033[2K  " << blue << kSpin[(ms / 150) % 4] << " Waiting for approval" << padded << reset << "  " << gray
-                  << "Ctrl+C cancel" << reset << std::flush;
-    };
-    while (std::chrono::steady_clock::now() < deadline) {
-        const auto next_poll = std::min(deadline, std::chrono::steady_clock::now() + delay);
-        while (std::chrono::steady_clock::now() < next_poll) {
-            paint_wait();
-            std::this_thread::sleep_for(100ms);
-        }
-        paint_wait();
+    std::string workspace, token;
+    int poll_ms = 3000;
+    auto next_allowed = std::chrono::steady_clock::now();
+    tui::BrowserAuthOptions auth_opts;
+    auth_opts.title = "Nubols Cloud sign-in";
+    auth_opts.url = origin + "/app#connect";
+    auth_opts.code = code;
+    auth_opts.wait_label = "Waiting for approval";
+    auth_opts.poll_interval_ms = 1000;
+    auth_opts.timeout_seconds = 300;
+    const auto status = tui::wait_for_browser_auth(auth_opts, [&]() -> tui::BrowserAuthPoll {
+        const auto now = std::chrono::steady_clock::now();
+        if (now < next_allowed)
+            return tui::BrowserAuthPoll::Pending;
+        next_allowed = now + std::chrono::milliseconds(poll_ms);
         const auto result = https_request(login, "POST", "/token", body, "application/json", {});
         const auto data = json::parse(result.body, nullptr, false);
         if (!data.is_object())
-            break;
+            return tui::BrowserAuthPoll::Failed;
         if (result.status == 429) {
-            delay += 5s;
-            continue;
+            poll_ms += 5000;
+            next_allowed = std::chrono::steady_clock::now() + std::chrono::milliseconds(poll_ms);
+            return tui::BrowserAuthPoll::Pending;
         }
         if (result.status == 400 && data.value("error", "") == "authorization_pending")
-            continue;
+            return tui::BrowserAuthPoll::Pending;
         if (result.status != 200)
-            break;
-        const auto workspace = data.value("workspace_id", "");
-        const auto token = data.value("access_token", "");
+            return tui::BrowserAuthPoll::Failed;
+        workspace = data.value("workspace_id", "");
+        token = data.value("access_token", "");
         if (workspace.empty() ||
             workspace.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos ||
             token.compare(0, 14, "nubols_device_") != 0)
-            break;
-        if (tty)
-            std::cout << "\r\033[2K";
+            return tui::BrowserAuthPoll::Failed;
+        return tui::BrowserAuthPoll::Done;
+    });
+    if (status == tui::BrowserAuthStatus::Done) {
         const std::string runtime_url = origin + "/api/workspaces/" + workspace + "/runtime";
         save_cloud_session({origin, workspace, token, runtime_url, true});
         if (announce_commands) {
@@ -172,8 +163,8 @@ Endpoint cloud_login(bool announce_commands) {
         }
         return {"", "", 0, token, runtime_url};
     }
-    if (tty)
-        std::cout << "\r\033[2K" << std::flush;
+    if (status == tui::BrowserAuthStatus::Cancelled)
+        throw std::runtime_error("Cloud sign-in cancelled.");
     throw std::runtime_error("Cloud sign-in expired or was refused. Run nubols connect cloud to retry.");
 }
 
