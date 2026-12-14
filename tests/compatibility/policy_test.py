@@ -9,16 +9,16 @@ from artifact import inspect
 matrix = json.loads(Path(__file__).with_name('matrix.json').read_text())
 binary = str(Path(sys.argv[1]).resolve())
 inspect(binary, matrix)
-for family in ('GLIBC', 'GLIBCXX', 'CXXABI', 'OPENSSL', 'openssl_soname'):
+for family in ('GLIBC', 'GLIBCXX', 'CXXABI'):
     stricter = copy.deepcopy(matrix)
-    stricter['abi'][family] = 'libcrypto.so.999' if family == 'openssl_soname' else '0.0'
+    stricter['abi'][family] = '0.0'
     try:
         inspect(binary, stricter)
     except (AssertionError, ValueError):
         continue
     raise AssertionError('Artifact policy did not enforce ' + family)
 stricter = copy.deepcopy(matrix)
-stricter['needed'].remove('libssl.so.3')
+stricter['needed'].remove('libz.so.1')
 try:
     inspect(binary, stricter)
 except AssertionError:

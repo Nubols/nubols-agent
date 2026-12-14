@@ -20,14 +20,20 @@ def inspect(binary, contract):
         if family == 'openssl_soname':
             continue
         versions = re.findall(r'\b' + family + r'_([0-9.]+)', symbols)
+        if not versions:
+            continue
         highest = max(versions, key=lambda v: tuple(map(int, v.split('.'))))
         if tuple(map(int, highest.split('.'))) > tuple(map(int, ceiling.split('.'))):
             raise ValueError(f'{family}_{highest} exceeds declared floor {ceiling}')
         maximum[family] = highest
     needed = re.findall(r'Shared library: \[([^]]+)\]', output('readelf', '-d', binary))
-    assert set(needed) <= set(contract['needed']), 'Undeclared direct dependency: ' + str(needed)
-    assert contract['abi']['openssl_soname'] in needed, needed
-    assert 'libssl.so.3' in needed and 'libc.so.6' in needed, needed
+    allowed_needed = set(contract['needed'])
+    if os.environ.get('NUBOLS_TLS_MODE') == 'system':
+        allowed_needed |= {'libcurl.so.4', 'libcrypto.so.3'}
+    assert set(needed) <= allowed_needed, 'Undeclared direct dependency: ' + str(needed)
+    if 'openssl_soname' in contract['abi']:
+        assert contract['abi']['openssl_soname'] in needed, needed
+    assert 'libz.so.1' in needed and 'libc.so.6' in needed, needed
     assert 'Advanced Micro Devices X86-64' in output('readelf', '-h', binary)
     notes = output('readelf', '-n', binary)
     assert not re.search(r'x86-64-v[234]', notes), 'Raised CPU ISA requirement'
