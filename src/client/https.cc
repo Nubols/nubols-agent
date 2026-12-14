@@ -159,7 +159,8 @@ HttpsReply https_request(const Endpoint& endpoint, const std::string& method, co
     if (pool().share)
         set(CURLOPT_SHARE, pool().share);
     set(CURLOPT_ACCEPT_ENCODING, "");
-    set(CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_2TLS));
+    // Prefer HTTP/2 over TLS when libcurl was built with nghttp2; fall back cleanly to HTTP/1.1 otherwise.
+    (void)curl_easy_setopt(easy, CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_2TLS));
     set(CURLOPT_TCP_KEEPALIVE, 1L);
     set(CURLOPT_TCP_KEEPIDLE, 30L);
     set(CURLOPT_TCP_KEEPINTVL, 15L);

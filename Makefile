@@ -2,7 +2,7 @@
 CXX      ?= g++
 CC       ?= gcc
 OPT      ?= -Os
-CXXFLAGS = -std=c++17 -Wall -Wextra -Werror -DCPPHTTPLIB_ZLIB_SUPPORT -I$(INC_DIR) -MMD -MP $(OPT) -ffunction-sections -fdata-sections
+CXXFLAGS = -std=c++17 -Wall -Wextra -Werror -DCPPHTTPLIB_ZLIB_SUPPORT $(if $(CURL_PREFIX),-I$(CURL_PREFIX)/include) -I$(INC_DIR) -MMD -MP $(OPT) -ffunction-sections -fdata-sections
 CFLAGS   = -I$(INC_DIR) $(OPT) -ffunction-sections -fdata-sections
 
 # Optional profiling targets are defined after the normal source/build rules.
@@ -11,7 +11,13 @@ SRC_DIR = src
 OBJ_DIR = obj
 INC_DIR = include
 
-LIBS = -lcurl -lcrypto -lz -lpthread
+# Optional: link a minimal static libcurl (see scripts/build-minimal-curl.sh)
+# so Linux release binaries avoid pulling in 27+ transitive shared libraries.
+ifdef CURL_PREFIX
+    LIBS = $(CURL_PREFIX)/lib/libcurl.a -lssl -lcrypto -lz -lpthread
+else
+    LIBS = -lcurl -lcrypto -lz -lpthread
+endif
 
 # Operating-system code lives only in src/platform/<os>/ behind the headers in
 # include/platform/. A new OS adds a folder and a branch here.
