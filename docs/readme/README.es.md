@@ -80,7 +80,7 @@ puerto de escucha HTTP. Consulta la [guía de API y autenticación](../api.md) a
 
 ## Primeros pasos
 
-**Linux x86_64 · Windows mediante WSL 2 · macOS experimental**
+**Linux x86_64 · Windows x86_64 (nativo y WSL 2) · macOS experimental**
 
 Instala en Linux o en Ubuntu dentro de WSL 2:
 
@@ -100,15 +100,16 @@ actualiza las copias gestionadas por el instalador. Abre una terminal nueva si n
 <details>
 <summary><strong>Instalación en Windows</strong></summary>
 
-Ejecuta lo siguiente en PowerShell. Se instala en tu distribución predeterminada de WSL y añade un
-comando `nubols` de Windows que se ejecuta allí, en la carpeta actual:
+Ejecuta lo siguiente en PowerShell. Instala el binario nativo `nubols.exe` en
+`%LOCALAPPDATA%\Nubols\bin` y lo añade al `PATH` de tu usuario (sin necesidad
+de WSL ni permisos de administrador):
 
 ```powershell
 irm https://nubols.com/install.ps1 | iex
 ```
 
-El agente no es un ejecutable nativo de Windows. Consulta la [guía de instalación](../installation.md)
-para ver los requisitos previos y otras plataformas.
+Para instalarlo dentro de WSL 2, define `$env:NUBOLS_WSL = '1'` antes de ejecutarlo.
+Consulta la [guía de instalación](../installation.md) para ver los requisitos previos y otras plataformas.
 
 </details>
 
@@ -126,7 +127,7 @@ make -j2 nubols
 La versión oficial para Linux enlaza dinámicamente las bibliotecas de la distribución y necesita certificados
 CA, Bash para las herramientas de shell y Git para registrar ediciones. No es un ejecutable completamente
 estático. Consulta el [contrato de compatibilidad de los artefactos](../linux-compatibility.md).
-macOS es experimental; Windows nativo no está soportado.
+Windows x86_64 se distribuye como un `nubols.exe` independiente sin DLLs externas; macOS es experimental.
 
 </details>
 

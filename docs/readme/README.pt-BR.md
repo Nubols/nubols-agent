@@ -82,7 +82,7 @@ antes de implantar o servidor para acesso remoto.
 
 ## Primeiros passos
 
-**Linux x86_64 · Windows via WSL 2 · macOS experimental**
+**Linux x86_64 · Windows x86_64 (nativo e WSL 2) · macOS experimental**
 
 Instale no Linux ou no Ubuntu dentro do WSL 2:
 
@@ -103,15 +103,16 @@ instalador. Abra um novo terminal se o comando `nubols` não for encontrado.
 <details>
 <summary><strong>Instalação no Windows</strong></summary>
 
-Execute no PowerShell. Isso instala o programa na sua distribuição WSL padrão e
-adiciona um comando `nubols` no Windows que o executa ali, na pasta atual:
+Execute no PowerShell. Isso instala o binário nativo `nubols.exe` em
+`%LOCALAPPDATA%\Nubols\bin` e o adiciona ao `PATH` do usuário (sem precisar
+de WSL nem permissões de administrador):
 
 ```powershell
 irm https://nubols.com/install.ps1 | iex
 ```
 
-O Agent não é um executável nativo do Windows. Consulte a [instalação](../installation.md)
-para ver os pré-requisitos e outras plataformas.
+Para instalar dentro do WSL 2, defina `$env:NUBOLS_WSL = '1'` antes. Consulte a
+[instalação](../installation.md) para ver os pré-requisitos e outras plataformas.
 
 </details>
 
@@ -130,7 +131,7 @@ A versão oficial compatível com Linux usa vinculação dinâmica às bibliotec
 distribuição e precisa de certificados de CA, Bash para as ferramentas de shell e
 Git para as edições rastreadas. Não é um executável totalmente estático. Consulte o
 [contrato de compatibilidade dos artefatos](../linux-compatibility.md).
-O suporte ao macOS é experimental; Windows nativo não é compatível.
+Windows x86_64 é distribuído como um `nubols.exe` autônomo sem DLLs externas; o suporte ao macOS é experimental.
 
 </details>
 

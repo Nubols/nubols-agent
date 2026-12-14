@@ -78,7 +78,7 @@ network port. See the [API and authentication guide](docs/api.md) before remote 
 
 ## Get started
 
-**Linux x86_64 · Windows through WSL 2 · macOS experimental**
+**Linux x86_64 · Windows x86_64 (native & WSL 2) · macOS experimental**
 
 Install on Linux or inside Ubuntu on WSL 2:
 
@@ -98,15 +98,16 @@ updates installer-managed copies. Open a new terminal if `nubols` is not found.
 <details>
 <summary><strong>Windows installation</strong></summary>
 
-Run in PowerShell. This installs into your default WSL distribution and adds a
-Windows `nubols` command that runs there in the current folder:
+Run in PowerShell. This installs the native Windows `nubols.exe` binary into
+`%LOCALAPPDATA%\Nubols\bin` and adds it to your user `PATH` (no WSL or admin
+rights required):
 
 ```powershell
 irm https://nubols.com/install.ps1 | iex
 ```
 
-The Agent is not a native Windows executable. See [installation](docs/installation.md)
-for prerequisites and other platforms.
+To install inside WSL 2 instead, set `$env:NUBOLS_WSL = '1'` first. See
+[installation](docs/installation.md) for prerequisites and other platforms.
 
 </details>
 
@@ -124,7 +125,8 @@ make -j2 nubols
 The supported Linux release dynamically links distro libraries and needs CA
 certificates, Bash for shell tools and Git for tracked edits. It is not a fully
 static executable. See the [artifact compatibility contract](docs/linux-compatibility.md).
-macOS is experimental; native Windows is unsupported.
+Windows x86_64 releases ship as a standalone `nubols.exe` with no third-party DLLs;
+macOS is experimental.
 
 </details>
 
