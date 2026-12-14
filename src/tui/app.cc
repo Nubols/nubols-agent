@@ -338,8 +338,12 @@ static void answer(AppState& app, const json& before) {
     // The agent can switch the chat to another profile.
     const auto after = tui::chat_info(app.chat_name, "session");
     app.cached_info = after;
-    app.agent = after.at("agent").is_string() && !after.value("default_profile", false) ? after.at("agent").get<std::string>() : "";
-    if (after.at("agent").is_string() && after.at("agent") != (before.at("agent").is_string() ? before.at("agent") : json(""))) {
+    const std::string before_agent =
+        before.at("agent").is_string() && !before.value("default_profile", false) ? before.at("agent").get<std::string>() : "";
+    const std::string after_agent =
+        after.at("agent").is_string() && !after.value("default_profile", false) ? after.at("agent").get<std::string>() : "";
+    app.agent = after_agent;
+    if (!after_agent.empty() && after_agent != before_agent) {
         std::cout << "\n";
         print_session_info(after);
     }
