@@ -1353,16 +1353,18 @@ BrowserAuthStatus wait_for_browser_auth(const BrowserAuthOptions& options, const
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
         const std::string dots(static_cast<std::size_t>((ms / 600) % 3 + 1), '.');
         const std::string padded = dots + std::string(3 - dots.size(), ' ');
-        std::cout << "\r\033[2K  " << blue << kSpin[(ms / 150) % 4] << " " << options.wait_label << padded << reset << "  " << gray
-                  << "Esc to cancel" << reset << std::flush;
+        std::cout << "\033[?2026h\r  " << blue << kSpin[(ms / 150) % 4] << " " << options.wait_label << padded << reset << "  " << gray
+                  << "Esc to cancel" << reset << "\033[K\033[?2026l" << std::flush;
     };
 
     auto finish = [&](BrowserAuthStatus status) {
         if (tty)
-            std::cout << "\r\033[2K" << std::flush;
+            std::cout << "\r\033[2K" << kShowCursor << std::flush;
         return status;
     };
 
+    if (tty)
+        std::cout << kHideCursor << std::flush;
     paint_wait();
     while (std::chrono::steady_clock::now() < deadline) {
         if (tty) {
