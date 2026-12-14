@@ -12,6 +12,7 @@
 #include "http/http_server.hpp"
 #include "http/private_listener.hpp"
 #include "http/security.hpp"
+#include "platform/process.hpp"
 #include "remote/model_registry.hpp"
 #include "runtime/configuration/model_picker.hpp"
 #include "runtime/execution/background_events.hpp"
@@ -30,7 +31,6 @@
 #include "util/debug_log.hpp"
 
 #include <chrono>
-#include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -38,10 +38,8 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
-#include <poll.h>
 #include <sstream>
 #include <thread>
-#include <unistd.h>
 
 namespace {
 void request_stop(int) {
@@ -182,12 +180,7 @@ json custom_banner() {
 } // namespace
 
 void stop_on_signals() {
-    struct sigaction action {};
-    action.sa_handler = request_stop;
-    sigemptyset(&action.sa_mask);
-    sigaction(SIGINT, &action, nullptr);
-    sigaction(SIGTERM, &action, nullptr);
-    signal(SIGPIPE, SIG_IGN);
+    nebula::platform::install_stop_signals(request_stop);
 }
 
 int run_server(const CliOptions& cli) {
@@ -269,24 +262,21 @@ int run_private_runtime(const CliOptions& cli, int owner) {
                                            {"warning", ignored_settings_warning()}}
                                           .dump() +
                                       "\n";
-            if (write(owner, ready.data(), ready.size()) != static_cast<ssize_t>(ready.size()))
+            if (!nebula::platform::write_owner_message(owner, ready))
                 g_stop = true;
-            while (!g_stop) {
-                pollfd link{owner, POLLIN, 0};
-                if (poll(&link, 1, -1) <= 0)
-                    continue;
-                char goodbye;
-                if (read(owner, &goodbye, 1) == 1) {
+            if (!g_stop) {
+                const auto event = nebula::platform::wait_for_owner(owner, g_stop);
+                if (event == nebula::platform::OwnerLinkEvent::Goodbye) {
                     g_stop = true;
-                    break;
+                } else if (event == nebula::platform::OwnerLinkEvent::Died) {
+                    // The terminal's process died, and another may already show the
+                    // same chat. End as if this were one process: what is saved
+                    // stays, nothing is written late, and commands stop with us.
+                    std::error_code ignored;
+                    std::filesystem::remove_all(std::filesystem::path(listener->socket_path()).parent_path(), ignored);
+                    nebula::debug::write("runtime.shutdown", {{"status", "owner_died"}});
+                    std::_Exit(1);
                 }
-                // The terminal's process died, and another may already show the
-                // same chat. End as if this were one process: what is saved
-                // stays, nothing is written late, and commands stop with us.
-                std::error_code ignored;
-                std::filesystem::remove_all(std::filesystem::path(listener->socket_path()).parent_path(), ignored);
-                nebula::debug::write("runtime.shutdown", {{"status", "owner_died"}});
-                std::_Exit(1);
             }
             shutdown_runtime(nullptr, threads);
         } catch (...) {
