@@ -1,4 +1,5 @@
 #include "client/https.hpp"
+#include "platform/tls.hpp"
 #include "client/runtime_client.hpp"
 #include <cstdlib>
 #include <curl/curl.h>
@@ -63,6 +64,7 @@ struct HandlePool {
                 auto item = idle.back();
                 idle.pop_back();
                 curl_easy_reset(item.easy);
+                nebula::platform::configure_curl_tls(item.easy);
                 return item;
             }
         }
@@ -71,6 +73,7 @@ struct HandlePool {
             item.destroy();
             throw RuntimeError(0, "Cannot initialize HTTPS");
         }
+        nebula::platform::configure_curl_tls(item.easy);
         return item;
     }
     void release(ReusableHandle item, bool keep) {

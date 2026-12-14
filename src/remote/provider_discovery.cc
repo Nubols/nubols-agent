@@ -1,4 +1,5 @@
 #include "remote/provider_discovery.hpp"
+#include "platform/tls.hpp"
 
 #include "config/config.hpp"
 #include "remote/provider_protocol.hpp"
@@ -150,6 +151,7 @@ std::vector<RuntimeModelInfo> discover_provider_models(const std::string& provid
     }
 
     CURL* curl = curl_easy_init();
+    nebula::platform::configure_curl_tls(curl);
     if (!curl) {
         if (warning)
             *warning = "Unable to initialize provider model discovery.";

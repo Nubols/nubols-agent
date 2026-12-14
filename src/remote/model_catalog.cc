@@ -1,4 +1,5 @@
 #include "remote/model_catalog.hpp"
+#include "platform/tls.hpp"
 #include "remote/model_registry.hpp"
 
 #include "json.hpp"
@@ -307,6 +308,7 @@ OllamaWindow ollama_window(const std::string& model) {
     }
     OllamaWindow window;
     if (CURL* curl = curl_easy_init()) {
+        nebula::platform::configure_curl_tls(curl);
         std::string body;
         const std::string url = base + "/api/show";
         const std::string payload = nlohmann::json{{"model", model}}.dump();

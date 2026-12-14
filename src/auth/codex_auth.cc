@@ -1,4 +1,5 @@
 #include "auth/codex_auth.hpp"
+#include "platform/tls.hpp"
 #include "remote/model_catalog.hpp"
 #include "runtime/configuration/credential_store.hpp"
 #include "runtime/usage/plan_limits.hpp"
@@ -81,6 +82,7 @@ HttpResponse http_post_form(const std::string& url, const std::vector<std::pair<
         resp.body = "curl init failed";
         return resp;
     }
+    nebula::platform::configure_curl_tls(curl);
 
     std::string body = form_encode(fields);
     struct curl_slist* headers = nullptr;
@@ -111,6 +113,7 @@ HttpResponse http_get_json(const std::string& url, const std::string& bearer) {
         resp.body = "curl init failed";
         return resp;
     }
+    nebula::platform::configure_curl_tls(curl);
 
     struct curl_slist* headers = nullptr;
     headers = curl_slist_append(headers, "Accept: application/json");

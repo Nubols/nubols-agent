@@ -1,4 +1,5 @@
 #include "remote/curl_source.hpp"
+#include "platform/tls.hpp"
 #include "remote/stream_parser.hpp"
 #include "remote/stream_transfer.hpp"
 
@@ -30,6 +31,7 @@ public:
         : stop_flag(stop_flag) {
         worker = std::thread([this, url, payload, stop_flag]() {
             CURL* curl = curl_easy_init();
+            nebula::platform::configure_curl_tls(curl);
             if (!curl) {
                 std::lock_guard<std::mutex> lock(mtx);
                 events.push(Event::error_event("curl: failed to initialize request", true));

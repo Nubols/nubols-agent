@@ -1,4 +1,5 @@
 #include "remote/codex_source.hpp"
+#include "platform/tls.hpp"
 #include "auth/codex_auth.hpp"
 #include "config/config.hpp"
 #include "remote/codex_stream_parser.hpp"
@@ -219,6 +220,7 @@ public:
         const auto provider_headers = provider_request_headers(provider, current_run_session_name());
         worker = std::thread([this, url, payload, token, provider_headers, stop_flag, provider] {
             CURL* curl = curl_easy_init();
+            nebula::platform::configure_curl_tls(curl);
             if (!curl) {
                 std::lock_guard lock(mtx);
                 events.push(Event::error_event("curl: failed to initialize request", true));

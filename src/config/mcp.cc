@@ -1,4 +1,5 @@
 #include "config/mcp.hpp"
+#include "platform/tls.hpp"
 #include "config/env.hpp"
 #include "platform/subprocess.hpp"
 #include "platform/terminal.hpp"
@@ -292,6 +293,7 @@ struct MCPHttpSession : MCPSession {
         });
         auto post = [&](const std::string& token, long& status, std::string& challenge) {
             CURL* curl = curl_easy_init();
+            nebula::platform::configure_curl_tls(curl);
             if (!curl)
                 return std::string{};
             std::string response;

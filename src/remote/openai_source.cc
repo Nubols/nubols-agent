@@ -1,4 +1,5 @@
 #include "remote/openai_source.hpp"
+#include "platform/tls.hpp"
 #include "config/config.hpp"
 #include "remote/event_source.hpp"
 #include "remote/provider_error.hpp"
@@ -409,6 +410,7 @@ public:
         const auto provider_headers = provider_request_headers(provider, current_run_session_name());
         worker = std::thread([this, url, payload, api_key, stop_flag, provider_headers]() {
             CURL* curl = curl_easy_init();
+            nebula::platform::configure_curl_tls(curl);
             if (!curl) {
                 std::lock_guard lock(mtx);
                 events.push(Event::error_event("curl: failed to initialize request", true));

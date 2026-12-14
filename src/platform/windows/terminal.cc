@@ -57,7 +57,7 @@ void translate_key_event(const KEY_EVENT_RECORD& key) {
         return;
     }
 
-    // Printable / VT / control character directly provided by Windows Console or VT input mode.
+    // Printable / control character directly provided by ReadConsoleInputW.
     if (wch != 0) {
         if (wch >= 0xD800 && wch <= 0xDBFF) {
             g_high_surrogate = wch;
@@ -72,14 +72,20 @@ void translate_key_event(const KEY_EVENT_RECORD& key) {
             g_high_surrogate = 0;
         }
         const WORD repeat = key.wRepeatCount > 0 ? key.wRepeatCount : 1;
-        for (WORD r = 0; r < repeat; ++r)
+        for (WORD r = 0; r < repeat; ++r) {
+            if (alt && !ctrl && cp < 0x80)
+                g_input_buf.push_back('\x1b');
             append_utf8(g_input_buf, cp);
+        }
         return;
     }
 
-    // Fallback translation for non-character virtual keys when the host does not emit VT input.
+    // Virtual-key translation for navigation and control keys (arrows, Home/End, Esc, Ctrl+key).
     const char* seq = nullptr;
     switch (vk) {
+    case VK_ESCAPE:
+        seq = "\x1b";
+        break;
     case VK_UP:
         seq = ctrl ? "\x1b[1;5A" : "\x1b[A";
         break;
@@ -147,11 +153,9 @@ bool pump_console_events_locked(HANDLE h) {
 }
 
 bool set_raw_console_mode(HANDLE in) {
-    // Explicitly clear echo/line/processed input and enable VT + window resize events.
-    const DWORD vt_raw = ENABLE_EXTENDED_FLAGS | ENABLE_WINDOW_INPUT | ENABLE_VIRTUAL_TERMINAL_INPUT;
-    if (SetConsoleMode(in, vt_raw))
-        return true;
-    // Fallback for older console hosts without ENABLE_VIRTUAL_TERMINAL_INPUT.
+    // Do not set ENABLE_VIRTUAL_TERMINAL_INPUT with ReadConsoleInputW: Windows
+    // conhost only translates VT sequences for ReadFile/ReadConsole, whereas
+    // ReadConsoleInputW delivers clean KEY_EVENT_RECORDs with UnicodeChar + VK codes.
     return SetConsoleMode(in, ENABLE_EXTENDED_FLAGS | ENABLE_WINDOW_INPUT) != 0;
 }
 
