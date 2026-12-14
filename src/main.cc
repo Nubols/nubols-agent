@@ -5,6 +5,7 @@
 #include "cli/options.hpp"
 #include "cli/runtime_host.hpp"
 #include "cli/update.hpp"
+#include "platform/terminal.hpp"
 #include "runtime/execution/command_owner.hpp"
 #include "runtime/runtime_info.hpp"
 #include "util/allocator.hpp"
@@ -12,12 +13,23 @@
 #include <exception>
 #include <iostream>
 #include <string>
-#include <unistd.h>
+#include <vector>
 
 static int run_cli(int argc, char** argv) {
     const int owner_entry = command_owner_entry(argc, argv);
     if (owner_entry >= 0)
         return owner_entry;
+    if (argc >= 2 && std::string(argv[1]) == "--internal-private-runtime") {
+        std::vector<char*> shifted;
+        shifted.reserve(static_cast<std::size_t>(argc));
+        shifted.push_back(argv[0]);
+        for (int i = 2; i < argc; ++i)
+            shifted.push_back(argv[i]);
+        nebula::configure_allocator();
+        const CliOptions cli = parse_cli_options(static_cast<int>(shifted.size()), shifted.data());
+        return run_private_runtime(cli, -1);
+    }
+    nebula::platform::enable_virtual_terminal();
     if (argc >= 2 && std::string(argv[1]) == "update")
         return run_update(argc, argv);
     nebula::configure_allocator();
@@ -57,7 +69,7 @@ static int run_cli(int argc, char** argv) {
     if (cli.configurer && cli.agent_name.empty())
         cli.agent_name = "configurer";
 
-    if (!cli.server_mode && !cli.batch_mode && !isatty(STDIN_FILENO)) {
+    if (!cli.server_mode && !cli.batch_mode && !nebula::platform::is_stdin_tty()) {
         std::cerr << "nubols: the TUI requires a terminal; use --serve to start the HTTP runtime or --batch to run a task\n";
         return 2;
     }

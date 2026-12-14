@@ -3,15 +3,16 @@
 #include "cli/options.hpp"
 #include "client/runtime_client.hpp"
 
+#include <memory>
 #include <optional>
 #include <string>
-#include <sys/types.h>
 
 // The runtime a terminal starts for itself, in a process of its own. If
 // either process dies the other one notices and ends cleanly.
 class PrivateRuntime {
 public:
-    // Forks: call it before this process has threads.
+    // On POSIX, forks (call before this process has threads); on Windows,
+    // spawns a child `nubols --internal-private-runtime` subprocess.
     explicit PrivateRuntime(const CliOptions& cli);
     // Tells it to stop, saving what was running, and waits for it.
     ~PrivateRuntime();
@@ -27,7 +28,6 @@ public:
     std::optional<Ready> wait_until_ready();
 
 private:
-    pid_t child_ = -1;
-    int link_ = -1;
-    std::string directory_; // of its socket, left behind if it crashes
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
 };

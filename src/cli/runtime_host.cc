@@ -257,6 +257,8 @@ int run_private_runtime(const CliOptions& cli, int owner) {
             nebula::runtime::set_ready(true);
             nebula::debug::write("runtime.ready", {{"mode", "tui"}, {"http_enabled", false}, {"port", nullptr}});
             const std::string ready = json{{"socket", listener->socket_path()},
+                                           {"host", listener->host()},
+                                           {"port", listener->port()},
                                            {"token", listener->token()},
                                            {"workspace", nebula::runtime::workspace_root().string()},
                                            {"warning", ignored_settings_warning()}}
@@ -272,8 +274,10 @@ int run_private_runtime(const CliOptions& cli, int owner) {
                     // The terminal's process died, and another may already show the
                     // same chat. End as if this were one process: what is saved
                     // stays, nothing is written late, and commands stop with us.
-                    std::error_code ignored;
-                    std::filesystem::remove_all(std::filesystem::path(listener->socket_path()).parent_path(), ignored);
+                    if (!listener->socket_path().empty()) {
+                        std::error_code ignored;
+                        std::filesystem::remove_all(std::filesystem::path(listener->socket_path()).parent_path(), ignored);
+                    }
                     nebula::debug::write("runtime.shutdown", {{"status", "owner_died"}});
                     std::_Exit(1);
                 }

@@ -76,4 +76,11 @@ bool stat_file_stamp(const std::string& path, FileStamp& out);
 enum class RegularReadResult { Ok, Missing, Invalid, Io };
 RegularReadResult read_regular_file(const std::filesystem::path& path, std::size_t max_bytes, std::string& out);
 
+// Create a private owner-only directory for a Unix domain socket (POSIX).
+// Returns false on platforms without Unix-socket IPC (Windows uses loopback TCP).
+bool create_private_socket_dir(std::string& dir_out);
+
+// AF_UNIX on POSIX, 0 on platforms where Unix-socket HTTP listeners are unused.
+int unix_socket_address_family();
+
 } // namespace nebula::platform

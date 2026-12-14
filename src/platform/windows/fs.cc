@@ -279,4 +279,12 @@ RegularReadResult read_regular_file(const fs::path& path, std::size_t max_bytes,
     return RegularReadResult::Ok;
 }
 
+bool create_private_socket_dir(std::string& /*dir_out*/) {
+    return false;
+}
+
+int unix_socket_address_family() {
+    return 0;
+}
+
 } // namespace nebula::platform
