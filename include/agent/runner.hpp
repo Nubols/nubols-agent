@@ -33,6 +33,9 @@ struct TurnRequest {
     bool update_context_usage = true;
     bool use_compaction = true;
     std::function<void()> on_compaction_start;
+    // After an automatic compaction that started: true when it compacted
+    // (the transcript then has its marker), false when it stopped or failed.
+    std::function<void(bool compacted)> on_compaction_end;
     // Negative values inherit config; zero disables the corresponding budget.
     int max_requests = -1;
     int max_seconds = -1;

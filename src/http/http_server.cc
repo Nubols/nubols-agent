@@ -169,7 +169,10 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     });
     svr.Get("/runtime/capabilities", [](const httplib::Request&, httplib::Response& res) {
         set_cors(res);
-        res.set_content(nebula::runtime::capabilities_json().dump(), "application/json");
+        json capabilities = nebula::runtime::capabilities_json();
+        // The folder new chats start in, for hosts that pass no metadata.
+        capabilities["workspace_root"] = nebula_workspace_root();
+        res.set_content(capabilities.dump(), "application/json");
     });
     svr.Get("/diagnostics/resources", [](const httplib::Request&, httplib::Response& res) {
         set_cors(res);

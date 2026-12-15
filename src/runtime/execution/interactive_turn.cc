@@ -154,6 +154,12 @@ InteractiveTurn start_interactive_turn(const std::string& chat, const json& mess
                     request.on_compaction_start = [channel] {
                         channel->push({{"type", "compaction_start"}});
                     };
+                    request.on_compaction_end = [channel](bool compacted) {
+                        if (compacted)
+                            channel->push({{"type", "compaction"}, {"content", "Context compacted"}});
+                        else
+                            channel->push({{"type", "compaction_end"}});
+                    };
                     try {
                         outcome = run->execute(std::move(request));
                         run->save(messages);

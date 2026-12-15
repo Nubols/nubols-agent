@@ -91,7 +91,10 @@ with tempfile.TemporaryDirectory(prefix='nubols-frontend-') as directory:
                     break
             except OSError:
                 time.sleep(.05)
-        assert call('GET', '/runtime/capabilities')[1]['features']['terminal_frontend'] is True
+        capabilities = call('GET', '/runtime/capabilities')[1]
+        assert capabilities['features']['terminal_frontend'] is True
+        # A host that passes no metadata (the desktop) still learns the folder new chats start in.
+        assert os.path.realpath(capabilities['workspace_root']) == os.path.realpath(directory)
         for method, path in (('GET', '/frontend/events'), ('GET', '/frontend/recall'), ('POST', '/frontend/chats/x/turns'),
                              ('PUT', '/frontend/focus')):
             assert call(method, path, None if method == 'GET' else {}, token='wrong')[0] == 401, path
