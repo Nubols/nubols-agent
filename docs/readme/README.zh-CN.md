@@ -117,7 +117,7 @@ irm https://nubols.com/install.ps1 | iex
 在 Ubuntu/Debian 上：
 
 ```sh
-sudo apt-get install -y build-essential make libcurl4-openssl-dev libssl-dev git ca-certificates
+sudo apt-get install -y build-essential make libcurl4-openssl-dev libssl-dev zlib1g-dev git ca-certificates
 make -j2 nubols
 ./nubols
 ```

@@ -119,7 +119,7 @@ Consulta la [guía de instalación](../installation.md) para ver los requisitos 
 En Ubuntu/Debian:
 
 ```sh
-sudo apt-get install -y build-essential make libcurl4-openssl-dev libssl-dev git ca-certificates
+sudo apt-get install -y build-essential make libcurl4-openssl-dev libssl-dev zlib1g-dev git ca-certificates
 make -j2 nubols
 ./nubols
 ```
