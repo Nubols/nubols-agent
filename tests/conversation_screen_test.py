@@ -75,7 +75,9 @@ for enabled in ([False,True]*3 if profile else [True]):
                 lines=[''.join(row).rstrip() for row in screen.rows[:24]]
                 assert lines[20:24] == ['> /config', '', '~ · Mock · Medium', '>'], ('one blank row before the prompt header',lines)
                 begin=len(output);send('draft\x1b\rsecond');wait(lambda:b'draft\r\r\nsecond' in output[begin:] or b'second' in output[begin:])
-                fcntl.ioctl(master,termios.TIOCSWINSZ,struct.pack('HHHH',12,50,0,0));wait(lambda:b'\x1b[12;' in output[begin:]);send(b'\x15')
+                fcntl.ioctl(master,termios.TIOCSWINSZ,struct.pack('HHHH',12,50,0,0));wait(lambda:b'\x1b[12;' in output[begin:])
+                # Ctrl-U deletes one line, then the newline before it: three clear 'draft\nsecond'.
+                send(b'\x15\x15\x15')
                 fcntl.ioctl(master,termios.TIOCSWINSZ,struct.pack('HHHH',24,100,0,0))
                 previous_enters=output.count(b'\x1b[?1049h')
                 send('!printf SHELL_MODE_OK\r');wait(lambda:output.count(b'\x1b[?1049h')>previous_enters)

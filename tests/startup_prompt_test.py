@@ -59,7 +59,8 @@ with tempfile.TemporaryDirectory(prefix='nubols-startup-') as directory:
                 {'event': 'file', 'path': changed, 'prompt': 'Missing file'}]}))
             wait(lambda: changed.encode() in output[begin:])
             wait(lambda: b'draft\nsecond' in output[output.rfind(changed.encode()):].replace(b'\r', b''))
-            os.write(master, b'\x15')
+            # Ctrl-U deletes one line, then the newline before it: three clear 'draft\nsecond'.
+            os.write(master, b'\x15\x15\x15')
 
             # Recover the real size and check that the first input is preserved.
             fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 100, 0, 0))
