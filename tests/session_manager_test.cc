@@ -509,6 +509,9 @@ int main() {
         thread.join();
     require(stable_copy.chat_name == "alpha" && stable_copy.provider == "openai", "session snapshots survive concurrent map growth");
 
+    // The bulk chats above pushed idle "alpha" out of memory (at most
+    // kMaxIdleSessions stay loaded); opening it again loads it back.
+    sessions.get_or_create("alpha");
     sessions.rename("alpha", "renamed");
     require(!sessions.get("alpha"), "rename removes the old live-session key");
     auto renamed = sessions.get("renamed");

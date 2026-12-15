@@ -98,8 +98,11 @@ class Screen:
             self.resize(width, height)
             self.main = (self.rows, self.soft, self.row, self.col)
             self.rows, self.soft, self.row, self.col = alternate
-            self.rows = [row[:width] + [' '] * max(0, width - len(row)) for row in self.rows]
-            self.col = min(self.col, width - 1)
+            # Like a real terminal, the alternate screen keeps only the rows that
+            # still fit; nothing below its new height survives a shrink.
+            self.rows = [row[:width] + [' '] * max(0, width - len(row)) for row in self.rows[:height]]
+            self.soft = self.soft[:height]
+            self.row, self.col = min(self.row, height - 1), min(self.col, width - 1)
             return
         self.ensure()
         old_rows, old_soft, old_width = self.rows, self.soft, self.width

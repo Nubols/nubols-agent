@@ -146,7 +146,8 @@ try:
             send('/chats viewer-child\r')
             wait(lambda: b'Ctrl+Q scope' in output[mark:])
             send(b'\x1b[B\r')
-            wait(lambda: b'1. ' in output[mark:])
+            # The approval picker focuses with its numbered options ("1 Yes").
+            wait(lambda: re.search(rb'1 (?:\x1b\[[0-9;]*m)*Yes', output[mark:]))
             send('\r')
             see('CHILD_STREAMING')
             send('child steer\r')
