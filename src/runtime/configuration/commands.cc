@@ -462,16 +462,39 @@ static std::optional<CommandOutcome> dispatch(const std::string& chat, const std
             }
             field("Directory", {change.resolved});
         }
+    } else if (name == "security" && args.empty()) {
+        // Without a mode: the current one and the choices, as the TUI picker shows them.
+        const std::string current = explain_session(chat).security_mode;
+        field("Security", {current});
+        result.data = {{"current", current},
+                       {"usage", "/security default|sandbox|full"},
+                       {"choices",
+                        json::array({{{"value", "default"}, {"label", "Default"}, {"description", "Agent permissions, unrestricted filesystem"}},
+                                     {{"value", "sandbox"}, {"label", "Sandbox"}, {"description", "Agent permissions, writes limited to the workspace"}},
+                                     {{"value", "full"}, {"label", "Full access"}, {"description", "No approvals, unrestricted filesystem"}}})}};
     } else if (name == "security") {
         const auto applied = configure_session(chat, {{"security_mode", args}});
         if (applied.contains("error"))
-            text(applied["error"].get<std::string>() + "\nUsage: /security default|sandbox|full\n");
+            text("Unknown security mode: " + args + "\nUsage: /security default|sandbox|full\n");
         else
             field("Security", {security_mode_name(*parse_security_mode(args))});
+    } else if (name == "effort" && args.empty()) {
+        const auto explanation = explain_session(chat);
+        const std::string current = explanation.reasoning_effort.value;
+        field("Effort", {current.empty() ? "(none)" : current});
+        result.data = {{"current", current},
+                       {"usage", "/effort low|medium|high|xhigh|max|default"},
+                       {"choices", json::array({
+                                       {{"value", "low"}, {"label", "Low"}, {"description", "Fastest replies with minimal thinking, for quick edits and simple questions"}},
+                                       {{"value", "medium"}, {"label", "Medium"}, {"description", "Balanced speed and reasoning for most tasks"}},
+                                       {{"value", "high"}, {"label", "High"}, {"description", "Deeper reasoning for complex refactors and debugging"}},
+                                       {{"value", "xhigh"}, {"label", "XHigh"}, {"description", "Extended reasoning for hard, multi-file problems"}},
+                                       {{"value", "max"}, {"label", "Max"}, {"description", "The largest reasoning budget, for the toughest investigations"}},
+                                   })}};
     } else if (name == "effort") {
         const auto applied = configure_session(chat, {{"reasoning_effort", args}});
         if (applied.contains("error"))
-            text(applied["error"].get<std::string>() + "\nUsage: /effort none|minimal|low|medium|high|xhigh|max|default\n");
+            text("Unknown effort: " + args + "\nUsage: /effort none|minimal|low|medium|high|xhigh|max|default\n");
         else if (args != "default")
             field("Effort", {args});
     } else if (name == "agent" || name == "agents") {
@@ -505,7 +528,7 @@ static std::optional<CommandOutcome> dispatch(const std::string& chat, const std
             }
         }
     } else if (name == "fork")
-        text("Use the Fork action under the assistant reply in HTTP clients. The TUI supports /fork at the latest reply.\n");
+        text("Use Fork under a reply to continue from it in a new chat.\n");
     else
         text("Unknown command: /" + name + "  (try /help)\n");
     return result;
