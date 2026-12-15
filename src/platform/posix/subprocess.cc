@@ -316,10 +316,26 @@ CommandOutput run_command_capture(const SubprocessOptions& base_options, const s
         }
     }
 
+    // A separate stderr pipe is drained too: unread, it loses the output and a
+    // command that fills it blocks forever. The size limit covers both streams.
+    bool stdout_open = true;
+    bool stderr_open = options.stderr_pipe && !options.merge_stderr_to_stdout && !options.stderr_null;
+    const auto keep = [&](std::string& into, const char* data, int n) {
+        const std::size_t used = out.stdout_data.size() + out.stderr_data.size();
+        if (max_output_bytes > 0 && used + static_cast<std::size_t>(n) > max_output_bytes) {
+            // Keeps output up to exactly the limit.
+            into.append(data, max_output_bytes - used);
+            out.truncated = true;
+            proc->terminate(0);
+            return false;
+        }
+        into.append(data, static_cast<std::size_t>(n));
+        return true;
+    };
     const bool has_deadline = timeout_ms >= 0;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(has_deadline ? timeout_ms : 0);
     char buf[8192];
-    while (true) {
+    while (stdout_open || stderr_open) {
         if (cancelled && cancelled()) {
             out.cancelled = true;
             proc->terminate(0);
@@ -336,19 +352,34 @@ CommandOutput run_command_capture(const SubprocessOptions& base_options, const s
             if (left < slice_ms)
                 slice_ms = static_cast<int>(left);
         }
-        const int n = proc->read_stdout(buf, sizeof(buf), slice_ms);
-        if (n > 0) {
-            if (max_output_bytes > 0 && out.stdout_data.size() + static_cast<std::size_t>(n) > max_output_bytes) {
-                out.truncated = true;
-                proc->terminate(0);
+        // Waits on stdout while it is open; stderr is emptied without waiting.
+        if (stdout_open) {
+            const int n = proc->read_stdout(buf, sizeof(buf), slice_ms);
+            if (n > 0) {
+                if (!keep(out.stdout_data, buf, n))
+                    break;
+                if (on_stdout)
+                    on_stdout(buf, static_cast<std::size_t>(n));
+            } else if (n < 0) {
+                stdout_open = false;
+            }
+        }
+        bool stopped = false;
+        while (stderr_open) {
+            const int n = proc->read_stderr(buf, sizeof(buf), stdout_open ? 0 : slice_ms);
+            if (n < 0)
+                stderr_open = false;
+            if (n <= 0)
+                break;
+            if (!keep(out.stderr_data, buf, n)) {
+                stopped = true;
                 break;
             }
-            out.stdout_data.append(buf, static_cast<std::size_t>(n));
-            if (on_stdout)
-                on_stdout(buf, static_cast<std::size_t>(n));
-        } else if (n < 0) {
-            break;
+            if (!stdout_open)
+                break;
         }
+        if (stopped)
+            break;
     }
 
     if (stdin_writer.joinable())
