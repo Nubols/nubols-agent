@@ -1142,10 +1142,10 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
         }
         char next;
         if (const int got = linenoiseReadInput(&next, 1); got != 1) {
-            if (got < 0 && (errno == EINTR || errno == EAGAIN))
+            // An empty read can just mean nothing arrived; only a terminal
+            // that hung up (a closed window) stops the turn, as it always did.
+            if (!nebula::platform::stdin_hung_up())
                 continue;
-            // The terminal is gone (a closed window reports readable, then
-            // fails every read): stop the turn as a hangup always did.
             if (finished_result)
                 break;
             request_cancel();

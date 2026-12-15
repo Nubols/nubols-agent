@@ -62,6 +62,10 @@ private:
 // Returns 1 if input is ready, 0 on timeout, -1 on EOF/hangup/error.
 int wait_stdin_readable(int timeout_ms);
 
+// True once the terminal or pipe behind stdin is gone (a closed window).
+// An empty read alone does not mean this: raw terminals return no bytes too.
+bool stdin_hung_up();
+
 // Read up to `max_bytes` from stdin within `timeout_ms` (< 0 waits indefinitely).
 // Returns > 0 bytes read, 0 on timeout, -1 on EOF or error.
 int read_stdin_timeout(char* buf, std::size_t max_bytes, int timeout_ms);

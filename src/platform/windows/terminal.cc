@@ -380,6 +380,21 @@ int wait_stdin_readable(int timeout_ms) {
     return wait_handle_readable(GetStdHandle(STD_INPUT_HANDLE), timeout_ms);
 }
 
+bool stdin_hung_up() {
+    const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    if (input == INVALID_HANDLE_VALUE || input == nullptr)
+        return true;
+    DWORD count = 0;
+    switch (GetFileType(input)) {
+    case FILE_TYPE_CHAR:
+        return !GetNumberOfConsoleInputEvents(input, &count);
+    case FILE_TYPE_PIPE:
+        return !PeekNamedPipe(input, nullptr, 0, nullptr, &count, nullptr);
+    default:
+        return false;
+    }
+}
+
 int read_stdin_timeout(char* buf, std::size_t max_bytes, int timeout_ms) {
     return read_handle_bytes(GetStdHandle(STD_INPUT_HANDLE), buf, max_bytes, timeout_ms);
 }

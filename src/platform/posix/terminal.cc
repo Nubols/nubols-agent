@@ -111,6 +111,11 @@ int wait_stdin_readable(int timeout_ms) {
     return 0;
 }
 
+bool stdin_hung_up() {
+    pollfd p{STDIN_FILENO, POLLIN, 0};
+    return poll(&p, 1, 0) > 0 && (p.revents & (POLLHUP | POLLERR | POLLNVAL));
+}
+
 int read_stdin_timeout(char* buf, std::size_t max_bytes, int timeout_ms) {
     if (!buf || max_bytes == 0)
         return 0;
