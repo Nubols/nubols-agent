@@ -242,8 +242,8 @@ sse_encoder_test: $(OBJ_DIR)/tests/sse_encoder_test.o $(OBJ_DIR)/util/tool_displ
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/sse_encoder_test $^ -lpthread
 	./$(OBJ_DIR)/sse_encoder_test
 
-http_admission_test: $(OBJ_DIR)/tests/http_admission_test.o $(OBJ_DIR)/util/debug_log.o $(PLATFORM_OBJS)
-	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/http_admission_test $^ -lpthread
+http_admission_test: $(OBJ_DIR)/tests/http_admission_test.o $(OBJ_DIR)/httplib.o $(OBJ_DIR)/util/debug_log.o $(PLATFORM_OBJS)
+	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/http_admission_test $^ $(LIBS)
 	./$(OBJ_DIR)/http_admission_test
 
 .PHONY: json_io_test
