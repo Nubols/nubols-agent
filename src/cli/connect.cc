@@ -284,7 +284,7 @@ struct Terminal {
         for (;;) {
             std::vector<tui::LiveSelectRow> rows;
             std::vector<std::string> actions;
-            auto add = [&](std::string action, std::string title, std::string desc) {
+            auto add = [&](std::string action, std::string title, const std::string& desc) {
                 tui::LiveSelectRow row;
                 row.title = std::move(title);
                 row.suffix = std::string(26 > row.title.size() ? 26 - row.title.size() : 2, ' ') + desc;
