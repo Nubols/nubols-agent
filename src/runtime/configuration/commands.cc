@@ -347,7 +347,7 @@ static std::optional<CommandOutcome> dispatch(const std::string& chat, const std
             bool valid = bool(settings >> value);
             if (valid && (setting == "auto-compact" || setting == "hooks" || setting == "token-budget" ||
                           setting == "scroll-chat-on-turn-end" || setting == "conversation-screen" || setting == "hide-thinking" ||
-                          setting == "subagents")) {
+                          setting == "subagents" || setting == "send-message")) {
                 valid = value == "on" || value == "off";
                 if (valid && setting == "auto-compact")
                     compact = value == "on";
@@ -357,6 +357,7 @@ static std::optional<CommandOutcome> dispatch(const std::string& chat, const std
                     numeric[setting == "token-budget"          ? "token_budget_enabled"
                             : setting == "hide-thinking"       ? "hide_thinking"
                             : setting == "subagents"           ? "subagents"
+                            : setting == "send-message"        ? "send_message"
                             : setting == "conversation-screen" ? "conversation_screen"
                                                                : "scroll_chat_on_turn_end"] = value == "on";
             } else if (valid && setting == "security") {
@@ -375,7 +376,7 @@ static std::optional<CommandOutcome> dispatch(const std::string& chat, const std
                 valid = false;
             if (!valid) {
                 text("Usage: /config [auto-compact on|off] [hooks on|off] [token-budget on|off] [scroll-chat-on-turn-end on|off] "
-                     "[conversation-screen on|off] [hide-thinking on|off] [subagents on|off] [security default|sandbox|full] "
+                     "[conversation-screen on|off] [hide-thinking on|off] [subagents on|off] [send-message on|off] [security default|sandbox|full] "
                      "[budget-tokens "
                      "50000..5000000] [compact-tokens >=100000]\n");
                 return result;

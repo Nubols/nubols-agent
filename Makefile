@@ -182,7 +182,8 @@ TOOL_SRCS = \
     $(SRC_DIR)/tools/update_subagent.cc \
     $(SRC_DIR)/tools/list_subagents.cc \
     $(SRC_DIR)/tools/control_subagent.cc \
-    $(SRC_DIR)/tools/create_subagent.cc
+    $(SRC_DIR)/tools/create_subagent.cc \
+    $(SRC_DIR)/tools/send_message.cc
 
 TUI_RUNTIME_SRCS = \
     $(SRC_DIR)/tui/display_lock.cc \

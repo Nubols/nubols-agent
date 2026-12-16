@@ -128,10 +128,20 @@ static nlohmann::json handle_edit_file_impl(const nlohmann::json& args, const To
     // the exact snapshot under its lock. Other edits hold a lock across the
     // whole read/match/replace operation so disjoint edits preserve each other.
     const bool configuration_file = nebula::runtime::is_configuration_file(path.string());
+    if (args.contains("old_text") && !args["old_text"].is_string())
+        return {{"error", "old_text must be a string when provided"}};
+    const bool replacing =
+        args.contains("old_text") && args["old_text"].is_string() && !args["old_text"].get_ref<const std::string&>().empty();
+    const bool parent_missing = path.has_parent_path() && !fs::exists(path.parent_path());
+    // Replacing text needs the file itself: say that, not that its folder is
+    // missing too (the path is usually wrong, not the folder).
+    if (replacing && parent_missing)
+        return {{"error", "file does not exist: " + raw_path}};
     std::unique_ptr<nebula::persistence::FileLock> transaction;
     if (!configuration_file) {
-        if (path.has_parent_path() && !fs::exists(path.parent_path()) && !args.value("create_parent_dirs", false))
-            return {{"error", "parent directory does not exist"}};
+        if (parent_missing && !args.value("create_parent_dirs", false))
+            return {{"error", "parent directory does not exist: " + path.parent_path().string() +
+                                  " (pass create_parent_dirs to create it)"}};
         // Configuration files use the service's shared lock identity.
         transaction = std::make_unique<nebula::persistence::FileLock>(edit_lock_target(path));
     }
@@ -142,19 +152,17 @@ static nlohmann::json handle_edit_file_impl(const nlohmann::json& args, const To
         if (!link_error && links > 1)
             return {{"error", "sandbox refuses to edit files with hard links"}};
     }
-    if (args.contains("old_text") && !args["old_text"].is_string())
-        return {{"error", "old_text must be a string when provided"}};
-    const bool has_old_text =
-        args.contains("old_text") && args["old_text"].is_string() && !args["old_text"].get_ref<const std::string&>().empty();
+    const bool has_old_text = replacing;
 
     if (!exists) {
         if (has_old_text)
-            return {{"error", "cannot replace text in a file that does not exist"}};
+            return {{"error", "file does not exist: " + raw_path}};
         if (new_text.size() > MAX_EDIT_FILE_BYTES)
             return {{"error", "new file exceeds edit limit"}};
         if (path.has_parent_path() && !fs::exists(path.parent_path())) {
             if (!args.value("create_parent_dirs", false))
-                return {{"error", "parent directory does not exist"}};
+                return {{"error", "parent directory does not exist: " + path.parent_path().string() +
+                                      " (pass create_parent_dirs to create it)"}};
             std::error_code ec;
             fs::create_directories(path.parent_path(), ec);
             if (ec)

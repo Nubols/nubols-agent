@@ -1567,7 +1567,7 @@ void register_builtin_commands() {
                           const auto compact_value =
                               std::max(100000LL, settings.value("auto_compact_tokens", 250000LL) / 10000 * 10000);
                           const auto budget_value = std::clamp(settings.value("token_budget_tokens", 1000000LL), 50000LL, 5000000LL);
-                          std::vector<tui::SettingRow> original(8);
+                          std::vector<tui::SettingRow> original(9);
                           original[0].label = "Auto-compact";
                           original[0].enabled = settings.value("auto_compact", true);
                           original[0].numeric = true;
@@ -1595,6 +1595,8 @@ void register_builtin_commands() {
                           original[6].enabled = settings.value("hide_thinking", false);
                           original[7].label = "Subagents";
                           original[7].enabled = settings.value("subagents", false);
+                          original[8].label = "Send messages";
+                          original[8].enabled = settings.value("send_message", false);
                           auto config_footer = [](const std::vector<tui::SettingRow>& current, int idx) -> std::string {
                               switch (idx) {
                               case 0:
@@ -1632,6 +1634,10 @@ void register_builtin_commands() {
                                   return current[7].enabled
                                              ? "Lets the agent delegate independent tasks to parallel subagents."
                                              : "Off. The agent handles all work in the main conversation without subagents.";
+                              case 8:
+                                  return current[8].enabled
+                                             ? "Lets the agent send messages to other sessions, which can reply the same way."
+                                             : "Off. Sessions cannot message each other.";
                               default:
                                   return {};
                               }
@@ -1655,6 +1661,8 @@ void register_builtin_commands() {
                               command += std::string(" hide-thinking ") + (selected[6].enabled ? "on" : "off");
                           if (selected[7].enabled != original[7].enabled)
                               command += std::string(" subagents ") + (selected[7].enabled ? "on" : "off");
+                          if (selected[8].enabled != original[8].enabled)
+                              command += std::string(" send-message ") + (selected[8].enabled ? "on" : "off");
                           if (selected[0].value != original[0].value)
                               command += " compact-tokens " + std::to_string(selected[0].value);
                           if (selected[2].value != original[2].value)

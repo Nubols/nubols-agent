@@ -58,6 +58,18 @@ int main() {
     for (const auto& entry : fs::directory_iterator(temp.path))
         require(entry.path() == source, "edit_file leaves no lock sidecars beside edited files");
 
+    // A missing file is reported as missing, even when its folder is missing too.
+    const fs::path nowhere = temp.path / "no-such-dir" / "file.txt";
+    json missing_file = handle_edit_file({{"path", (temp.path / "absent.txt").string()}, {"old_text", "x"}, {"new_text", "y"}});
+    require(missing_file.value("error", "").rfind("file does not exist: ", 0) == 0, "edit_file reports a missing file: " + missing_file.dump());
+    json missing_both = handle_edit_file({{"path", nowhere.string()}, {"old_text", "x"}, {"new_text", "y"}});
+    require(missing_both.value("error", "").rfind("file does not exist: ", 0) == 0,
+            "a replacement in a missing folder reports the file, not the folder: " + missing_both.dump());
+    json new_in_missing = handle_edit_file({{"path", nowhere.string()}, {"new_text", "y"}});
+    require(new_in_missing.value("error", "").rfind("parent directory does not exist: ", 0) == 0,
+            "creating a file in a missing folder reports the folder: " + new_in_missing.dump());
+    require(!fs::exists(nowhere.parent_path()), "a failed edit creates no folder");
+
     json read = handle_read_file({{"path", source.string()}, {"line_start", 2}, {"line_count", 1}});
     require(read.value("content", "") == "BETA\n", "read_file returns requested line range");
     require(read.value("total_lines", 0) == 3, "read_file reports total lines");

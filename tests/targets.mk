@@ -660,3 +660,8 @@ test: https_connect_test
 antigravity_acp_test: nubols
 	python3 tests/antigravity_acp_test.py ./nubols
 test: antigravity_acp_test
+
+.PHONY: send_message_test
+test: send_message_test
+send_message_test: nubols
+	python3 tests/send_message_test.py ./nubols

@@ -18,6 +18,8 @@ void register_update_subagent_tool();
 void register_list_subagents_tool();
 void register_control_subagent_tool();
 void register_create_subagent_tool();
+void register_send_message_tool();
+void register_list_sessions_tool();
 void register_workspace_changes_tool();
 
 void register_builtin_tools() {
@@ -36,6 +38,8 @@ void register_builtin_tools() {
     register_list_subagents_tool();
     register_control_subagent_tool();
     register_update_subagent_tool();
+    register_send_message_tool();
+    register_list_sessions_tool();
     register_set_agent_tool();
     register_configuration_tools();
 }
