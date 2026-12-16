@@ -119,7 +119,10 @@ void save_cloud_session(const CloudSession& session) {
                            .dump() +
                        "\n";
     (void)nebula::platform::atomic_write_file(
-        path.string(), [&bytes](const std::function<bool(const char*, std::size_t)>& sink) { return sink(bytes.data(), bytes.size()); },
+        path.string(),
+        [&bytes](const std::function<bool(const char*, std::size_t)>& sink) {
+            return sink(bytes.data(), bytes.size());
+        },
         0600);
 }
 

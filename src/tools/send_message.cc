@@ -58,8 +58,7 @@ Resolved resolve_session(const std::string& wanted) {
         const std::string title = visible_title(chat);
         if (comparable(chat) == key || comparable(title) == key || comparable(display_chat_title(chat)) == key)
             matches.push_back(chat);
-        else if (!key.empty() && (comparable(chat).find(key) != std::string::npos ||
-                                  comparable(title).find(key) != std::string::npos))
+        else if (!key.empty() && (comparable(chat).find(key) != std::string::npos || comparable(title).find(key) != std::string::npos))
             related.push_back(chat);
     }
     if (matches.size() == 1)
@@ -95,42 +94,40 @@ json run(const json& args, const ToolContext& context) {
     static std::atomic<unsigned long long> serial{0};
     const std::string key = "message:" + from + "#" + std::to_string(message_timestamp_ms()) + "-" + std::to_string(++serial);
     const std::string sender = visible_title(from);
-    std::string content = "Message from session \"" + sender + "\"\n" + message + "\n\n" +
-                          "Sent by session \"" + from + "\". If you have the send_message tool, you can reply with it to that session.";
-    post_session_notice(target.chat, {{"role", "event"},
-                                      {"event", "message"},
-                                      {"source", key},
-                                      {"from", from},
-                                      {"ok", true},
-                                      {"content", std::move(content)}});
+    std::string content = "Message from session \"" + sender + "\"\n" + message + "\n\n" + "Sent by session \"" + from +
+                          "\". If you have the send_message tool, you can reply with it to that session.";
+    post_session_notice(
+        target.chat,
+        {{"role", "event"}, {"event", "message"}, {"source", key}, {"from", from}, {"ok", true}, {"content", std::move(content)}});
     return {{"ok", true}, {"session", target.chat}, {"title", visible_title(target.chat)}};
 }
 } // namespace
 
 void register_send_message_tool() {
-    register_tool(
-        {"send_message",
-         "Send a message to another session. It arrives there like a hook: the session reads it between its steps, or "
-         "starts a turn for it when idle, and learns which session sent it so it can reply with this tool. Nothing comes "
-         "back from the call itself; a reply, if any, arrives later as a message to this session.\n\n"
-         "`session` is the session's name, which is not always the title the user sees in the sidebar. A name is made "
-         "once, from the session's first title: spaces become underscores, the characters < > : \" / \\ | ? * % _ "
-         "become %XX codes, and _2, _3... is added when the name is taken. Renaming a session later changes only its "
-         "title. For example:\n"
-         "- first titled \"EC Math\": name EC_Math\n"
-         "- first titled \"Q3 Report: EU/US sales\": name Q3_Report%3A_EU%2FUS_sales\n"
-         "- a second session first titled \"EC Math\": name EC_Math_2 (both may show \"EC Math\")\n"
-         "- EC_Math renamed to \"Calculus Homework\": still named EC_Math, shown as \"Calculus Homework\"\n"
-         "Pass the title exactly as the user wrote it (\"Calculus Homework\"), or the name if you know it (from "
-         "list_sessions, or a message's sender): either is matched, without regard to case. If the session is not "
-         "found, or two sessions share that title, the error lists the candidates by name; ask the user which one "
-         "rather than guessing.",
-         {{"type", "object"},
-          {"properties",
-           {{"session", {{"type", "string"}, {"description", "The target session's name, or its visible title (\"Calculus Homework\" or \"EC_Math\")."}}},
-            {"message", {{"type", "string"}, {"description", "What to tell that session."}}}}},
-          {"required", {"session", "message"}}},
-         run});
+    register_tool({"send_message",
+                   "Send a message to another session. It arrives there like a hook: the session reads it between its steps, or "
+                   "starts a turn for it when idle, and learns which session sent it so it can reply with this tool. Nothing comes "
+                   "back from the call itself; a reply, if any, arrives later as a message to this session.\n\n"
+                   "`session` is the session's name, which is not always the title the user sees in the sidebar. A name is made "
+                   "once, from the session's first title: spaces become underscores, the characters < > : \" / \\ | ? * % _ "
+                   "become %XX codes, and _2, _3... is added when the name is taken. Renaming a session later changes only its "
+                   "title. For example:\n"
+                   "- first titled \"EC Math\": name EC_Math\n"
+                   "- first titled \"Q3 Report: EU/US sales\": name Q3_Report%3A_EU%2FUS_sales\n"
+                   "- a second session first titled \"EC Math\": name EC_Math_2 (both may show \"EC Math\")\n"
+                   "- EC_Math renamed to \"Calculus Homework\": still named EC_Math, shown as \"Calculus Homework\"\n"
+                   "Pass the title exactly as the user wrote it (\"Calculus Homework\"), or the name if you know it (from "
+                   "list_sessions, or a message's sender): either is matched, without regard to case. If the session is not "
+                   "found, or two sessions share that title, the error lists the candidates by name; ask the user which one "
+                   "rather than guessing.",
+                   {{"type", "object"},
+                    {"properties",
+                     {{"session",
+                       {{"type", "string"},
+                        {"description", "The target session's name, or its visible title (\"Calculus Homework\" or \"EC_Math\")."}}},
+                      {"message", {{"type", "string"}, {"description", "What to tell that session."}}}}},
+                    {"required", {"session", "message"}}},
+                   run});
 }
 
 // list_sessions: the names send_message takes. Comes with send_message.
@@ -159,15 +156,14 @@ json list_sessions(const json& args, const ToolContext& context) {
 } // namespace
 
 void register_list_sessions_tool() {
-    register_tool(
-        {"list_sessions",
-         "List the names of other sessions, most recent first, to send one a message with send_message. These are "
-         "names, not the titles shown in the sidebar (see send_message: a session renamed to \"Calculus Homework\" may "
-         "be named EC_Math). Subagent sessions and this session are left out.",
-         {{"type", "object"},
-          {"properties",
-           {{"all",
-             {{"type", "boolean"},
-              {"description", "true: every session. false (default): only sessions in this session's project."}}}}}},
-         list_sessions});
+    register_tool({"list_sessions",
+                   "List the names of other sessions, most recent first, to send one a message with send_message. These are "
+                   "names, not the titles shown in the sidebar (see send_message: a session renamed to \"Calculus Homework\" may "
+                   "be named EC_Math). Subagent sessions and this session are left out.",
+                   {{"type", "object"},
+                    {"properties",
+                     {{"all",
+                       {{"type", "boolean"},
+                        {"description", "true: every session. false (default): only sessions in this session's project."}}}}}},
+                   list_sessions});
 }

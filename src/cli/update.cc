@@ -90,8 +90,8 @@ int run_update(int argc, char** argv) {
                      "In a source checkout, run: git pull && make -j nubols\n";
         return 1;
     }
-    std::vector<std::string> command = {
-        "/bin/sh", "-c", kEmbeddedInstaller, "nubols-update", "--prefix", prefix->string(), "--non-interactive"};
+    std::vector<std::string> command = {"/bin/sh",          "-c", kEmbeddedInstaller, "nubols-update", "--prefix", prefix->string(),
+                                        "--non-interactive"};
     command.insert(command.end(), arguments.installer.begin(), arguments.installer.end());
     const int status = nebula::platform::run_interactive_command(command);
     if (status < 0) {

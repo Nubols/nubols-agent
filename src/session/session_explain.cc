@@ -203,8 +203,8 @@ SessionExplanation explain_session(const std::string& chat_name, bool include_to
     out.status = sess->meta.status;
     out.terminal = sess->meta.terminal;
     const bool hooks_enabled = batch ? batch->hooks_enabled : load_config().value("hooks_enabled", true);
-    const bool session_paused = persisted_summary ? persisted_summary->hooks_paused
-                                                  : (!chat_name.empty() && load_session_hooks_paused(chat_name));
+    const bool session_paused =
+        persisted_summary ? persisted_summary->hooks_paused : (!chat_name.empty() && load_session_hooks_paused(chat_name));
     out.hooks_paused = !hooks_enabled || session_paused;
     if (include_tools) {
         if (batch && (!sess->agent || sess->default_profile) && sess->loaded_mcps.empty()) {

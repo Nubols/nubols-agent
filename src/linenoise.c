@@ -116,10 +116,10 @@
 #include <time.h>
 
 #ifndef STDIN_FILENO
-#define STDIN_FILENO 0
+#    define STDIN_FILENO 0
 #endif
 #ifndef STDOUT_FILENO
-#define STDOUT_FILENO 1
+#    define STDOUT_FILENO 1
 #endif
 
 #define LINENOISE_DEFAULT_HISTORY_MAX_LEN 100

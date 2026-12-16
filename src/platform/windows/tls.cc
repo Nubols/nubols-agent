@@ -1,10 +1,10 @@
 #include "platform/tls.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
 #endif
-#include <windows.h>
 #include <wincrypt.h>
+#include <windows.h>
 
 #include <curl/curl.h>
 

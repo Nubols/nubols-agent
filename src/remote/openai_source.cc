@@ -1,6 +1,6 @@
 #include "remote/openai_source.hpp"
-#include "platform/tls.hpp"
 #include "config/config.hpp"
+#include "platform/tls.hpp"
 #include "remote/event_source.hpp"
 #include "remote/provider_error.hpp"
 #include "remote/provider_headers.hpp"

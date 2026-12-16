@@ -87,8 +87,7 @@ SshTunnel::SshTunnel()
 
 SshTunnel::~SshTunnel() = default;
 
-PrivateRuntime::Ready SshTunnel::start(const std::string& target, const std::string& workspace,
-                                       const std::string& api_version) {
+PrivateRuntime::Ready SshTunnel::start(const std::string& target, const std::string& workspace, const std::string& api_version) {
     std::signal(SIGPIPE, SIG_IGN);
     const auto control = impl_->dir + "/control";
     int ends[2];

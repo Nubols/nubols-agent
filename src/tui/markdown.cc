@@ -1,5 +1,6 @@
 #include "tui/markdown.hpp"
 #include "linenoise.h"
+#include "platform/terminal.hpp"
 #include "tui/colors.hpp"
 #include <algorithm>
 #include <cctype>
@@ -7,7 +8,6 @@
 #include <iomanip>
 #include <iostream>
 #include <sstream>
-#include "platform/terminal.hpp"
 #include <utility>
 
 namespace tui {

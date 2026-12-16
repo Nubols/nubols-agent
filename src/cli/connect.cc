@@ -534,8 +534,8 @@ int client_terminal(const CliOptions& cli) {
         tui::active = "cloud";
         tui::connect_runtime(std::move(*cloud_ep));
         tui::runtime_connections.at("cloud").address = "cloud";
-        terminal.start = {cli.agent_name, cli.security_mode, cli.continue_chat, "", "cloud", true, !cli.workspace_root.empty(),
-                          cli.workspace_root};
+        terminal.start = {cli.agent_name, cli.security_mode,           cli.continue_chat, "", "cloud",
+                          true,           !cli.workspace_root.empty(), cli.workspace_root};
         return terminal.run();
     }
     if (!terminal.choose_initial_runtime(cli))

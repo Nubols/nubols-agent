@@ -67,8 +67,7 @@ public:
             close(master_);
     }
 
-    int run_loop(std::atomic<bool>& stop_requested,
-                 const std::function<void(const char*, std::size_t)>& on_bytes) override {
+    int run_loop(std::atomic<bool>& stop_requested, const std::function<void(const char*, std::size_t)>& on_bytes) override {
         std::array<char, 4096> buffer{};
         int status = 0;
         bool exited = false;
@@ -166,8 +165,7 @@ public:
             close(pipe_);
     }
 
-    int run_loop(std::atomic<bool>& stop_requested,
-                 const std::function<void(const char*, std::size_t)>& on_bytes) override {
+    int run_loop(std::atomic<bool>& stop_requested, const std::function<void(const char*, std::size_t)>& on_bytes) override {
         std::array<char, 4096> buffer{};
         auto drain = [&] {
             for (int batches = 0; batches < 16; ++batches) {

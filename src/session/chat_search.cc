@@ -185,8 +185,8 @@ json search_chats(const std::string& query, int limit, int offset) {
             doc.size = size;
             memory_churn = true;
         }
-        const auto& cwd = meta.parent_chat.empty() ? resolve_cached_cwd(summary)
-                                                   : resolve_cached_cwd(load_session_summary(meta.parent_chat));
+        const auto& cwd =
+            meta.parent_chat.empty() ? resolve_cached_cwd(summary) : resolve_cached_cwd(load_session_summary(meta.parent_chat));
         std::string project = cwd == workspace ? "Workspace" : fs::path(cwd).filename().string();
         if (project.empty())
             project = "Workspace";

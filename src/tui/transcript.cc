@@ -6,6 +6,7 @@
 #include "util/attached_files.hpp"
 #include "util/tool_display.hpp"
 
+#include "platform/terminal.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -14,7 +15,6 @@
 #include <iomanip>
 #include <iostream>
 #include <sstream>
-#include "platform/terminal.hpp"
 #include <utility>
 
 namespace tui {

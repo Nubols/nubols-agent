@@ -140,8 +140,8 @@ static nlohmann::json handle_edit_file_impl(const nlohmann::json& args, const To
     std::unique_ptr<nebula::persistence::FileLock> transaction;
     if (!configuration_file) {
         if (parent_missing && !args.value("create_parent_dirs", false))
-            return {{"error", "parent directory does not exist: " + path.parent_path().string() +
-                                  " (pass create_parent_dirs to create it)"}};
+            return {{"error",
+                     "parent directory does not exist: " + path.parent_path().string() + " (pass create_parent_dirs to create it)"}};
         // Configuration files use the service's shared lock identity.
         transaction = std::make_unique<nebula::persistence::FileLock>(edit_lock_target(path));
     }

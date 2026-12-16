@@ -1,5 +1,5 @@
-#include "platform/fs.hpp"
 #include "platform/terminal.hpp"
+#include "platform/fs.hpp"
 #include "platform/terminal_c.h"
 
 #include <cerrno>

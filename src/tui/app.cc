@@ -1,8 +1,8 @@
+#include "tui/app.hpp"
 #include "platform/fs.hpp"
 #include "platform/process.hpp"
 #include "platform/subprocess.hpp"
 #include "platform/terminal.hpp"
-#include "tui/app.hpp"
 #include "tui/background_view.hpp"
 #include "tui/chat.hpp"
 #include "tui/colors.hpp"
@@ -110,17 +110,16 @@ static bool finished() {
 
 static char* edit_draft(const char* draft) {
     static unsigned long draft_seq = 0;
-    const auto filename =
-        std::filesystem::temp_directory_path() /
-        ("nubols-draft-" + std::to_string(nebula::platform::process_id()) + "-" + std::to_string(++draft_seq) + ".txt");
+    const auto filename = std::filesystem::temp_directory_path() / ("nubols-draft-" + std::to_string(nebula::platform::process_id()) +
+                                                                    "-" + std::to_string(++draft_seq) + ".txt");
     const std::string text = draft ? draft : "";
     if (!nebula::platform::create_new_file(filename, text.data(), text.size(), 0600))
         return nullptr;
     const char* editor = std::getenv("VISUAL");
     if (!editor || !*editor)
         editor = std::getenv("EDITOR");
-    const std::string chosen = (editor && *editor) ? std::string(editor)
-                                                   : (std::string(nebula::platform::os_name()) == "windows" ? "notepad.exe" : "vi");
+    const std::string chosen =
+        (editor && *editor) ? std::string(editor) : (std::string(nebula::platform::os_name()) == "windows" ? "notepad.exe" : "vi");
     const bool restore_screen = tui::conversation_screen_enabled();
     if (restore_screen)
         tui::set_conversation_screen(false);
@@ -386,7 +385,7 @@ static void sync_chat_after_command(AppState& app, bool previous_empty) {
 }
 
 static void open_first_chat(AppState& app, const tui::Options& options) {
-    const std::string continued = options.force_new_chat ? std::string{}
+    const std::string continued = options.force_new_chat  ? std::string{}
                                   : options.continue_chat ? choose_continue_chat()
                                                           : tui::runtime_connections.at(tui::active).chat;
     app.chat_name = continued.empty() ? tui::new_unsaved_chat() : continued;

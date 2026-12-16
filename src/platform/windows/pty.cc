@@ -3,7 +3,7 @@
 #include "platform/subprocess.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
 
@@ -91,8 +91,7 @@ public:
     explicit WinCommandBackend(std::unique_ptr<Subprocess> proc)
         : proc_(std::move(proc)) {}
 
-    int run_loop(std::atomic<bool>& stop_requested,
-                 const std::function<void(const char*, std::size_t)>& on_bytes) override {
+    int run_loop(std::atomic<bool>& stop_requested, const std::function<void(const char*, std::size_t)>& on_bytes) override {
         std::array<char, 4096> buffer{};
         bool stopped = false;
         int code = -1;
@@ -157,8 +156,7 @@ public:
             CloseHandle(job_);
     }
 
-    int run_loop(std::atomic<bool>& stop_requested,
-                 const std::function<void(const char*, std::size_t)>& on_bytes) override {
+    int run_loop(std::atomic<bool>& stop_requested, const std::function<void(const char*, std::size_t)>& on_bytes) override {
         std::array<char, 4096> buffer{};
         bool stopped = false;
         while (true) {

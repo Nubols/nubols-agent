@@ -1,5 +1,6 @@
 #include "tui/terminal_capture.hpp"
 #include "linenoise.h"
+#include "platform/terminal.hpp"
 #include "tui/display_lock.hpp"
 #include <algorithm>
 #include <cstdint>
@@ -7,7 +8,6 @@
 #include <iostream>
 #include <map>
 #include <streambuf>
-#include "platform/terminal.hpp"
 
 namespace tui {
 namespace {

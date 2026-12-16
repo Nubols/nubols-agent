@@ -2,16 +2,16 @@
 #include "config/builtin_agents.hpp"
 #include "config/config.hpp"
 #include "config/mcp.hpp"
+#include "platform/fs.hpp"
 #include "runtime/configuration/capabilities.hpp"
 #include "runtime/configuration/configuration.hpp"
 #include "session/session_manager.hpp"
+#include "util/crypto.hpp"
 #include "util/file_lock.hpp"
 #include "util/json_io.hpp"
 #include <algorithm>
 #include <array>
 #include <filesystem>
-#include "platform/fs.hpp"
-#include "util/crypto.hpp"
 #include <set>
 #include <vector>
 
@@ -82,7 +82,8 @@ ConfigurationDocument read(const fs::path& path) {
 }
 void write(const fs::path& path, const std::string& content, bool executable) {
     const bool ok = nebula::platform::atomic_write_file(
-        path.string(), [&content](const std::function<bool(const char*, std::size_t)>& sink) {
+        path.string(),
+        [&content](const std::function<bool(const char*, std::size_t)>& sink) {
             return sink(content.data(), content.size());
         },
         executable ? 0750 : 0600);

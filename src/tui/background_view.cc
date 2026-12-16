@@ -1,5 +1,6 @@
 #include "tui/background_view.hpp"
 #include "linenoise.h"
+#include "platform/terminal.hpp"
 #include "tui/chat.hpp"
 #include "tui/colors.hpp"
 #include "tui/display_lock.hpp"
@@ -10,7 +11,6 @@
 #include <iostream>
 #include <map>
 #include <mutex>
-#include "platform/terminal.hpp"
 #include <vector>
 namespace tui {
 static std::atomic<int> g_render_suppression{0};

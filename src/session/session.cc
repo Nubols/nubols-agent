@@ -7,6 +7,9 @@
 #include "util/file_lock.hpp"
 #include "util/json_io.hpp"
 
+#include "platform/fs.hpp"
+#include "platform/process.hpp"
+#include "util/crypto.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -16,9 +19,6 @@
 #include <fstream>
 #include <functional>
 #include <map>
-#include "platform/fs.hpp"
-#include "platform/process.hpp"
-#include "util/crypto.hpp"
 #include <sstream>
 #include <stdexcept>
 
@@ -159,7 +159,8 @@ static std::string usage_event_id() {
     static std::mutex fallback_mtx;
     static unsigned long long fallback_seq = 0;
     std::lock_guard<std::mutex> lock(fallback_mtx);
-    return std::to_string(nebula::platform::process_id()) + "-" + std::to_string(message_timestamp_ms()) + "-" + std::to_string(++fallback_seq);
+    return std::to_string(nebula::platform::process_id()) + "-" + std::to_string(message_timestamp_ms()) + "-" +
+           std::to_string(++fallback_seq);
 }
 
 std::vector<std::string> list_chats() {

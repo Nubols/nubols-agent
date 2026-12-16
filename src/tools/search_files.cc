@@ -1,10 +1,10 @@
 #include "tools/files.hpp"
 #include "tools/registry.hpp"
 
+#include "util/glob.hpp"
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
-#include "util/glob.hpp"
 #include <fstream>
 #include <regex>
 #include <string>

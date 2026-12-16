@@ -20,9 +20,9 @@
 #include "session/session_manager.hpp"
 #include "util/json_io.hpp"
 
+#include "platform/fs.hpp"
 #include <cerrno>
 #include <cstdio>
-#include "platform/fs.hpp"
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -113,7 +113,11 @@ void add_recall(const std::string& text) {
     }
     // Prompts are private: the file is only for its owner.
     (void)nebula::platform::atomic_write_file(
-        recall_path(), [&out](const std::function<bool(const char*, std::size_t)>& sink) { return sink(out.data(), out.size()); }, 0600);
+        recall_path(),
+        [&out](const std::function<bool(const char*, std::size_t)>& sink) {
+            return sink(out.data(), out.size());
+        },
+        0600);
 }
 
 // Commands a client may still cancel, by the id it chose.

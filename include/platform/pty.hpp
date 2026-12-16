@@ -31,8 +31,7 @@ public:
 
     // Streams output via `on_bytes` until the process exits or `stop_requested`
     // triggers shutdown, then returns the process exit code.
-    virtual int run_loop(std::atomic<bool>& stop_requested,
-                         const std::function<void(const char*, std::size_t)>& on_bytes) = 0;
+    virtual int run_loop(std::atomic<bool>& stop_requested, const std::function<void(const char*, std::size_t)>& on_bytes) = 0;
 
     virtual bool write_input(const std::string& bytes) = 0;
     virtual void resize(unsigned short rows, unsigned short columns) = 0;

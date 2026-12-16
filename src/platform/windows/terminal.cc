@@ -2,7 +2,7 @@
 #include "platform/terminal_c.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
 
@@ -75,8 +75,7 @@ void translate_key_event(const KEY_EVENT_RECORD& key) {
         }
         unsigned int cp = static_cast<unsigned int>(wch);
         if (wch >= 0xDC00 && wch <= 0xDFFF && g_high_surrogate != 0) {
-            cp = 0x10000u + ((static_cast<unsigned int>(g_high_surrogate - 0xD800) << 10) |
-                             static_cast<unsigned int>(wch - 0xDC00));
+            cp = 0x10000u + ((static_cast<unsigned int>(g_high_surrogate - 0xD800) << 10) | static_cast<unsigned int>(wch - 0xDC00));
             g_high_surrogate = 0;
         } else {
             g_high_surrogate = 0;
@@ -315,9 +314,8 @@ int wait_handle_readable(HANDLE h, int timeout_ms) {
             return 0;
         return -1;
     }
-    const auto deadline =
-        timeout_ms < 0 ? std::chrono::steady_clock::time_point::max()
-                       : std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    const auto deadline = timeout_ms < 0 ? std::chrono::steady_clock::time_point::max()
+                                         : std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
     for (;;) {
         {
             std::lock_guard<std::mutex> lock(g_input_mutex);

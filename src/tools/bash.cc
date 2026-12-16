@@ -12,6 +12,7 @@
 #include "tools/registry.hpp"
 #include "tools/terminals.hpp"
 
+#include "util/glob.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -21,7 +22,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include "util/glob.hpp"
 #include <mutex>
 #include <thread>
 

@@ -89,7 +89,8 @@ struct ExclusiveFileLock::Impl {
     }
 };
 
-ExclusiveFileLock::ExclusiveFileLock(const std::string& target, std::chrono::milliseconds timeout, const std::function<bool()>& stopped)
+ExclusiveFileLock::ExclusiveFileLock(const std::string& target, std::chrono::milliseconds timeout,
+                                     const std::function<bool()>& stopped)
     : impl_(std::make_unique<Impl>()) {
     if (stopped && stopped())
         return;
@@ -160,7 +161,9 @@ bool atomic_write_file(const std::string& path,
 
     bool ok = false;
     try {
-        ok = writer([fd](const char* data, std::size_t size) { return write_all(fd, data, size); });
+        ok = writer([fd](const char* data, std::size_t size) {
+            return write_all(fd, data, size);
+        });
     } catch (...) {
         close(fd);
         fs::remove(tmp, ec);
@@ -224,8 +227,8 @@ bool stat_file_stamp(const std::string& path, FileStamp& out) {
     const std::int64_t sec = static_cast<std::int64_t>(info.st_mtim.tv_sec);
     const std::int64_t nsec = static_cast<std::int64_t>(info.st_mtim.tv_nsec);
 #endif
-    out = {static_cast<std::uint64_t>(info.st_dev), static_cast<std::uint64_t>(info.st_ino),
-           static_cast<std::uint64_t>(info.st_size), sec, nsec};
+    out = {static_cast<std::uint64_t>(info.st_dev), static_cast<std::uint64_t>(info.st_ino), static_cast<std::uint64_t>(info.st_size),
+           sec, nsec};
     return true;
 }
 
@@ -235,8 +238,7 @@ RegularReadResult read_regular_file(const fs::path& path, std::size_t max_bytes,
     if (fd < 0)
         return errno == ENOENT ? RegularReadResult::Missing : RegularReadResult::Io;
     struct stat info {};
-    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0 ||
-        static_cast<std::size_t>(info.st_size) > max_bytes) {
+    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0 || static_cast<std::size_t>(info.st_size) > max_bytes) {
         close(fd);
         return RegularReadResult::Invalid;
     }

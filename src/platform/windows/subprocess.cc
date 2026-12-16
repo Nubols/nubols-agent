@@ -1,7 +1,7 @@
 #include "platform/subprocess.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
 
@@ -156,7 +156,8 @@ std::unique_ptr<Subprocess> Subprocess::spawn(const SubprocessOptions& options, 
             return nullptr;
         }
     } else if (options.stdin_null) {
-        null_in = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        null_in =
+            CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     }
 
     if (options.stdout_pipe) {
@@ -374,7 +375,8 @@ CommandOutput run_command_capture(const SubprocessOptions& base_options, const s
         }
         int slice_ms = 50;
         if (has_deadline) {
-            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+            const auto left =
+                std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
             if (left <= 0) {
                 out.timed_out = true;
                 proc->terminate(0);

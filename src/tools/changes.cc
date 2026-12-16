@@ -85,8 +85,8 @@ class LedgerLock {
 public:
     explicit LedgerLock(const fs::path& path)
         : lock_(path.string(), std::chrono::seconds(30), [] {
-              return false;
-          }) {}
+            return false;
+        }) {}
     bool ok() const {
         return lock_.owns_lock();
     }
@@ -184,8 +184,7 @@ bool initialize(const LedgerPaths& paths, const std::string& workspace_root, std
         git(paths.repository, {"config", "core.autocrlf", "false"}).code != 0 ||
         git(paths.repository, {"config", "core.safecrlf", "false"}).code != 0 ||
         !write_text(paths.repository / ".git/info/attributes", "* -text -filter -ident\n", error) ||
-        (new_repository &&
-         git(paths.repository, {"commit", "-q", "--allow-empty", "-m", "Initialize workspace ledger"}).code != 0)) {
+        (new_repository && git(paths.repository, {"commit", "-q", "--allow-empty", "-m", "Initialize workspace ledger"}).code != 0)) {
         if (error.empty())
             error = "cannot configure shadow Git repository; check Git availability and state-directory permissions";
         return false;
@@ -303,9 +302,8 @@ bool save_journal(const LedgerPaths& paths, const json& journal) {
 
 std::string patch_between(const LedgerPaths& paths, const std::string& before_commit, const std::string& after_commit,
                           const fs::path& relative) {
-    CommandResult diff =
-        git(paths.repository, {"diff", "--no-color", "--no-ext-diff", "--unified=3", before_commit, after_commit, "--",
-                               relative.generic_string()});
+    CommandResult diff = git(paths.repository, {"diff", "--no-color", "--no-ext-diff", "--unified=3", before_commit, after_commit,
+                                                "--", relative.generic_string()});
     return diff.code == 0 ? diff.output : "";
 }
 
