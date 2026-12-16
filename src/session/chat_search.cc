@@ -93,14 +93,13 @@ std::string snippet_for_chat(const std::string& name, const std::vector<std::str
             for (const auto& term : terms) {
                 const auto pos = normalized.find(term);
                 if (pos != std::string::npos) {
-                    text = std::move(msg);
                     match = pos;
                     matched = true;
                     break;
                 }
             }
-            if (!matched)
-                text = std::move(msg);
+            // The matching message, or else the latest one, is the snippet.
+            text = std::move(msg);
         }
     }
     size_t start = match > 65 ? match - 65 : 0;

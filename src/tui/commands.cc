@@ -473,7 +473,8 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
         return result;
     };
     auto fetch_sync = [&] {
-        const std::string rt_id = current_rt();
+        // A copy: runtime_ids can change while this refresh runs.
+        const std::string rt_id = current_rt(); // NOLINT(performance-unnecessary-copy-initialization)
         auto result = annotate(current_client().get("/chats", make_query(rt_id)), rt_id);
         project_by_rt[rt_id] = result.value("runtime_project", std::string{});
         return result;
@@ -504,7 +505,8 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
     std::vector<json> entries = selection.at("chats").get<std::vector<json>>();
     std::vector<json> painted = entries;
     auto load = [&] {
-        const std::string rt_id = current_rt();
+        // A copy: runtime_ids can change while this refresh runs.
+        const std::string rt_id = current_rt(); // NOLINT(performance-unnecessary-copy-initialization)
         const auto now = std::chrono::steady_clock::now();
         if (need_sync) {
             need_sync = false;
@@ -567,7 +569,8 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
         return rows;
     };
     auto prompt = [&] {
-        const std::string rt_id = current_rt();
+        // A copy: runtime_ids can change while this refresh runs.
+        const std::string rt_id = current_rt(); // NOLINT(performance-unnecessary-copy-initialization)
         const std::string proj = project_by_rt[rt_id].empty() ? "All chats" : project_by_rt[rt_id];
         return options.title + " " + (options.all ? "All chats" : proj) + " · Runtime " + runtime_display_name(rt_id) + " (" +
                std::to_string(rt_idx + 1) + "/" + std::to_string(runtime_ids.size()) + ")";
@@ -582,7 +585,8 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
         auto matches = tui::filter_rows(shown, typed);
         if (typed.find_first_not_of(" \t") == std::string::npos)
             return matches;
-        const std::string rt_id = current_rt();
+        // A copy: runtime_ids can change while this refresh runs.
+        const std::string rt_id = current_rt(); // NOLINT(performance-unnecessary-copy-initialization)
         if (typed != searched_query || rt_id != searched_rt) {
             searched_query = typed;
             searched_rt = rt_id;
@@ -2177,8 +2181,8 @@ void register_builtin_commands() {
                                   tui::print_status("Effort", "unchanged", "", tui::kGray);
                                   return CommandResult::Continue;
                               }
-                              const std::string picked_val = values[static_cast<size_t>(result.index)];
-                              const std::string picked_label = labels[static_cast<size_t>(result.index)];
+                              const std::string& picked_val = values[static_cast<size_t>(result.index)];
+                              const std::string& picked_label = labels[static_cast<size_t>(result.index)];
                               if (result.set_default) {
                                   try {
                                       tui::runtime().patch("/configuration/defaults", {{"reasoning_effort", picked_val}});
