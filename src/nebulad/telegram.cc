@@ -1,6 +1,7 @@
 #include "config/hooks.hpp"
 #include "nebulad/template.hpp"
 #include "nebulad/work_queue.hpp"
+#include "platform/tls.hpp"
 #include "runtime/execution/background_events.hpp"
 #include "runtime/execution/hook_sources.hpp"
 
@@ -27,6 +28,7 @@ static std::string tg_get(const std::string& token, const std::string& method, c
         url += "?" + query;
 
     CURL* curl = curl_easy_init();
+    nebula::platform::configure_curl_tls(curl);
     if (!curl)
         return "";
     std::string body;

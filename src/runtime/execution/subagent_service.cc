@@ -8,12 +8,13 @@
 #include <sstream>
 
 namespace {
-void persist_subagent_completion(const std::string& child, bool completed, bool cancelled, const std::string& error) {
+void persist_subagent_completion(const std::string& child, bool completed, bool cancelled, const std::string& error,
+                                 const std::string& error_code = "") {
     bool completed_transition = false;
     const auto meta = update_session_meta(child, [&](SessionMeta& current) {
         if (current.kind != "subagent" || current.terminal)
             return;
-        finish_subagent_meta(current, completed, cancelled, error);
+        finish_subagent_meta(current, completed, cancelled, error, error_code);
         completed_transition = true;
     });
     if (!meta || !completed_transition)
@@ -24,10 +25,10 @@ void persist_subagent_completion(const std::string& child, bool completed, bool 
 }
 } // namespace
 
-void RunService::start_subagent(const std::string& child) {
+void RunService::start_subagent(const std::string& child, const std::string& message) {
     const auto* context = current_run_context();
     auto budget = context ? context->job_budget : nullptr;
-    TaskSupervisor::instance().start("subagent:" + child, [child, budget]() {
+    TaskSupervisor::instance().start("subagent:" + child, [child, budget, message]() {
         auto cancel = std::make_shared<std::atomic<bool>>(false);
         RunService run(child, "subagent", "Subagent task", "", cancel);
         if (!run.acquire_lock_until([] {
@@ -45,6 +46,8 @@ void RunService::start_subagent(const std::string& child) {
         }
         Session session = run.session();
         json messages = run.load_history();
+        if (!message.empty())
+            messages.push_back({{"role", "user"}, {"content", message}, {"created_at_ms", message_timestamp_ms()}});
         auto bus = SessionManager::instance().event_bus(child);
         bus->push({{"type", "background_start"},
                    {"source", "subagent"},
@@ -65,7 +68,8 @@ void RunService::start_subagent(const std::string& child) {
         bus->complete_turn();
         if (observer.on_complete)
             observer.on_complete();
-        persist_subagent_completion(child, ok, cancel->load() || outcome.status == TurnStatus::Cancelled, outcome.error);
+        persist_subagent_completion(child, ok, cancel->load() || outcome.status == TurnStatus::Cancelled, outcome.error,
+                                    outcome.error_code);
         run.finish(outcome, cancel->load());
     });
 }
@@ -129,5 +133,27 @@ RunService::SubagentReport RunService::report_subagent(const std::string& child,
     request.source_factory = std::move(source);
     result.outcome = run.execute(std::move(request));
     run.finish(result.outcome);
+    return result;
+}
+
+RunService::SubagentReport RunService::report_to_parent(const std::string& child, const std::string& note,
+                                                        const json& child_messages) {
+    const auto meta = load_session_meta(child);
+    if (meta.kind != "subagent" || meta.parent_chat.empty())
+        return {{TurnStatus::Failed, "not_a_subagent", "Current chat is not a subagent."}, {}};
+    auto result =
+        report_subagent(child, meta.parent_chat, meta.purpose + (note.empty() ? "" : "\nExtra report note: " + note), child_messages);
+    if (!result.outcome.completed() || result.text.empty())
+        return result;
+    update_chat(meta.parent_chat, [&](json& parent_messages) {
+        parent_messages.push_back({{"role", "assistant"}, {"content", "[subagent report: " + child + "]\n\n" + result.text}});
+    });
+    const auto updated = update_session_meta(child, [&](SessionMeta& current) {
+        current.status = "done";
+        current.summary = result.text;
+        current.terminal = true;
+    });
+    if (updated)
+        SessionManager::instance().set_meta(child, *updated);
     return result;
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline PTY regression: commands, background navigation, child approvals/steering/cancel."""
 import fcntl
+import re
 import http.server
 import json
 import os
@@ -14,6 +15,7 @@ import termios
 import tempfile
 import threading
 import time
+from nubols_home import write_config
 
 requests = []
 waiting_reported = threading.Event()
@@ -81,8 +83,9 @@ try:
         (state / 'chats').mkdir(parents=True)
         (state / 'chats/parent.json').write_text('[]')
         (state / 'chats/parent.session').write_text(json.dumps({'cwd': directory, 'workspace_root': directory}))
-        (state / 'config.json').write_text(json.dumps({
-            'provider': 'mock', 'model': 'mock-model', 'url': f'http://127.0.0.1:{server.server_port}/agent'}))
+        write_config(state / 'config.json', json.dumps({
+            'provider': 'mock', 'model': 'mock-model', 'subagents_enabled': True,
+            'url': f'http://127.0.0.1:{server.server_port}/agent'}))
         env = {k: v for k, v in os.environ.items() if not k.startswith('NUBOLS_')}
         env.update(HOME=directory, TERM='xterm-256color', NUBOLS_OPENCODE_GO_BASE_URL='http://127.0.0.1:1')
         master, slave = pty.openpty()
@@ -143,11 +146,12 @@ try:
             send('/chats viewer-child\r')
             wait(lambda: b'Ctrl+Q scope' in output[mark:])
             send(b'\x1b[B\r')
-            wait(lambda: b'1. ' in output[mark:])
+            # The approval picker focuses with its numbered options ("1 Yes").
+            wait(lambda: re.search(rb'1 (?:\x1b\[[0-9;]*m)*Yes', output[mark:]))
             send('\r')
             see('CHILD_STREAMING')
             send('child steer\r')
-            see('1 queued')
+            wait(lambda: re.search(rb'1 (?:\x1b\[[0-9;]*m)*child steer', output[mark:]))
             send(b'\x13')
             see('CHILD_STEERED')
             wait(child_disconnected.is_set)  # steering cuts the child's streaming answer

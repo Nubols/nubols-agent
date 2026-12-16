@@ -2,6 +2,7 @@
 """Offline startup continuation: project scope, legacy locations, and persistence."""
 import fcntl, json, os, pty, re, select, struct, subprocess, sys, tempfile, termios, time
 from pathlib import Path
+from nubols_home import write_config
 
 binary = str(Path(sys.argv[1]).resolve())
 ansi = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -11,14 +12,15 @@ with tempfile.TemporaryDirectory(prefix="nubols-continue-") as temp:
     nested.mkdir(parents=True); (project / ".git").write_text("gitdir: ignored\n")
     other = root / "other"; other.mkdir()
     state = root / "state"; (state / "chats").mkdir(parents=True)
-    (state / "config.json").write_text(json.dumps({"provider":"mock", "model":"mock-model", "url":"http://127.0.0.1:1"}))
+    write_config(state / 'config.json', json.dumps({"provider":"mock", "model":"mock-model", "url":"http://127.0.0.1:1"}))
     def seed(name, location, age):
         p = state / "chats" / (name + ".json")
         p.write_text(json.dumps([{"role":"user","content":"seed"},{"role":"assistant","content":"ANSWER_"+name}]))
         os.utime(p, (age, age))
         if location is not None: (state / "chats" / (name + ".session")).write_text(json.dumps(location))
-    seed("old-local", {"cwd":str(project),"project_root":str(project)}, 10)
-    seed("recent-local", {"cwd":str(nested),"project_root":str(project)}, 20)
+    (state / "agents/reviewer.md").write_text("---\nname: reviewer\n---\nReview.\n")
+    seed("old-local", {"agent":"reviewer","security_mode":"sandbox","cwd":str(project),"project_root":str(project)}, 10)
+    seed("recent-local", {"model":"chosen-model","provider":"mock","reasoning_effort":"low","cwd":str(nested),"project_root":str(project)}, 20)
     seed("outside", {"cwd":str(other),"project_root":str(other)}, 30)
     seed("legacy", None, 40)
     seed("relative", {"cwd":"src/deep","workspace_root":str(project)}, 15)
@@ -83,18 +85,20 @@ with tempfile.TemporaryDirectory(prefix="nubols-continue-") as temp:
         toggle_hooks(app,"recent-local",True,"\x13")
         toggle_hooks(app,"recent-local",False,"\x13")
         before_toggle = len(app.raw)
-        app.send("\x11");app.wait("Continue - All chats\n")
+        app.send("\x11");app.wait("Continue All chats · Runtime Local (1/1)\n")
         toggle_output = bytes(app.raw[before_toggle:])
         assert b"\x1b[?25h" not in toggle_output and b"\x1b[?7h" not in toggle_output, "Q keeps the picker mounted"
         assert b"A\x1b[J" not in toggle_output, "Q paints before clearing the unused tail"
         assert "outside" in app.text() and "directory unknown" in app.text()
-        app.send("\x11");time.sleep(.2);app.send("\r");app.wait("ANSWER_recent-local")
+        app.send("\x11");time.sleep(.2);app.send("\r");app.wait("ANSWER_recent-local");app.wait("· Chosen-Model · Low")
+        assert "Chat recent local" in app.text() and "· Chosen-Model · Low" in app.text(), app.text()
+        assert "Agent Default" not in app.text() and "Security Default" not in app.text()
         app.send("/cwd\r");app.wait("Directory "+str(nested))
         begin = len(app.raw); app.send("/chats recent local\r")
         deadline=time.monotonic()+5
         while time.monotonic()<deadline:
             app.text()
-            if b"Sessions - All chats" in app.raw[begin:]: break
+            if "Sessions All chats · Runtime Local (1/1)" in re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", app.raw[begin:].decode(errors="replace")): break
             time.sleep(.01)
         else: raise AssertionError("Chat picker did not open")
         # /chats is searchable, so its actions use Ctrl+S and Ctrl+X.
@@ -125,6 +129,15 @@ with tempfile.TemporaryDirectory(prefix="nubols-continue-") as temp:
         assert b"recent local" in app.raw[begin:] and b"No matches" not in app.raw[begin:]
         assert b"child one" in app.raw[begin:] and b"child two" in app.raw[begin:]
         app.send("\x03");time.sleep(.1)
+        # Change chat twice. The second visit must use the chat's own model.
+        for query, chat_label, prompt_label in [("old local", "Chat old local", "· reviewer · Mock-Model · Medium"),
+                                                ("recent local", "Chat recent local", "· Chosen-Model · Low")]:
+            app.raw.clear()
+            app.send("/chats " + query + "\r")
+            app.wait("Search: " + query)
+            app.send("\r")
+            app.wait(chat_label)
+            app.wait(prompt_label)
         app.send("/exit\r");app.proc.wait(timeout=5)
     finally:app.close()
     assert (state / "chats/legacy.json").read_bytes()==legacy_before
@@ -151,6 +164,10 @@ with tempfile.TemporaryDirectory(prefix="nubols-continue-") as temp:
     try:
         app.wait("directory missing");app.send("\r");app.wait("Cannot open chat: saved directory is missing")
         assert json.loads((state / "chats/gone.session").read_text())["cwd"]==str(isolated / "gone")
+        deadline = time.monotonic() + 5
+        while app.text().count("Esc new chat") < 2:
+            assert time.monotonic() < deadline, app.text()
+            time.sleep(.01)
         app.send("\x03");app.wait("Tip:")
     finally:app.close()
     assert "--continue" in subprocess.check_output([binary,"--help"],text=True)

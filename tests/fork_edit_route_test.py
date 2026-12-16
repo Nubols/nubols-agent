@@ -14,6 +14,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from nubols_home import write_config
 
 provider_requests = []
 class Provider(http.server.BaseHTTPRequestHandler):
@@ -43,8 +44,8 @@ with tempfile.TemporaryDirectory(prefix='nubols-fork-edit-http-') as directory:
     image.write_bytes(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3x8AAAAASUVORK5CYII='))
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0)); port = sock.getsockname()[1]
-    (state / 'config.json').write_text(json.dumps({'port':port, 'http_token':'fork-edit-test', 'model':'opencode-go/deepseek-v4-pro'}))
-    (state / 'default-agent.md').write_text('---\ntools: {}\n---\nReply briefly.\n')
+    write_config(state / 'config.json', json.dumps({'port':port, 'http_token':'fork-edit-test', 'model':'opencode-go/deepseek-v4-pro'}))
+    (state / 'agents' / 'default.md').write_text('---\nmodel: opencode-go/deepseek-v4-pro\ntools: {}\n---\nReply briefly.\n')
     original = f'QUESTION_OLD [Image 1]\n\nAttached files:\n[Image 1]\t{image}'
     history = [{'role':'user','content':'FIRST','created_at_ms':1}, {'role':'assistant','content':'FIRST_REPLY','created_at_ms':2},
                {'role':'user','content':original,'created_at_ms':3}, {'role':'assistant','content':'OLD_WORK','created_at_ms':4}]
@@ -75,6 +76,15 @@ with tempfile.TemporaryDirectory(prefix='nubols-fork-edit-http-') as directory:
             assert request('/chat/original/fork', {'through_message':1}, False)[0] == 401
             snapshot = json.loads(request('/chat/original')[1])
             assert snapshot['messages'][1]['history_end_index'] == 1
+            transcript = json.loads(request('/chat/original?view=transcript')[1])
+            assert transcript['history_revision'] == snapshot['history_revision']
+            assert transcript['messages'] == history
+            assert request('/chat/original?view=transcript&limit=2')[0] == 400
+            assert request('/chat/original', {'message': 'discard', 'history_revision': None})[0] == 400
+            assert request('/chat/original', {'message': 'discard', 'history_revision': ''})[0] == 400
+            assert request('/chat/original', {'message': 'discard', 'history_revision': 'stale'})[0] == 409
+            assert request('/chat/original', {'message': 'discard', 'history_revision': 'stale', 'model': 'default'})[0] == 400
+            assert json.loads((chats / 'original.json').read_text()) == history
             status, data = request('/chat/original/fork', {'through_message':1,'history_revision':snapshot['history_revision']})
             assert status == 201, data
             fork = json.loads(data)['chat']

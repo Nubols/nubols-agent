@@ -37,6 +37,30 @@ inline std::string triggered_event_header() {
     return "An external event triggered this message.";
 }
 
+// Stored with the user message that starts a run with limits, so the model can
+// plan the run around them from its first step. `limits` lists them, such as
+// "30 minutes and 500,000 tokens".
+inline std::string run_limits_note(const std::string& limits) {
+    return "This run has limits: " + limits +
+           ". When one is reached the run pauses: its work so far is kept, and the user can continue it. Plan the "
+           "work to fit; there is no need to wrap up early while the limits are far off.";
+}
+
+// Sent once, not stored, when a run has used 80% of a limit. `usage` says how
+// much, such as "24 of its 30 minutes".
+inline std::string run_limit_note(const std::string& usage) {
+    return "This run has used " + usage +
+           " and will pause at the limit. Its work is kept and the user can continue it. Finish or save the "
+           "current step so the pause loses nothing, then say what is done and what remains.";
+}
+
+// Stored after every step that ran tools, as a silent `event: status` message,
+// so the model can pace its work. `status` is the line, such as "step 12 |
+// context 84,312 tokens (8% of 1,000,000; auto-compact in 715,688) | ...".
+inline std::string status_line(const std::string& status) {
+    return "[status] " + status;
+}
+
 // The model-visible text of a user message that carries a harness note.
 inline std::string with_harness_note(const std::string& note, const std::string& content) {
     if (note.empty())

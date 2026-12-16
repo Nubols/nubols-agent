@@ -13,7 +13,7 @@
 // next model request of a running turn, or as a new turn when the chat is idle.
 
 #include "json.hpp"
-#include "runtime/execution/command_owner.hpp"
+#include "platform/pty.hpp"
 #include "security/security_mode.hpp"
 #include "tools/command_output.hpp"
 
@@ -36,10 +36,16 @@ struct TerminalSpec {
     std::string chat;
     std::string name; // preferred; made unique within the chat
     std::string command;
+    std::string description; // the bash call's plain-words description, if any
     std::string working_directory;
     std::string workspace_root;
     SecurityMode security_mode = SecurityMode::Default;
     bool notify = true;
+    // One command of the user's own (`!cmd`): not listed, it ends when the
+    // command does, and it keeps the user's pager and terminal type.
+    bool one_shot = false;
+    std::string term = "xterm-256color";
+    unsigned short rows = 40, columns = 160; // wide, so the agent's view rarely wraps
 };
 
 class Terminal : public std::enable_shared_from_this<Terminal> {
@@ -69,6 +75,13 @@ public:
     }
     bool interactive() const {
         return interactive_;
+    }
+    const std::string& description() const {
+        return description_;
+    }
+    // Wall-clock start, in milliseconds since the epoch.
+    long long started_at_ms() const {
+        return started_at_ms_;
     }
     bool running() const;
     std::optional<int> exit_code() const;
@@ -106,29 +119,70 @@ public:
     int add_observer(Observer observer);
     void remove_observer(int id);
     std::string raw_snapshot() const;
+    // The raw bytes from an absolute offset on, waiting up to `timeout` for
+    // some. An offset older than what is kept starts at the oldest byte.
+    struct RawRead {
+        std::string data;
+        std::size_t offset = 0; // of data[0]
+        bool exited = false;    // and `data` holds the last of it
+    };
+    RawRead read_raw(std::size_t from, std::chrono::milliseconds timeout);
+    std::size_t raw_end() const; // the offset after the newest byte
+    // While a one-shot command has a reader, or is about to, its output waits
+    // for the reader instead of being dropped.
+    void attach_reader();
+    void detach_reader();
+    // The first 16 KiB a one-shot command printed.
+    std::string head(bool* truncated) const;
 
     // The exit reached the agent: true for the first caller only. Later
     // notices for it are not sent.
     bool claim_report();
+    // Suppresses finish notices while a tool call is actively waiting for and
+    // about to read this terminal; if it exits and is not claimed before the
+    // guard ends, the notice is posted on release.
+    class WaitGuard {
+    public:
+        explicit WaitGuard(Terminal& terminal)
+            : terminal_(terminal) {
+            terminal_.begin_wait();
+        }
+        ~WaitGuard() {
+            terminal_.end_wait();
+        }
+        WaitGuard(const WaitGuard&) = delete;
+        WaitGuard& operator=(const WaitGuard&) = delete;
+
+    private:
+        Terminal& terminal_;
+    };
     bool notify() const {
         return notify_;
+    }
+    bool one_shot() const {
+        return one_shot_;
     }
 
 private:
     friend struct TerminalAccess;
     Terminal(long serial, const TerminalSpec& spec, bool interactive);
     void on_bytes(const char* data, std::size_t size);
+    void begin_wait();
+    void end_wait();
+    void post_finish_notice(const std::string& chat, int exit_code);
     void finished(int exit_code);
-    void run_pty();
-    void run_command();
+    void run_backend();
     std::string runtime_text() const;
     std::string notice_text() const;
     std::string notice_key() const;
 
     const long serial_;
     const std::string command_;
+    const std::string description_;
+    const long long started_at_ms_;
     const bool interactive_;
     const bool notify_;
+    const bool one_shot_;
     std::atomic<bool> reported_{false};
     std::atomic<bool> stop_requested_{false};
 
@@ -137,9 +191,15 @@ private:
     std::string name_, chat_;
     bool visible_ = false; // listed as a terminal (false while a bash command still runs in the foreground)
     bool running_ = true;
+    int waiters_ = 0;
     int exit_code_ = -1;
     Clock::time_point started_ = Clock::now(), ended_{}, last_output_ = Clock::now();
     std::string raw_;           // recent raw bytes for replay
+    std::size_t raw_base_ = 0;  // absolute offset of raw_[0]
+    std::size_t raw_taken_ = 0; // a one-shot command's reader has everything before this
+    int raw_readers_ = 0;
+    bool raw_read_ = false; // a reader came
+    std::string head_;
     std::string text_;          // recent cleaned text
     std::size_t text_base_ = 0; // absolute offset of text_[0]
     std::size_t read_cursor_ = 0;
@@ -151,13 +211,7 @@ private:
     std::map<int, Observer> observers_;
     int next_observer_ = 1;
 
-    // Interactive
-    int master_ = -1;
-    pid_t child_ = -1;
-    // Command
-    CommandOwner owner_{};
-    pid_t owner_pid_ = -1;
-    int pipe_ = -1;
+    std::unique_ptr<nebula::platform::TerminalBackend> backend_;
     std::thread thread_;
 };
 
@@ -192,6 +246,13 @@ constexpr std::size_t kMaximumRunning = 6;
 
 // Finished terminals reach their chat as session notices
 // (runtime/execution/session_notices.hpp).
+
+// Called with the chat's name whenever one of its listed terminals appears,
+// exits or leaves the list (the web shows running terminals live).
+void set_change_listener(std::function<void(const std::string& chat)> listener);
+// The chat's listed terminals for clients: name, command, description,
+// started_at_ms, running, exit_code.
+json list_json(const std::string& chat);
 
 void rename_chat(const std::string& from, const std::string& to);
 void close_chat(const std::string& chat);

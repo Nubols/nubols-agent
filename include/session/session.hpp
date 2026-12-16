@@ -115,6 +115,26 @@ struct SessionLocation {
     bool known = false;
     bool available = false;
 };
+struct SessionSummary {
+    bool hooks_paused = false;
+    long long pinned_at_ms = 0;
+    std::string agent;
+    std::string agent_md;
+    SessionMeta meta;
+    std::string raw_cwd;
+    std::string workspace_root;
+    std::string project_root;
+    std::string provider;
+    std::string url;
+    std::string model;
+    std::string reasoning_effort;
+    SecurityMode security_mode = SecurityMode::Default;
+    long long cwd_updated_at_ms = 0;
+    std::optional<std::vector<std::string>> selected_skills;
+    std::optional<std::vector<std::string>> selected_mcps;
+};
+SessionSummary load_session_summary(const std::string& chat_name);
+std::string resolve_session_cwd_string(const std::string& raw_cwd, const std::string& workspace_root);
 std::string discover_project_root(const std::string& cwd);
 SessionLocation session_location(const std::string& name);
 void ensure_session_location(const std::string& name);
@@ -160,6 +180,9 @@ bool rename_chat(const std::string& from, const std::string& to);
 // an ongoing source turn. The TUI owns ChatLock while switching active context.
 // It publishes an independent namespace;
 // through_message is the inclusive durable history index of an assistant reply.
+// Forks through the latest reply, with the tool results that follow it. Throws
+// std::invalid_argument when there is none yet.
+std::string fork_latest_chat(const std::string& source);
 std::string fork_chat(const std::string& source, size_t through_message, const std::string& expected_revision = "");
 // Remove the latest user turn and its assistant work. Tool activity makes the
 // operation invalid. Caller owns ChatLock and saves the proposed prefix together
@@ -233,6 +256,10 @@ long long load_session_cwd_updated_at_ms(const std::string& chat_name);
 // History-only notification for a user-requested CWD change. Appending it to
 // a chat does not enqueue or invoke an agent turn.
 json passive_session_cwd_event(const std::string& previous_cwd, const std::string& current_cwd);
+// Tells the model the directory changed. Changes with nothing else in between
+// share one notice, from the first directory to the latest; a notice that ends
+// where it started is removed.
+void append_session_cwd_event(json& messages, const std::string& previous_cwd, const std::string& current_cwd);
 
 void save_session_security_mode(const std::string& chat_name, SecurityMode mode);
 SecurityMode load_session_security_mode(const std::string& chat_name);
@@ -301,4 +328,7 @@ void transfer_session_meta(const std::string& from_chat, const std::string& to_c
 std::string derive_chat_name(const json& messages);
 
 // Clear ephemeral metadata for an unused transient session only.
+// What an unsaved chat holds before its first message (the user's `!commands`).
+// Publishing the chat carries it over; load_chat returns it until then.
+void append_transient_message(const std::string& chat_name, const json& message);
 void discard_transient_session_state(const std::string& chat_name);

@@ -4,6 +4,7 @@ A SIGKILL skips cleanup, but the reply is saved while it streams, so only the
 last few seconds of text can be lost."""
 import fcntl, http.server, json, os, pty, select, socket, struct, subprocess, sys, tempfile, termios, threading, time
 from pathlib import Path
+from nubols_home import write_config
 
 streaming = threading.Event()
 
@@ -47,7 +48,7 @@ def run(kill):
         with socket.socket() as available:
             available.bind(('127.0.0.1', 0))
             port = available.getsockname()[1]
-        (state / 'config.json').write_text(json.dumps({'port': port, 'model': 'mock-model', 'provider': 'mock',
+        write_config(state / 'config.json', json.dumps({'port': port, 'model': 'mock-model', 'provider': 'mock',
                                                         'url': f'http://127.0.0.1:{provider.server_port}/agent'}))
         env = {k: v for k, v in os.environ.items() if not k.startswith('NUBOLS_')}
         env.update(HOME=directory, TERM='xterm-256color')

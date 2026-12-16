@@ -29,6 +29,9 @@ std::string internal_tool_name(const ToolNameMap& names, const std::string& api_
 }
 
 std::string event_content_for_model(const json& msg) {
+    // The harness's status line after a step: a system reminder, no event framing.
+    if (msg.value("event", "") == "status")
+        return nebula::harness::with_harness_note(msg.value("content", ""), "");
     if (msg.value("event", "") == "terminal" || msg.value("event", "") == "subagent")
         return nebula::harness::automatic_notice_prefix() + "\n\n" + msg.value("content", "");
     std::string text =

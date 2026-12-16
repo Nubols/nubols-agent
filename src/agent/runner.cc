@@ -9,6 +9,7 @@
 #include "runtime/execution/run_registry.hpp"
 #include "runtime/execution/session_notices.hpp"
 #include "runtime/execution/steering.hpp"
+#include "runtime/harness_messages.hpp"
 #include "runtime/usage/usage.hpp"
 #include "session/session.hpp"
 #include "session/session_manager.hpp"
@@ -20,6 +21,7 @@
 #include <cctype>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
@@ -27,6 +29,7 @@
 #include <mutex>
 #include <sstream>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -180,6 +183,48 @@ bool wait_for_retry(std::chrono::milliseconds delay, std::atomic<bool>* stop_fla
     return !(stop_flag && stop_flag->load());
 }
 
+std::string grouped_number(long long value) {
+    std::string digits = std::to_string(value);
+    for (int at = static_cast<int>(digits.size()) - 3; at > 0; at -= 3)
+        digits.insert(static_cast<size_t>(at), ",");
+    return digits;
+}
+
+std::string minutes_text(double seconds) {
+    const long long minutes = static_cast<long long>((seconds + 59) / 60);
+    return std::to_string(minutes) + (minutes == 1 ? " minute" : " minutes");
+}
+
+std::string elapsed_text(long long seconds) {
+    if (seconds < 60)
+        return std::to_string(seconds) + "s";
+    return std::to_string(seconds / 60) + "m " + std::to_string(seconds % 60) + "s";
+}
+
+long long usage_number(const json& usage, const char* key) {
+    const auto found = usage.find(key);
+    return found != usage.end() && found->is_number_integer() ? found->get<long long>() : 0;
+}
+
+// Cached input tokens, from Anthropic's or OpenAI's usage shape.
+long long cached_input_tokens(const json& usage) {
+    long long cached = usage_number(usage, "cache_read_input_tokens");
+    for (const char* details : {"prompt_tokens_details", "input_tokens_details"})
+        if (usage.contains(details) && usage[details].is_object())
+            cached += usage_number(usage[details], "cached_tokens");
+    return cached;
+}
+
+std::string joined_list(const std::vector<std::string>& parts) {
+    std::string text;
+    for (size_t index = 0; index < parts.size(); ++index) {
+        if (index > 0)
+            text += index + 1 == parts.size() ? " and " : ", ";
+        text += parts[index];
+    }
+    return text;
+}
+
 } // namespace
 
 TurnResult run_turn(TurnRequest turn) {
@@ -244,8 +289,18 @@ TurnResult run_turn(TurnRequest turn) {
     RunContextScope run_context(std::move(context));
 
     const json config = load_config();
-    const int max_requests = turn.max_requests < 0 ? config.value("run_max_requests", 100) : turn.max_requests;
-    const int max_seconds = turn.max_seconds < 0 ? config.value("run_max_seconds", 1800) : turn.max_seconds;
+    // Turns have no request cap unless NUBOLS_RUN_MAX_REQUESTS sets one; the
+    // time, repetition and cost bounds still apply. Batch jobs keep their own cap.
+    const char* request_cap = std::getenv("NUBOLS_RUN_MAX_REQUESTS");
+    const int max_requests = turn.max_requests >= 0        ? turn.max_requests
+                             : request_cap && *request_cap ? std::max(0, std::atoi(request_cap))
+                                                           : 0;
+    // Likewise no time limit unless NUBOLS_RUN_MAX_SECONDS or run_max_seconds
+    // sets one; batch jobs pass their own deadline.
+    const char* time_cap = std::getenv("NUBOLS_RUN_MAX_SECONDS");
+    const int max_seconds = turn.max_seconds >= 0   ? turn.max_seconds
+                            : time_cap && *time_cap ? std::max(0, std::atoi(time_cap))
+                                                    : config.value("run_max_seconds", 0);
     const auto budget_session = SessionManager::instance().get(session_name);
     const bool budget_enabled = budget_session && budget_session->token_budget_enabled
                                     ? *budget_session->token_budget_enabled
@@ -273,6 +328,11 @@ TurnResult run_turn(TurnRequest turn) {
         return text.str();
     };
     RunDeadline deadline(max_seconds, stop_flag);
+    const auto run_started = std::chrono::steady_clock::now();
+    bool limit_warned = false;
+    // For the status line stored after each step.
+    long long run_input_tokens = 0, run_cached_tokens = 0, run_output_tokens = 0, context_tokens = -1;
+    bool run_cost_known = false;
     int requests = 0;
     long long tokens = 0;
     std::map<std::string, std::pair<std::string, int>> repeated;
@@ -283,12 +343,56 @@ TurnResult run_turn(TurnRequest turn) {
         // revision before work starts. Scratch/report turns need no writer.
     };
     auto fail = [&](const std::string& code, const std::string& detail) {
-        if (cbs.on_error)
+        if (cbs.on_error_event)
+            cbs.on_error_event(error_display(detail, false), error_display(detail, true));
+        else if (cbs.on_error)
             cbs.on_error(error_display(detail, false));
         else if (cbs.on_text)
             cbs.on_text(error_display(detail, true));
+        // A saved run keeps why it stopped (a provider's quota error, a
+        // budget), so every later view of the chat shows it, not only the
+        // live stream. The model never sees this entry.
+        if (turn.checkpoint)
+            messages.push_back({{"role", "event"},
+                                {"event", "run_error"},
+                                {"error_code", code},
+                                {"content", detail},
+                                {"created_at_ms", message_timestamp_ms()}});
         checkpoint();
         return TurnResult{TurnStatus::Failed, code, detail};
+    };
+    // Tell the model the run's limits with the message that starts it, so it
+    // plans around them; the note is stored with that message, so it stays in
+    // the cached history instead of changing every request.
+    {
+        std::vector<std::string> limits;
+        if (max_seconds > 0)
+            limits.push_back(minutes_text(max_seconds));
+        if (max_tokens > 0)
+            limits.push_back(grouped_number(max_tokens) + " tokens");
+        if (max_run_cost > 0)
+            limits.push_back(usd(max_run_cost) + " of estimated API cost");
+        if (max_daily_cost > 0)
+            limits.push_back(usd(std::max(0.0, max_daily_cost - spent_before_run)) + " left of today's spend limit");
+        if (max_requests > 0)
+            limits.push_back(grouped_number(max_requests) + " model requests");
+        if (!limits.empty() && !messages.empty() && messages.back().value("role", "") == "user" &&
+            messages.back().value("content", json()).is_string()) {
+            auto& opening = messages.back();
+            const auto note = nebula::harness::run_limits_note(joined_list(limits));
+            const auto existing = opening.value("harness", json());
+            const std::string previous = existing.is_string() ? existing.get<std::string>() : "";
+            // A run resumed after a restart starts from the same message: note it once.
+            if (previous.find("This run has limits:") == std::string::npos)
+                opening["harness"] = previous.empty() ? note : previous + "\n\n" + note;
+        }
+    }
+    auto time_limit = [&] {
+        const int minutes = (max_seconds + 59) / 60;
+        return fail("time_budget", "Run paused: it reached its time limit of " + std::to_string(minutes) +
+                                       (minutes == 1 ? " minute" : " minutes") +
+                                       " (NUBOLS_RUN_MAX_SECONDS or run_max_seconds). Its work is saved; send a message to "
+                                       "continue.");
     };
     checkpoint();
     int provider_retry_attempt = 0;
@@ -315,7 +419,7 @@ TurnResult run_turn(TurnRequest turn) {
 
     while (true) {
         if (deadline.expired.load())
-            return fail("time_budget", "Run paused: time budget reached.");
+            return time_limit();
         if (stop_flag->load())
             return {TurnStatus::Cancelled};
         if (max_requests > 0 && requests >= max_requests)
@@ -394,9 +498,28 @@ TurnResult run_turn(TurnRequest turn) {
                 return turn.source_factory ? turn.source_factory(provider, endpoint, request, cancelled)
                                            : make_provider_source(provider, endpoint, request, cancelled);
             };
-            auto_compact_if_needed(session_name, messages, turn.on_compaction_start, summarize, stop_flag);
+            bool compaction_started = false;
+            const bool compacted = auto_compact_if_needed(
+                session_name, messages,
+                [&] {
+                    compaction_started = true;
+                    if (turn.on_compaction_start)
+                        turn.on_compaction_start();
+                },
+                summarize, stop_flag);
+            // The transcript marks where the context was compacted, before the
+            // reply that follows it, and the adapters learn it ended now.
+            if (compacted) {
+                messages.push_back({{"role", "event"},
+                                    {"event", "compaction"},
+                                    {"content", "Context compacted"},
+                                    {"created_at_ms", message_timestamp_ms()}});
+                checkpoint();
+            }
+            if (compaction_started && turn.on_compaction_end)
+                turn.on_compaction_end(compacted);
             if (deadline.expired.load())
-                return fail("time_budget", "Run paused: time budget reached.");
+                return time_limit();
             if (stop_flag->load())
                 return {TurnStatus::Cancelled};
             if (max_requests > 0 && requests >= max_requests)
@@ -420,6 +543,25 @@ TurnResult run_turn(TurnRequest turn) {
                 request_messages.push_back(std::move(message));
         }
         request_messages = durable_chat_messages(request_messages);
+        // Once a run limit is 80% used, tell the model once, with the numbers, so
+        // it saves its work and reports instead of stopping mid-edit. Not stored.
+        if (!limit_warned) {
+            const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - run_started).count();
+            std::string near;
+            if (max_seconds > 0 && elapsed >= 0.8 * max_seconds)
+                near = std::to_string(static_cast<long long>(elapsed / 60)) + " of its " + minutes_text(max_seconds);
+            else if (max_tokens > 0 && tokens >= max_tokens * 8 / 10)
+                near = "about " + grouped_number(tokens) + " of its " + grouped_number(max_tokens) + " tokens";
+            else if (max_run_cost > 0 && run_cost >= 0.8 * max_run_cost)
+                near = usd(run_cost) + " of its " + usd(max_run_cost) + " cost limit";
+            else if (max_requests > 0 && requests >= max_requests * 8 / 10)
+                near = std::to_string(requests) + " of its " + grouped_number(max_requests) + " model requests";
+            if (!near.empty()) {
+                limit_warned = true;
+                request_messages.push_back(
+                    {{"role", "user"}, {"content", nebula::harness::with_harness_note(nebula::harness::run_limit_note(near), "")}});
+            }
+        }
         json request = {{"messages", request_messages}, {"tools", live_tools}};
         if (!live_system.empty())
             request["system"] = live_system;
@@ -466,7 +608,7 @@ TurnResult run_turn(TurnRequest turn) {
                                                                   : make_provider_source(provider, url, request, &interrupt.stop);
 
         if (!source)
-            return {TurnStatus::Cancelled};
+            return deadline.expired.load() ? time_limit() : TurnResult{TurnStatus::Cancelled};
 
         std::string assistant_text;
         long long assistant_started_at_ms = 0;
@@ -534,6 +676,23 @@ TurnResult run_turn(TurnRequest turn) {
                 RunRegistry::instance().set_status(run_id, "thinking");
                 if (cbs.on_tool_start)
                     cbs.on_tool_start(ev->tool_name);
+                break;
+
+            case EventType::ExternalToolCall:
+                saw_provider_output = true;
+                RunRegistry::instance().set_status(run_id, "running_tools");
+                if (cbs.on_tool_call_event)
+                    cbs.on_tool_call_event({ev->tool_name, ev->tool_id, "", ev->tool_args, json::object()});
+                else if (cbs.on_tool_call)
+                    cbs.on_tool_call(ev->tool_name, ev->tool_args);
+                break;
+
+            case EventType::ExternalToolResult:
+                saw_provider_output = true;
+                if (cbs.on_tool_result_event)
+                    cbs.on_tool_result_event({ev->tool_name, ev->tool_id, "", ev->tool_args, ev->protocol_data});
+                else if (cbs.on_tool_result)
+                    cbs.on_tool_result(ev->tool_name, ev->protocol_data);
                 break;
 
             case EventType::ToolCall:
@@ -617,7 +776,10 @@ TurnResult run_turn(TurnRequest turn) {
         if (!saw_error && !cancelled && !responses_reasoning.empty())
             responses_state = {{"provider", provider}, {"model", request_model}, {"items", std::move(responses_reasoning)}};
         const auto assistant_bytes = assistant_text.size();
-        if (!assistant_text.empty() && (tool_calls.empty() || cancelled || steer_cut)) {
+        // A step's text is kept with its tool calls too ("Let me check the
+        // config." before reading it): history, the model's next requests and
+        // every reloaded view show what was said, not only what was run.
+        if (!assistant_text.empty()) {
             json assistant = {{"role", "assistant"},
                               {"content", std::move(assistant_text)},
                               {"created_at_ms", assistant_started_at_ms == 0 ? message_timestamp_ms() : assistant_started_at_ms},
@@ -634,7 +796,19 @@ TurnResult run_turn(TurnRequest turn) {
                                 {"completed_at_ms", message_timestamp_ms()},
                                 {"stopped", true}});
         }
-        if (latest_usage.is_object() && !latest_usage.empty()) {
+        // Claude Code hands over a response's tool calls one at a time, so one
+        // model request can span several steps; the provider marks the later
+        // ones. They add no request, usage record or status line.
+        const bool same_request = latest_usage.is_object() && latest_usage.value("_nebula_same_request", false);
+        if (same_request) {
+            --requests;
+            // Released where it was reserved: the runner for injected sources,
+            // make_provider_source otherwise.
+            if (turn.source_factory && turn.job_budget)
+                turn.job_budget->release_request();
+            else if (const auto* context = current_run_context(); context && context->job_budget)
+                context->job_budget->release_request();
+        } else if (latest_usage.is_object() && !latest_usage.empty()) {
             tokens += latest_usage.value("total_tokens",
                                          latest_usage.value("input_tokens", latest_usage.value("prompt_tokens", 0LL)) +
                                              latest_usage.value("output_tokens", latest_usage.value("completion_tokens", 0LL)));
@@ -642,13 +816,23 @@ TurnResult run_turn(TurnRequest turn) {
             tokens += static_cast<long long>(estimate_request_tokens(request_messages, live_system, live_tools)) +
                       static_cast<long long>((assistant_bytes + 3) / 4);
         }
-        if ((max_run_cost > 0 || max_daily_cost > 0) && latest_usage.is_object() && !latest_usage.empty()) {
+        if (!same_request && latest_usage.is_object() && !latest_usage.empty()) {
             const auto price =
                 nebula::runtime::request_usage_details(usage_identity, latest_usage).value("price_estimate", json::object());
-            if (price.value("status", "") == "estimated_api_cost" && price.contains("amount") && price["amount"].is_number())
+            if (price.value("status", "") == "estimated_api_cost" && price.contains("amount") && price["amount"].is_number()) {
                 run_cost += price["amount"].get<double>();
+                run_cost_known = true;
+            }
+            const long long input = nebula::runtime::usage_input_tokens(latest_usage);
+            if (input >= 0) {
+                context_tokens = input;
+                run_input_tokens += input;
+            }
+            run_cached_tokens += cached_input_tokens(latest_usage);
+            run_output_tokens +=
+                std::max(usage_number(latest_usage, "output_tokens"), usage_number(latest_usage, "completion_tokens"));
         }
-        if (!session_name.empty() && latest_usage.is_object() && !latest_usage.empty()) {
+        if (!same_request && !session_name.empty() && latest_usage.is_object() && !latest_usage.empty()) {
             size_t usage_message_count =
                 update_context_usage ? effective_messages_for_session(session_name, messages).size() : request_messages.size();
             record_llm_request(session_name, usage_purpose,
@@ -656,7 +840,7 @@ TurnResult run_turn(TurnRequest turn) {
                                : saw_error                    ? "error"
                                                               : "success",
                                latest_usage, update_context_usage, usage_message_count, provider_error, usage_identity);
-        } else if (!session_name.empty()) {
+        } else if (!same_request && !session_name.empty()) {
             std::string status = "missing_usage";
             if ((stop_flag && stop_flag->load()) || steer_cut)
                 status = "cancelled";
@@ -687,7 +871,7 @@ TurnResult run_turn(TurnRequest turn) {
                 cbs.on_retry(provider_retry_attempt + 1, max_provider_retries + 1, provider_error);
             if (!wait_for_retry(std::chrono::milliseconds(delay_ms), stop_flag)) {
                 if (deadline.expired.load())
-                    return fail("time_budget", "Run paused: time budget reached.");
+                    return time_limit();
                 return {TurnStatus::Cancelled};
             }
             continue;
@@ -704,7 +888,7 @@ TurnResult run_turn(TurnRequest turn) {
         }
 
         if (deadline.expired.load())
-            return fail("time_budget", "Run paused: time budget reached.");
+            return time_limit();
         if (cancelled) {
             nebula::debug::write("provider.request.cancelled",
                                  {{"provider", provider}, {"session", session_name}, {"run_id", run_id}, {"error", provider_error}});
@@ -742,13 +926,13 @@ TurnResult run_turn(TurnRequest turn) {
             tool_calls.front().responses_state = std::move(responses_state);
         for (auto& call : tool_calls) {
             if (deadline.expired.load())
-                return fail("time_budget", "Run paused: time budget reached.");
+                return time_limit();
             if (stop_flag->load())
                 return {TurnStatus::Cancelled};
             auto tool_result = execute_tool_call(call, messages, cbs, session_name, run_id, stop_flag, run_context);
             checkpoint();
             if (deadline.expired.load())
-                return fail("time_budget", "Run paused: time budget reached.");
+                return time_limit();
             if (stop_flag->load())
                 return {TurnStatus::Cancelled};
             if (max_repeated > 0 && !messages.empty() && messages.back().contains("result")) {
@@ -762,9 +946,63 @@ TurnResult run_turn(TurnRequest turn) {
                 previous.first = value;
                 if (previous.second >= max_repeated)
                     return fail("no_progress", "Run paused: repeated tool call returned the same result: " + call.name);
+                // Say so one call before the pause, so the model can change course
+                // instead of being stopped without warning.
+                if (previous.second >= 2 && previous.second == max_repeated - 1 && messages.back()["result"].is_object())
+                    messages.back()["result"]["harness_note"] =
+                        "This call returned the same result " + std::to_string(previous.second) +
+                        " times in a row. One more identical result pauses the run as making no progress: try a "
+                        "different call, or wait for the work in another way.";
             }
             if (tool_result.return_to_caller)
                 return {TurnStatus::Completed};
+        }
+        // Like FreeHand's meter: after each step that ran tools, store one line
+        // with the context size, the run's tokens, cost and time, and any limits,
+        // so the model can pace its work. It is stored (a silent event the
+        // transcript hides), so history stays append-only and the cache holds.
+        if (!session_name.empty() && !tool_calls.empty() && !same_request) {
+            const json window = context_window_status(session_name);
+            const long long window_tokens = window.value("window", 0LL);
+            std::vector<std::string> parts = {"step " + std::to_string(requests)};
+            if (context_tokens >= 0) {
+                std::string context = "context " + grouped_number(context_tokens) + " tokens";
+                if (window_tokens > 0) {
+                    context += " (" + std::to_string(context_tokens * 100 / window_tokens) + "% of " + grouped_number(window_tokens);
+                    const long long threshold = window.value("auto_compact", 0LL);
+                    if (use_compaction && window.value("auto_compact_enabled", false) && threshold > 0)
+                        context += "; auto-compact in " + grouped_number(std::max(0LL, threshold - context_tokens));
+                    context += ")";
+                }
+                parts.push_back(context);
+            }
+            if (run_input_tokens > 0 || run_output_tokens > 0) {
+                std::string used = "this run " + grouped_number(run_input_tokens) + " in";
+                if (run_cached_tokens > 0)
+                    used += " (" + grouped_number(run_cached_tokens) + " cached)";
+                used += ", " + grouped_number(run_output_tokens) + " out";
+                if (max_tokens > 0)
+                    used += " of a " + grouped_number(max_tokens) + "-token limit";
+                parts.push_back(used);
+            }
+            if (run_cost_known)
+                parts.push_back(usd(run_cost) + (max_run_cost > 0 ? " of " + usd(max_run_cost) : std::string()) + " estimated cost");
+            const auto elapsed_seconds =
+                std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - run_started).count();
+            parts.push_back(elapsed_text(elapsed_seconds) + (max_seconds > 0 ? " of " + minutes_text(max_seconds) : std::string()) +
+                            " elapsed");
+            if (max_requests > 0)
+                parts.push_back(std::to_string(requests) + " of " + grouped_number(max_requests) + " model requests");
+            std::string line;
+            for (const auto& part : parts)
+                line += (line.empty() ? "" : " | ") + part;
+            messages.push_back({{"role", "event"},
+                                {"event", "status"},
+                                {"silent", true},
+                                {"passive", true},
+                                {"content", nebula::harness::status_line(line)},
+                                {"created_at_ms", message_timestamp_ms()}});
+            checkpoint();
         }
         // All results sent back in one request on the next loop iteration.
     }

@@ -104,6 +104,7 @@
  */
 
 #include "linenoise.h"
+#include "platform/terminal_c.h"
 #include <ctype.h>
 #include <errno.h>
 #include <signal.h>
@@ -111,13 +112,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/ioctl.h>
-#include <sys/select.h>
-#include <sys/stat.h>
 #include <sys/types.h>
-#include <termios.h>
 #include <time.h>
-#include <unistd.h>
+
+#ifndef STDIN_FILENO
+#    define STDIN_FILENO 0
+#endif
+#ifndef STDOUT_FILENO
+#    define STDOUT_FILENO 1
+#endif
 
 #define LINENOISE_DEFAULT_HISTORY_MAX_LEN 100
 #define LINENOISE_MAX_LINE 65536
@@ -133,13 +136,12 @@ static char* linenoiseNoTTY(void);
 static void refreshLineWithCompletion(struct linenoiseState* ls, linenoiseCompletions* lc, int flags);
 static void refreshLineWithFlags(struct linenoiseState* l, int flags);
 
-static struct termios orig_termios; /* In order to restore at exit.*/
 static linenoiseWriteObserver* writeObserver = NULL;
 void linenoiseSetWriteObserver(linenoiseWriteObserver* observer) {
     writeObserver = observer;
 }
 static ssize_t linenoiseWrite(int fd, const void* data, size_t size) {
-    const ssize_t result = write(fd, data, size);
+    const ssize_t result = nubols_term_write(fd, data, size);
     if (result > 0 && fd == STDOUT_FILENO && writeObserver)
         writeObserver(data, (size_t)result);
     return result;
@@ -163,6 +165,15 @@ int linenoiseBufferInput(const char* data, size_t size) {
     queryInputLen += size;
     return 1;
 }
+int linenoisePrependInput(const char* data, size_t size) {
+    if (size > sizeof(queryInput) - queryInputLen)
+        return 0;
+    memmove(queryInput + size, queryInput + queryInputStart, queryInputLen);
+    memcpy(queryInput, data, size);
+    queryInputStart = 0;
+    queryInputLen += size;
+    return 1;
+}
 
 static ssize_t linenoiseRead(int fd, void* data, size_t size) {
     if (fd == STDIN_FILENO && queryInputLen) {
@@ -174,13 +185,13 @@ static ssize_t linenoiseRead(int fd, void* data, size_t size) {
             queryInputStart = 0;
         return (ssize_t)count;
     }
-    return read(fd, data, size);
+    return nubols_term_read(fd, data, size);
 }
 int linenoiseReadInput(char* data, size_t size) {
     return (int)linenoiseRead(STDIN_FILENO, data, size);
 }
 int linenoiseQueryCursorRow(int timeout_ms) {
-    if (queryInputLen || !isatty(STDIN_FILENO))
+    if (queryInputLen || !nubols_term_is_tty(STDIN_FILENO))
         return -1;
     char bytes[512];
     size_t used = 0;
@@ -194,14 +205,10 @@ int linenoiseQueryCursorRow(int timeout_ms) {
         long long remaining = deadline - ((long long)now.tv_sec * 1000 + now.tv_nsec / 1000000);
         if (remaining <= 0)
             break;
-        fd_set ready;
-        FD_ZERO(&ready);
-        FD_SET(STDIN_FILENO, &ready);
-        struct timeval timeout = {remaining / 1000, (remaining % 1000) * 1000};
-        const int available = select(STDIN_FILENO + 1, &ready, NULL, NULL, &timeout);
-        if (available < 0 && errno == EINTR)
+        const int available = nubols_term_wait_readable(STDIN_FILENO, (int)remaining);
+        if (available == -2)
             continue;
-        if (available <= 0 || read(STDIN_FILENO, bytes + used, 1) != 1)
+        if (available <= 0 || nubols_term_read(STDIN_FILENO, bytes + used, 1) != 1)
             break;
         bytes[++used] = '\0';
         if (bytes[used - 1] != 'R')
@@ -227,8 +234,12 @@ int linenoiseQueryCursorRow(int timeout_ms) {
 static linenoiseOutputCallback* outputCallback = NULL;
 static linenoisePageCallback* pageCallback = NULL;
 static linenoiseWheelCallback* wheelCallback = NULL;
+static linenoiseMouseCallback* mouseCallback = NULL;
 void linenoiseSetWheelCallback(linenoiseWheelCallback* callback) {
     wheelCallback = callback;
+}
+void linenoiseSetMouseCallback(linenoiseMouseCallback* callback) {
+    mouseCallback = callback;
 }
 void linenoiseSetPageCallback(linenoisePageCallback* callback) {
     pageCallback = callback;
@@ -261,10 +272,14 @@ void linenoiseSetEditorCallback(linenoiseEditorCallback* callback) {
     editorCallback = callback;
 }
 static linenoisePasteCallback* pasteCallback = NULL;
+static linenoiseTextPasteCallback* textPasteCallback = NULL;
 static linenoiseSubmitCallback* submitCallback = NULL;
 static linenoiseSpanCallback* spanCallback = NULL;
 void linenoiseSetPasteCallback(linenoisePasteCallback* callback) {
     pasteCallback = callback;
+}
+void linenoiseSetTextPasteCallback(linenoiseTextPasteCallback* callback) {
+    textPasteCallback = callback;
 }
 void linenoiseSetSubmitCallback(linenoiseSubmitCallback* callback) {
     submitCallback = callback;
@@ -282,7 +297,6 @@ static time_t ctrl_c_time = 0;
 
 /* Resize handling. */
 static volatile sig_atomic_t gotResize = 0;
-static struct sigaction prevWinchAction;
 static int winchHandlerInstalled = 0;
 
 int linenoiseCtrlCPending(void) {
@@ -295,31 +309,21 @@ int linenoiseCtrlCPending(void) {
     return 1;
 }
 
-static void handleWinchSignal(int sig) {
-    (void)sig;
+static void handleWinchSignal(void) {
     gotResize = 1;
 }
 
 static void installWinchHandler(void) {
-    struct sigaction sa;
-
     if (winchHandlerInstalled)
         return;
-
-    memset(&sa, 0, sizeof(sa));
-    sa.sa_handler = handleWinchSignal;
-    sigemptyset(&sa.sa_mask);
-    sa.sa_flags = 0;
-
-    if (sigaction(SIGWINCH, &sa, &prevWinchAction) == 0)
-        winchHandlerInstalled = 1;
+    nubols_term_install_resize_handler(handleWinchSignal);
+    winchHandlerInstalled = 1;
 }
 
 static void restoreWinchHandler(void) {
     if (!winchHandlerInstalled)
         return;
-
-    sigaction(SIGWINCH, &prevWinchAction, NULL);
+    nubols_term_remove_resize_handler();
     winchHandlerInstalled = 0;
     gotResize = 0;
 }
@@ -761,8 +765,6 @@ static int isUnsupportedTerm(void) {
 
 /* Raw mode: 1960 magic shit. */
 static int enableRawMode(int fd) {
-    struct termios raw;
-
     /* Test mode: when LINENOISE_ASSUME_TTY is set, skip terminal setup.
      * This allows testing via pipes without a real terminal. */
     if (getenv("LINENOISE_ASSUME_TTY")) {
@@ -772,33 +774,13 @@ static int enableRawMode(int fd) {
 
     if (rawmode)
         return 0;
-    if (!isatty(STDIN_FILENO))
+    if (!nubols_term_is_tty(STDIN_FILENO))
         goto fatal;
     if (!atexit_registered) {
         atexit(linenoiseAtExit);
         atexit_registered = 1;
     }
-    if (tcgetattr(fd, &orig_termios) == -1)
-        goto fatal;
-
-    raw = orig_termios; /* modify the original mode */
-    /* input modes: no break, no CR to NL, no parity check, no strip char,
-     * no start/stop output control. */
-    raw.c_iflag &= ~(BRKINT | ICRNL | INPCK | ISTRIP | IXON);
-    /* Keep newline-to-CRLF output while input remains raw for the composer. */
-    raw.c_oflag |= OPOST | ONLCR;
-    /* control modes - set 8 bit chars */
-    raw.c_cflag |= (CS8);
-    /* local modes - choing off, canonical off, no extended functions,
-     * no signal chars (^Z,^C) */
-    raw.c_lflag &= ~(ECHO | ICANON | IEXTEN | ISIG);
-    /* control chars - set return condition: min number of bytes and timer.
-     * We want read to return every single byte, without timeout. */
-    raw.c_cc[VMIN] = 1;
-    raw.c_cc[VTIME] = 0; /* 1 byte, no timer */
-
-    /* put terminal in raw mode after flushing */
-    if (tcsetattr(fd, TCSANOW, &raw) < 0)
+    if (nubols_term_enable_raw(fd) < 0)
         goto fatal;
     rawmode = 1;
     return 0;
@@ -814,26 +796,22 @@ static void disableRawMode(int fd) {
         rawmode = 0;
         return;
     }
-    /* Don't even check the return value as it's too late. */
-    if (rawmode && tcsetattr(fd, TCSANOW, &orig_termios) != -1)
+    if (rawmode) {
+        nubols_term_disable_raw(fd);
         rawmode = 0;
+    }
 }
 
 /* Terminal size must never depend on input: some PTYs initially report zero
  * columns and do not answer cursor queries. Use a safe width until resize. */
 static int getColumns(int ifd, int ofd) {
-    struct winsize ws;
     char* cols_env = getenv("LINENOISE_COLS");
     if (cols_env) {
         int cols = atoi(cols_env);
         if (cols > 0)
             return cols;
     }
-    if (ioctl(ofd, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0)
-        return ws.ws_col;
-    if (ifd != ofd && ioctl(ifd, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0)
-        return ws.ws_col;
-    return 80;
+    return nubols_term_columns(ifd, ofd);
 }
 
 /* Clear the screen. Used to handle ctrl+l */
@@ -1778,6 +1756,7 @@ int linenoiseEditStart(struct linenoiseState* l, int stdin_fd, int stdout_fd, ch
      * specific editing functionalities. */
     l->pending_byte = -1;
     l->bracketed_paste = initial_paste;
+    l->paste_start = 0;
     initial_paste = 0;
     l->in_completion = 0;
     l->ifd = stdin_fd != -1 ? stdin_fd : STDIN_FILENO;
@@ -1806,7 +1785,7 @@ int linenoiseEditStart(struct linenoiseState* l, int stdin_fd, int stdout_fd, ch
     /* If stdin is not a tty, stop here with the initialization. We
      * will actually just read a line from standard input in blocking
      * mode later, in linenoiseEditFeed(). */
-    if (!isatty(l->ifd) && !getenv("LINENOISE_ASSUME_TTY"))
+    if (!nubols_term_is_tty(l->ifd) && !getenv("LINENOISE_ASSUME_TTY"))
         return 0;
 
     if (initial_text) {
@@ -1818,7 +1797,7 @@ int linenoiseEditStart(struct linenoiseState* l, int stdin_fd, int stdout_fd, ch
         free(initial_text);
         initial_text = NULL;
     }
-    if (linenoiseWrite(l->ofd, "\033[?2004h", 8) < 0)
+    if (linenoiseWrite(l->ofd, "\033[?2004h\033[>4;2m\033[>1u", 20) < 0)
         return -1;
     installWinchHandler();
 
@@ -1862,19 +1841,15 @@ char* linenoiseEditMore = "If you see this, you are misusing the API: when linen
  */
 /* A lone Escape must not block the composer or terminal event pump. */
 static int readEscapeByte(int fd, char* byte) {
-    fd_set ready;
-    struct timeval timeout = {0, 50000};
-    FD_ZERO(&ready);
-    FD_SET(fd, &ready);
     if (fd == STDIN_FILENO && queryInputLen)
         return linenoiseRead(fd, byte, 1) == 1;
-    return select(fd + 1, &ready, NULL, NULL, &timeout) > 0 && linenoiseRead(fd, byte, 1) == 1;
+    return nubols_term_wait_readable(fd, 50) > 0 && linenoiseRead(fd, byte, 1) == 1;
 }
 
 char* linenoiseEditFeed(struct linenoiseState* l) {
     /* Not a TTY, pass control to line reading without character
      * count limits. */
-    if (!isatty(l->ifd) && !getenv("LINENOISE_ASSUME_TTY"))
+    if (!nubols_term_is_tty(l->ifd) && !getenv("LINENOISE_ASSUME_TTY"))
         return linenoiseNoTTY();
 
     char c;
@@ -1885,27 +1860,21 @@ char* linenoiseEditFeed(struct linenoiseState* l) {
         return linenoiseEditMore;
 
     /* When Ctrl+C is pending, use select() so we can auto-expire the hint after 3s. */
-    if (ctrl_c_pending) {
+    if (ctrl_c_pending && l->pending_byte < 0) {
         time_t now = time(NULL);
         long elapsed = (long)(now - ctrl_c_time);
         if (elapsed >= 3) {
             ctrl_c_pending = 0;
             refreshLine(l);
         } else {
-            struct timeval tv;
-            tv.tv_sec = 3 - elapsed;
-            tv.tv_usec = 0;
-            fd_set fds;
-            FD_ZERO(&fds);
-            FD_SET(l->ifd, &fds);
-            int sel = select(l->ifd + 1, &fds, NULL, NULL, &tv);
+            int sel = nubols_term_wait_readable(l->ifd, (int)((3 - elapsed) * 1000));
             if (sel == 0) {
                 /* Timeout: 3s expired, clear hint and keep waiting for input. */
                 ctrl_c_pending = 0;
                 refreshLine(l);
                 return linenoiseEditMore;
             }
-            if (sel < 0 && errno == EINTR) {
+            if (sel == -2) {
                 if (handlePendingResize(l))
                     return linenoiseEditMore;
                 return linenoiseEditMore;
@@ -1944,7 +1913,9 @@ char* linenoiseEditFeed(struct linenoiseState* l) {
     /* Only autocomplete when the callback is set. completeLine()
      * returns the character to be handled next, or zero when the
      * key was consumed to navigate completions. */
-    /* Any key other than Ctrl+C clears the double-press hint. */
+    /* Any key other than Ctrl+C clears the double-press hint. ESC is deferred
+     * until after CSI-u decoding so \033[99;5u (Ctrl+C) preserves it. */
+    const int saved_ctrl_c_pending = ctrl_c_pending;
     if (c != CTRL_C)
         ctrl_c_pending = 0;
 
@@ -2106,9 +2077,12 @@ char* linenoiseEditFeed(struct linenoiseState* l) {
                 }
                 report[used] = '\0';
                 unsigned int button, x, y;
-                if (complete && wheelCallback && sscanf(report, "%u;%u;%u", &button, &x, &y) == 3 && (button & 64) &&
-                    !(button & 128) && (button & 3) < 2)
-                    wheelCallback((button & 1) ? 1 : -1);
+                if (sscanf(report, "%u;%u;%u", &button, &x, &y) == 3) {
+                    if (complete && wheelCallback && (button & 64) && !(button & 128) && (button & 3) < 2)
+                        wheelCallback((button & 1) ? 1 : -1);
+                    else if (mouseCallback)
+                        mouseCallback((int)button, (int)x, (int)y, complete);
+                }
             } else if (seq[1] == 'M') {
                 /* Legacy X10 mouse encoding, used by older terminals. */
                 char report[3];
@@ -2118,92 +2092,117 @@ char* linenoiseEditFeed(struct linenoiseState* l) {
                         wheelCallback((button & 1) ? 1 : -1);
                 }
             } else if (seq[1] >= '0' && seq[1] <= '9') {
-                /* Extended escape, read additional byte. */
-                if (!readEscapeByte(l->ifd, seq + 2))
-                    break;
-                if ((seq[1] == '1' && seq[2] == '3') || (seq[1] == '2' && seq[2] == '7') || (seq[1] == '8' && seq[2] == '6') ||
-                    (seq[1] == '1' && seq[2] == '1')) {
-                    /* CSI-u / modifyOtherKeys encode modified Enter and V explicitly. */
-                    char sequence[48] = {seq[1], seq[2], 0}, extra;
-                    size_t used = 2;
-                    while (readEscapeByte(l->ifd, &extra)) {
-                        if (used + 1 < sizeof(sequence))
-                            sequence[used++] = extra;
-                        if (extra >= '@' && extra <= '~')
-                            break;
+                /* Read the full CSI parameter sequence up to its final byte ('@'..'~'). */
+                char sequence[48] = {seq[1], 0}, extra;
+                size_t used = 1;
+                while (readEscapeByte(l->ifd, &extra)) {
+                    if (used + 1 < sizeof(sequence))
+                        sequence[used++] = extra;
+                    if (extra >= '@' && extra <= '~')
+                        break;
+                }
+                sequence[used] = '\0';
+                const char final_byte = used > 0 ? sequence[used - 1] : 0;
+                if (final_byte == 'u') {
+                    /* Kitty keyboard protocol (CSI code[;modifier[:event]]u). */
+                    unsigned int code = 0, modifier = 1, event = 1;
+                    int consumed = 0, parsed = 0;
+                    if (sscanf(sequence, "%uu%n", &code, &consumed) == 1 && consumed == (int)used) {
+                        parsed = 1;
+                    } else if (sscanf(sequence, "%u;%uu%n", &code, &modifier, &consumed) == 2 && consumed == (int)used) {
+                        parsed = 1;
+                    } else if (sscanf(sequence, "%u;%u:%uu%n", &code, &modifier, &event, &consumed) == 3 && consumed == (int)used) {
+                        parsed = 1;
                     }
-                    sequence[used] = '\0';
-                    unsigned int code = 0, modifier = 0, key = 0, event = 0;
+                    if (parsed && (event == 1 || event == 2)) {
+                        if (code == 13) {
+                            if (modifier == 1)
+                                return linenoiseEditFeedChar(l, ENTER);
+                            if (modifier == 2 || modifier == 3 || modifier == 4) {
+                                char nl = '\n';
+                                if (linenoiseEditInsert(l, &nl, 1))
+                                    return NULL;
+                            }
+                        } else if (code == 9 && modifier == 1) {
+                            return linenoiseEditFeedChar(l, TAB);
+                        } else if (code == 127) {
+                            if (modifier == 1)
+                                linenoiseEditBackspace(l);
+                            else if (modifier == 3 || modifier == 5)
+                                linenoiseEditDeletePrevWord(l);
+                        } else if (code == 27 && modifier == 1) {
+                            if (saved_ctrl_c_pending) {
+                                ctrl_c_pending = 0;
+                                refreshLine(l);
+                            }
+                        } else if ((code == 86 || code == 118) && (modifier == 5 || modifier == 6) && pasteCallback) {
+                            char* pasted = pasteCallback(l->buf, l->buflen - l->len);
+                            if (pasted) {
+                                linenoiseEditInsert(l, pasted, strlen(pasted));
+                                free(pasted);
+                            }
+                        } else if (modifier == 5 && ((code >= 'a' && code <= 'z') || (code >= 'A' && code <= 'Z'))) {
+                            const char ctrl_byte = (char)(code & 0x1f);
+                            if (ctrl_byte == CTRL_C)
+                                ctrl_c_pending = saved_ctrl_c_pending;
+                            return linenoiseEditFeedChar(l, ctrl_byte);
+                        } else if (modifier == 3 && (code == 'b' || code == 'B')) {
+                            linenoiseEditMoveWordPrev(l);
+                        } else if (modifier == 3 && (code == 'f' || code == 'F')) {
+                            linenoiseEditMoveWordNext(l);
+                        }
+                    }
+                } else if (final_byte == '~') {
+                    unsigned int code = 0, modifier = 0, key = 0;
                     int consumed = 0;
-                    int enter = 0;
-                    int paste = 0;
-                    if (used > 0 && sequence[used - 1] == 'u') {
-                        if (sscanf(sequence, "%u;%uu%n", &code, &modifier, &consumed) == 2 && consumed == (int)used) {
-                            enter = code == 13;
-                            paste = code == 86 || code == 118;
-                        } else {
-                            consumed = 0;
-                            if (sscanf(sequence, "%u;%u:%uu%n", &code, &modifier, &event, &consumed) == 3 && consumed == (int)used) {
-                                enter = code == 13 && (event == 1 || event == 2);
-                                paste = (code == 86 || code == 118) && (event == 1 || event == 2);
+                    if (strcmp(sequence, "200~") == 0) {
+                        l->bracketed_paste = 1;
+                        l->paste_start = l->pos;
+                    } else if (strcmp(sequence, "201~") == 0) {
+                        l->bracketed_paste = 0;
+                        if (textPasteCallback && l->pos > l->paste_start && l->pos <= l->len) {
+                            size_t r_start = l->paste_start;
+                            size_t r_end = l->pos;
+                            char* replacement = textPasteCallback(l->buf, l->paste_start, l->pos, &r_start, &r_end);
+                            if (replacement) {
+                                const size_t rep_len = strlen(replacement);
+                                if (r_start <= r_end && r_end <= l->len && l->len - (r_end - r_start) + rep_len < l->buflen) {
+                                    memmove(l->buf + r_start + rep_len, l->buf + r_end, l->len - r_end + 1);
+                                    memcpy(l->buf + r_start, replacement, rep_len);
+                                    l->len = l->len - (r_end - r_start) + rep_len;
+                                    l->pos = r_start + rep_len;
+                                }
+                                free(replacement);
                             }
                         }
-                    } else if (used > 0 && sequence[used - 1] == '~') {
-                        if (sscanf(sequence, "%u;%u;%u~%n", &code, &modifier, &key, &consumed) == 3 && consumed == (int)used) {
-                            enter = code == 27 && key == 13;
-                            paste = code == 27 && (key == 86 || key == 118);
-                        }
-                    }
-                    if (enter && (modifier == 2 || modifier == 3 || modifier == 4)) {
-                        char nl = '\n';
-                        if (linenoiseEditInsert(l, &nl, 1))
-                            return NULL;
-                    }
-                    if (paste && (modifier == 5 || modifier == 6) && pasteCallback) {
-                        char* pasted = pasteCallback(l->buf, l->buflen - l->len);
-                        if (pasted) {
-                            linenoiseEditInsert(l, pasted, strlen(pasted));
-                            free(pasted);
-                        }
-                    }
-                } else if (seq[1] == '2' && seq[2] == '0') {
-                    char marker = 0, terminator = 0;
-                    if (readEscapeByte(l->ifd, &marker) && readEscapeByte(l->ifd, &terminator) && terminator == '~')
-                        l->bracketed_paste = marker == '0';
-                    if (terminator != '~') {
-                        char extra = terminator;
-                        while (!(extra >= '@' && extra <= '~') && readEscapeByte(l->ifd, &extra)) {
-                        }
-                    }
-                    if (!l->bracketed_paste)
                         refreshLine(l);
-                } else if (seq[2] == '~') {
-                    switch (seq[1]) {
-                    case '5':
+                    } else if (strcmp(sequence, "5~") == 0) {
                         if (pageCallback)
                             pageCallback(-1);
-                        break;
-                    case '6':
+                    } else if (strcmp(sequence, "6~") == 0) {
                         if (pageCallback)
                             pageCallback(1);
-                        break;
-                    case '3': /* Delete key. */
+                    } else if (strcmp(sequence, "3~") == 0) {
                         linenoiseEditDelete(l);
-                        break;
+                    } else if (sscanf(sequence, "%u;%u;%u~%n", &code, &modifier, &key, &consumed) == 3 && consumed == (int)used) {
+                        if (code == 27 && key == 13 && (modifier == 2 || modifier == 3 || modifier == 4)) {
+                            char nl = '\n';
+                            if (linenoiseEditInsert(l, &nl, 1))
+                                return NULL;
+                        } else if (code == 27 && (key == 86 || key == 118) && (modifier == 5 || modifier == 6) && pasteCallback) {
+                            char* pasted = pasteCallback(l->buf, l->buflen - l->len);
+                            if (pasted) {
+                                linenoiseEditInsert(l, pasted, strlen(pasted));
+                                free(pasted);
+                            }
+                        }
                     }
-                } else if (seq[1] == '1' && seq[2] == ';') {
-                    /* Ctrl+Arrow: \033[1;5A/B/C/D */
-                    char mod, dir;
-                    if (!readEscapeByte(l->ifd, &mod))
-                        break;
-                    if (!readEscapeByte(l->ifd, &dir))
-                        break;
-                    if (mod == '5') {
-                        if (dir == 'D')
-                            linenoiseEditMoveWordPrev(l);
-                        else if (dir == 'C')
-                            linenoiseEditMoveWordNext(l);
-                    }
+                } else if (used == 4 && sequence[0] == '1' && sequence[1] == ';' && (sequence[2] == '5' || sequence[2] == '3')) {
+                    /* Ctrl+Arrow / Alt+Arrow: \033[1;5A/B/C/D */
+                    if (final_byte == 'D')
+                        linenoiseEditMoveWordPrev(l);
+                    else if (final_byte == 'C')
+                        linenoiseEditMoveWordNext(l);
                 } else {
                     /* Late cursor reports must never become draft text. */
                     char extra = seq[2];
@@ -2268,11 +2267,22 @@ char* linenoiseEditFeed(struct linenoiseState* l) {
                 return NULL;
         }
         break;
-    case CTRL_U: /* Ctrl+u, delete the whole line. */
-        l->buf[0] = '\0';
-        l->pos = l->len = 0;
+    case CTRL_U: /* Ctrl+u, delete to start of current line (or preceding newline if at line start). */
+    {
+        if (l->pos == 0)
+            break;
+        size_t line_start = l->pos;
+        while (line_start > 0 && l->buf[line_start - 1] != '\n')
+            line_start--;
+        if (line_start == l->pos)
+            line_start--;
+        const size_t removed = l->pos - line_start;
+        memmove(l->buf + line_start, l->buf + l->pos, l->len - l->pos + 1);
+        l->len -= removed;
+        l->pos = line_start;
         refreshLine(l);
         break;
+    }
     case CTRL_K: /* Ctrl+k, delete from current to end of line. */
         l->buf[l->pos] = '\0';
         l->len = l->pos;
@@ -2298,7 +2308,7 @@ char* linenoiseEditFeed(struct linenoiseState* l) {
 void linenoiseSetContinuousMode(int active) {
     continuous_mode = active;
     if (!active) {
-        if (linenoiseWrite(STDOUT_FILENO, "\033[?2004l", 8) < 0) {
+        if (linenoiseWrite(STDOUT_FILENO, "\033[<u\033[>4;0m\033[?2004l", 19) < 0) {
         }
         disableRawMode(STDIN_FILENO);
     }
@@ -2314,10 +2324,10 @@ char* linenoiseEditFeedChar(struct linenoiseState* l, char byte) {
 }
 
 void linenoiseEditStop(struct linenoiseState* l) {
-    if (!isatty(l->ifd) && !getenv("LINENOISE_ASSUME_TTY"))
+    if (!nubols_term_is_tty(l->ifd) && !getenv("LINENOISE_ASSUME_TTY"))
         return;
     if (!continuous_mode) {
-        if (linenoiseWrite(l->ofd, "\033[?2004l", 8) < 0) {
+        if (linenoiseWrite(l->ofd, "\033[<u\033[>4;0m\033[?2004l", 19) < 0) {
         }
         disableRawMode(l->ifd);
     }
@@ -2358,12 +2368,8 @@ static char* linenoiseBlockingEdit(int stdin_fd, int stdout_fd, char* buf, size_
                 refreshLine(&l);
             }
             if (!linenoisePendingInput()) {
-                fd_set ready;
-                FD_ZERO(&ready);
-                FD_SET(l.ifd, &ready);
-                struct timeval timeout = {0, 100000};
-                int available = select(l.ifd + 1, &ready, NULL, NULL, &timeout);
-                if (available == 0 || (available < 0 && errno == EINTR))
+                int available = nubols_term_wait_readable(l.ifd, 100);
+                if (available == 0 || available == -2)
                     continue;
                 if (available < 0) {
                     res = NULL;
@@ -2455,11 +2461,13 @@ static char* linenoiseNoTTY(void) {
 char* linenoise(const char* prompt) {
     char buf[LINENOISE_MAX_LINE];
 
-    if (!isatty(STDIN_FILENO) && !getenv("LINENOISE_ASSUME_TTY")) {
+    if (!nubols_term_is_tty(STDIN_FILENO) && !getenv("LINENOISE_ASSUME_TTY")) {
         /* Not a tty: read from file / pipe. In this mode we don't want any
          * limit to the line size, so we call a function to handle that. */
         return linenoiseNoTTY();
     } else if (isUnsupportedTerm()) {
+        if (maskmode)
+            return NULL; /* Never fall back to echoed input for a secret. */
         size_t len;
 
         printf("%s", prompt);
@@ -2490,22 +2498,22 @@ void linenoiseFree(void* ptr) {
 
 /* ================================ History ================================= */
 
-/* Free the history, but does not reset it. Only used when we have to
- * exit() to avoid memory leaks are reported by valgrind & co. */
-static void freeHistory(void) {
+void linenoiseHistoryClear(void) {
     if (history) {
         int j;
 
         for (j = 0; j < history_len; j++)
             free(history[j]);
         free(history);
+        history = NULL;
+        history_len = 0;
     }
 }
 
 /* At exit we'll try to fix the terminal to the initial conditions. */
 static void linenoiseAtExit(void) {
     disableRawMode(STDIN_FILENO);
-    freeHistory();
+    linenoiseHistoryClear();
 }
 
 /* This is the API call to add a new entry in the linenoise history.
@@ -2628,15 +2636,13 @@ static char* linenoiseHistoryDecodeEntry(const char* line) {
 }
 
 int linenoiseHistorySave(const char* filename) {
-    mode_t old_umask = umask(S_IXUSR | S_IRWXG | S_IRWXO);
     FILE* fp;
     int j;
 
     fp = fopen(filename, "w");
-    umask(old_umask);
     if (fp == NULL)
         return -1;
-    fchmod(fileno(fp), S_IRUSR | S_IWUSR);
+    nubols_term_restrict_file(filename);
     for (j = 0; j < history_len; j++)
         linenoiseHistorySaveEntry(fp, history[j]);
     fclose(fp);

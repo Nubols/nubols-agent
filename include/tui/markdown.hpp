@@ -29,6 +29,9 @@ private:
         CodeBlock,  // inside ``` ... ```
         Header,     // counting '#' at line start
         InHeader,   // reading header text
+        LinkLabel,  // inside [...]
+        LinkMid,    // saw ']' after [...], checking for '('
+        LinkUrl,    // inside [...](...)
     };
 
     State state = State::Normal;
@@ -45,6 +48,10 @@ private:
     std::string span_buf; // content printed so far in the span
     int open_len = 0;     // visible chars of the opening marker
     int span_cols = 0;    // visible content chars printed (for rewind)
+
+    // Inline links
+    std::string link_label;
+    std::string link_url;
 
     // Header
     int header_level = 0;

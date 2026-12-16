@@ -7,7 +7,7 @@ Nubols is one program, `nubols`, that you run in a terminal inside a project. Th
 | System | How to install | Status |
 | --- | --- | --- |
 | Linux x86_64 | [Install script](#install-with-the-script) | Supported; Ubuntu 22.04 and 24.04 are the qualification targets |
-| Windows | `irm https://nubols.com/install.ps1 \| iex` in PowerShell installs it inside WSL 2; or run the install script in a WSL 2 Ubuntu terminal | Supported through WSL |
+| Windows x86_64 | `irm https://nubols.com/install.ps1 \| iex` in PowerShell installs native `nubols.exe` (set `$env:NUBOLS_WSL = '1'` to install inside WSL 2 instead) | Native Windows (x86_64) & WSL 2 |
 | macOS (Apple Silicon or Intel) | [Install script](#install-with-the-script) (experimental prebuilt) or [build from source](#build-on-macos) | Experimental; not release-tested; sandbox mode is not available |
 | Linux arm64, other distributions | [Install script with `--from-source`](#compile-it-yourself) | Not yet tested |
 
@@ -22,11 +22,25 @@ curl -fsSL https://nubols.com/install.sh | bash
 This downloads a ready-built Nubols for your system; nothing is compiled. The script installs it for your user only, never with `sudo`: the program goes in `~/.local/lib/nubols` and the `nubols` command in `~/.local/bin`. It checks each download against its published SHA-256 checksum and keeps the previous version so you can go back.
 
 ```sh
-curl -fsSL https://nubols.com/install.sh | bash -s -- --version 0.2.4   # a specific version
+curl -fsSL https://nubols.com/install.sh | bash -s -- --version 0.3.0   # a specific version
 curl -fsSL https://nubols.com/install.sh | bash -s -- --uninstall       # remove Nubols
 ```
 
 For the default installation, the script adds `~/.local/bin` to your Bash, Zsh or POSIX shell startup files when it is missing from `PATH`. Open a new terminal, or run `export PATH="$HOME/.local/bin:$PATH"` in the current one, then [check the installation](#check-the-installation). Other shells and custom `--prefix` locations receive manual PATH instructions. Uninstall preserves shell configuration. To read the script before running it, download it with `curl -fsSL https://nubols.com/install.sh -o install.sh`, read it, then run `bash install.sh`.
+
+### Install on Windows (native)
+
+In PowerShell (Windows 10/11 x86_64, no admin rights or WSL required):
+
+```powershell
+irm https://nubols.com/install.ps1 | iex
+```
+
+This downloads `nubols-windows-x86_64.zip`, verifies its SHA-256 checksum, installs `nubols.exe` into `%LOCALAPPDATA%\Nubols\bin`, and adds that folder to your user `PATH`. Shell tools use PowerShell (`pwsh.exe` if installed, otherwise `powershell.exe`; override with `NUBOLS_SHELL`). To install the Linux runtime inside WSL 2 instead, run:
+
+```powershell
+$env:NUBOLS_WSL = '1'; irm https://nubols.com/install.ps1 | iex
+```
 
 ### Compile it yourself
 
@@ -34,10 +48,10 @@ Add `--from-source` to clone Nubols and compile it on your machine instead, for 
 
 ```sh
 curl -fsSL https://nubols.com/install.sh | bash -s -- --from-source                 # the main branch
-curl -fsSL https://nubols.com/install.sh | bash -s -- --from-source --ref v0.2.4    # a release tag
+curl -fsSL https://nubols.com/install.sh | bash -s -- --from-source --ref v0.3.0    # a release tag
 ```
 
-It needs the [build tools](#build-from-source) below and takes a few minutes. The result is installed the same way, as version `0.2.4-src.<commit>`, and [`nubols update`](#update-and-uninstall) rebuilds it when the branch moves. `--repo URL` builds from another Git repository, such as your fork.
+It needs the [build tools](#build-from-source) below and takes a few minutes. The result is installed the same way, as version `0.3.0-src.<commit>`, and [`nubols update`](#update-and-uninstall) rebuilds it when the branch moves. `--repo URL` builds from another Git repository, such as your fork.
 
 ## Build from source
 
@@ -45,7 +59,7 @@ To build a checkout yourself, without the script: on Ubuntu, Debian or WSL Ubunt
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y build-essential make libcurl4-openssl-dev libssl-dev git ca-certificates
+sudo apt-get install -y build-essential make libcurl4-openssl-dev libssl-dev zlib1g-dev git ca-certificates
 make -j2 nubols
 mkdir -p ~/.local/bin
 install -m 755 nubols ~/.local/bin/nubols

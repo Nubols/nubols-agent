@@ -3,9 +3,13 @@
 #include "auth/api_key_store.hpp"
 #include "auth/codex_auth.hpp"
 #include "auth/firecrawl_auth.hpp"
+#include "config/agent_md.hpp"
 #include "config/config.hpp"
+#include "platform/fs.hpp"
 #include "platform/process.hpp"
 #include "platform/sandbox.hpp"
+#include "platform/terminal.hpp"
+#include "remote/antigravity_source.hpp"
 #include "remote/claude_cli_source.hpp"
 #include "remote/model_catalog.hpp"
 #include "remote/model_registry.hpp"
@@ -22,7 +26,6 @@
 #include <future>
 #include <iomanip>
 #include <iostream>
-#include <unistd.h>
 
 namespace fs = std::filesystem;
 using json = nlohmann::json;
@@ -35,18 +38,7 @@ std::string env(const char* name) {
 }
 
 bool on_path(const std::string& program) {
-    const std::string path = env("PATH");
-    size_t start = 0;
-    while (start <= path.size()) {
-        const size_t end = path.find(':', start);
-        const std::string dir = path.substr(start, end == std::string::npos ? std::string::npos : end - start);
-        if (!dir.empty() && access((fs::path(dir) / program).c_str(), X_OK) == 0)
-            return true;
-        if (end == std::string::npos)
-            break;
-        start = end + 1;
-    }
-    return false;
+    return nebula::platform::executable_on_path(program);
 }
 
 std::string age_text(long long seconds) {
@@ -108,6 +100,9 @@ std::vector<DoctorCheck> run_doctor_checks() {
     auto claude = std::async(std::launch::async, [] {
         return claude_cli_status();
     });
+    auto antigravity = std::async(std::launch::async, [] {
+        return antigravity_status();
+    });
 
     // Installation.
     const json version = nebula::runtime::version_json();
@@ -127,7 +122,7 @@ std::vector<DoctorCheck> run_doctor_checks() {
     add("Paths", "Workspace", fs::is_directory(workspace) ? "ok" : "fail", workspace.string());
     std::error_code error;
     fs::create_directories(state, error);
-    const bool writable = !error && access(state.c_str(), W_OK) == 0;
+    const bool writable = !error && fs::is_directory(state, error);
     add("Paths", "State directory", writable ? "ok" : "fail",
         state.string() + (writable ? "" : " (not writable: chats and sign-ins cannot be saved)"));
     size_t chats = 0;
@@ -144,11 +139,17 @@ std::vector<DoctorCheck> run_doctor_checks() {
 
     // Active model.
     const std::string provider_source = config_value_source("provider");
-    const std::string model_source = env("NUBOLS_MODEL").empty() ? config_value_source("model") : "NUBOLS_MODEL";
+    const auto default_profile = load_default_agent_file();
+    const std::string model_source = !env("NUBOLS_MODEL").empty() ? "NUBOLS_MODEL"
+                                     : default_profile            ? default_profile->source_file
+                                                                  : "";
     if (active_model.empty())
-        add("Model", "Default model", "warn", "none chosen; pick one with /models");
+        add("Model", "Default model", "warn",
+            "none chosen; set model: on the Default agent (" + nebula_dir() + "/agents/default.md) or pick one with /models");
     else
         add("Model", "Default model", "ok", active_model + (model_source.empty() ? "" : " (from " + model_source + ")"));
+    if (const auto leftovers = config_leftover_agent_settings_message(); !leftovers.empty())
+        add("Model", "Old settings", "warn", leftovers);
     add("Model", "Provider", active_provider.empty() ? "warn" : "ok",
         active_provider.empty() ? "none configured"
                                 : active_provider + (provider_source.empty() ? "" : " (from " + provider_source + ")"));
@@ -181,6 +182,15 @@ std::vector<DoctorCheck> run_doctor_checks() {
         : claude_state == "signed_out" ? "installed but not signed in; run /auth claude"
                                        : "claude CLI not found on PATH");
     provider_ready.push_back({"claude-agent", claude_ready});
+
+    const json agy_status = antigravity.get();
+    const std::string agy_state = agy_status.value("status", "unavailable");
+    const bool agy_ready = agy_state == "connected";
+    add("Providers", "Antigravity", agy_ready ? "ok" : (active_provider == "antigravity" ? "fail" : "off"),
+        agy_ready                   ? "connected (" + antigravity_executable() + ")"
+        : agy_state == "signed_out" ? "installed but not signed in; run /auth antigravity"
+                                    : "agy CLI not found on PATH");
+    provider_ready.push_back({"antigravity", agy_ready});
 
     credential("opencode-go", "OpenCode Go", "run /auth opencode or set NUBOLS_OPENCODE_GO_API_KEY");
     if (opencode.valid()) {
@@ -264,7 +274,7 @@ std::vector<DoctorCheck> run_doctor_checks() {
 
     // Model catalog.
     add("Catalog", "Model registry", "ok", model_registry_source());
-    const json meta = nebula::json_io::load_object(state / "cache" / "models.meta.json");
+    const json meta = nebula::json_io::load_object((state / "cache" / "models.meta.json").string());
     const bool fetch_enabled = env("NUBOLS_MODELS_FETCH") != "0" && cfg.value("model_registry_fetch", true);
     if (const long long checked = meta.value("checked_at", 0LL); checked > 0) {
         const long long age = static_cast<long long>(std::time(nullptr)) - checked;
@@ -296,7 +306,7 @@ int run_doctor(const CliOptions& options) {
         std::cout << report.dump(2) << "\n";
         return report["failures"].get<int>() ? 1 : 0;
     }
-    const bool color = isatty(STDOUT_FILENO) && env("NO_COLOR").empty();
+    const bool color = nebula::platform::is_stdout_tty() && env("NO_COLOR").empty();
     auto mark = [&](const std::string& status) {
         const char* code = status == "ok" ? "32" : status == "warn" ? "33" : status == "fail" ? "31" : "2";
         std::string label = status == "off" ? "--" : status;

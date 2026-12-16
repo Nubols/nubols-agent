@@ -3,9 +3,9 @@
 #include "runtime/execution/task_supervisor.hpp"
 #include "runtime/paths.hpp"
 #include "session/session_manager.hpp"
+#include "util/crypto.hpp"
 #include <filesystem>
 #include <map>
-#include <openssl/sha.h>
 #include <set>
 
 void run_cron_source(const std::shared_ptr<nebula::runtime::HookSourceState>&);
@@ -38,8 +38,8 @@ HooksConfig active_hooks() {
 namespace {
 std::map<std::string, std::shared_ptr<HookSourceState>> sources;
 std::string token_key(const std::string& token) {
-    unsigned char hash[SHA256_DIGEST_LENGTH];
-    SHA256(reinterpret_cast<const unsigned char*>(token.data()), token.size(), hash);
+    unsigned char hash[nebula::util::kSha256DigestLength];
+    nebula::util::sha256(token.data(), token.size(), hash);
     return std::string(reinterpret_cast<char*>(hash), sizeof(hash));
 }
 } // namespace

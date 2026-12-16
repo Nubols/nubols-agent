@@ -1,6 +1,7 @@
 #include "session/chat_search.hpp"
 #include "session/chat_title.hpp"
 #include "session/session.hpp"
+#include "util/allocator.hpp"
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -12,12 +13,14 @@
 
 namespace {
 namespace fs = std::filesystem;
+constexpr size_t kMaxSearchIndexTextBytes = 8 * 1024 * 1024;
+
 struct Document {
     fs::file_time_type transcript_time;
     uintmax_t size = 0;
     json entry;
     std::string title, project, text;
-    std::vector<std::string> messages;
+    bool text_cached = false;
 };
 std::string lower(std::string text) {
     for (char& c : text)
@@ -61,21 +64,45 @@ bool contains_all(const std::string& text, const std::vector<std::string>& terms
         return text.find(term) != std::string::npos;
     });
 }
-std::string snippet(const Document& doc, const std::vector<std::string>& terms) {
-    std::string text = doc.messages.empty() ? "" : doc.messages.back();
+std::string load_lowered_chat_text(const std::string& name) {
+    std::string out;
+    for (const auto& message : load_chat(name)) {
+        if (!message.is_object())
+            continue;
+        std::string text = message_text(message);
+        if (text.empty())
+            continue;
+        out += lower(std::move(text));
+        out += '\n';
+    }
+    return out;
+}
+
+std::string snippet_for_chat(const std::string& name, const std::vector<std::string>& terms) {
+    std::string text;
     size_t match = 0;
-    for (const auto& message : doc.messages) {
-        const std::string normalized = lower(message);
-        for (const auto& term : terms) {
-            const auto pos = normalized.find(term);
-            if (pos != std::string::npos) {
-                text = message;
-                match = pos;
-                goto found;
+    bool matched = false;
+    for (const auto& message : load_chat(name)) {
+        if (!message.is_object())
+            continue;
+        std::string msg = message_text(message);
+        if (msg.empty())
+            continue;
+        if (!matched) {
+            const std::string normalized = lower(msg);
+            for (const auto& term : terms) {
+                const auto pos = normalized.find(term);
+                if (pos != std::string::npos) {
+                    text = std::move(msg);
+                    match = pos;
+                    matched = true;
+                    break;
+                }
             }
+            if (!matched)
+                text = std::move(msg);
         }
     }
-found:
     size_t start = match > 65 ? match - 65 : 0;
     while (start > 0 && (static_cast<unsigned char>(text[start]) & 0xc0) == 0x80)
         --start;
@@ -91,19 +118,34 @@ json search_chats(const std::string& query, int limit, int offset) {
     static std::mutex mutex;
     static std::string root;
     static std::map<std::string, Document> index;
+    static size_t cached_text_bytes = 0;
     std::lock_guard<std::mutex> lock(mutex);
     if (root != nebula_dir()) {
         index.clear();
+        cached_text_bytes = 0;
         root = nebula_dir();
     }
     const auto names = list_chats();
     const std::set<std::string> present(names.begin(), names.end());
+    bool memory_churn = false;
     for (auto it = index.begin(); it != index.end();) {
-        if (!present.count(it->first))
+        if (!present.count(it->first)) {
+            if (it->second.text_cached)
+                cached_text_bytes -= it->second.text.size();
             it = index.erase(it);
-        else
+            memory_churn = true;
+        } else {
             ++it;
+        }
     }
+    const auto workspace = nebula_workspace_root();
+    std::map<std::pair<std::string, std::string>, std::string> resolved_cwds;
+    auto resolve_cached_cwd = [&](const SessionSummary& s) -> const std::string& {
+        auto [it, added] = resolved_cwds.try_emplace({s.raw_cwd, s.workspace_root});
+        if (added)
+            it->second = resolve_session_cwd_string(s.raw_cwd, s.workspace_root);
+        return it->second;
+    };
     for (const auto& name : names) {
         if (is_transient_chat(name))
             continue;
@@ -111,7 +153,11 @@ json search_chats(const std::string& query, int limit, int offset) {
         fs::path file = fs::path(root) / "chats" / (name + ".json");
         const auto time = fs::last_write_time(file, ec);
         if (ec) {
-            index.erase(name);
+            if (auto it = index.find(name); it != index.end()) {
+                if (it->second.text_cached)
+                    cached_text_bytes -= it->second.text.size();
+                index.erase(it);
+            }
             continue;
         }
         const auto size = fs::file_size(file, ec);
@@ -120,38 +166,39 @@ json search_chats(const std::string& query, int limit, int offset) {
         auto existing = index.find(name);
         // Parent workspace metadata can change independently: refresh metadata
         // every query, while decoding the large transcript only when changed.
-        const SessionMeta meta = load_session_meta(name);
+        const SessionSummary summary = load_session_summary(name);
+        const SessionMeta& meta = summary.meta;
         Document& doc = index[name];
         if (existing == index.end() || doc.transcript_time != time || doc.size != size) {
-            doc.messages.clear();
-            doc.text.clear();
-            for (const auto& message : load_chat(name)) {
-                if (!message.is_object())
-                    continue;
-                std::string text = message_text(message);
-                if (text.empty())
-                    continue;
-                doc.text += lower(text) + "\n";
-                doc.messages.push_back(std::move(text));
+            if (doc.text_cached) {
+                cached_text_bytes -= doc.text.size();
+                std::string{}.swap(doc.text);
+                doc.text_cached = false;
+            }
+            std::string lowered = load_lowered_chat_text(name);
+            if (cached_text_bytes + lowered.size() <= kMaxSearchIndexTextBytes) {
+                cached_text_bytes += lowered.size();
+                doc.text = std::move(lowered);
+                doc.text_cached = true;
             }
             doc.transcript_time = time;
             doc.size = size;
+            memory_churn = true;
         }
-        const auto cwd = load_session_cwd(meta.parent_chat.empty() ? name : meta.parent_chat);
-        const auto workspace = nebula_workspace_root();
+        const auto& cwd =
+            meta.parent_chat.empty() ? resolve_cached_cwd(summary) : resolve_cached_cwd(load_session_summary(meta.parent_chat));
         std::string project = cwd == workspace ? "Workspace" : fs::path(cwd).filename().string();
         if (project.empty())
             project = "Workspace";
         const std::string title = display_chat_title(meta.display_name.empty() ? name : meta.display_name);
         const auto system_time = std::chrono::time_point_cast<std::chrono::milliseconds>(time - fs::file_time_type::clock::now() +
                                                                                          std::chrono::system_clock::now());
-        auto [agent, _] = load_session_agent(name);
         doc.entry = {{"name", name},
                      {"display_name", title},
                      {"project", project},
                      {"cwd", cwd},
                      {"workspace_root", workspace},
-                     {"agent", agent},
+                     {"agent", summary.agent},
                      {"kind", meta.kind},
                      {"parent_chat", meta.parent_chat},
                      {"terminal", meta.terminal},
@@ -168,8 +215,9 @@ json search_chats(const std::string& query, int limit, int offset) {
         const Document* doc;
     };
     std::vector<Match> matches;
-    for (const auto& [_, doc] : index) {
-        if (!contains_all(doc.title + " " + doc.project + " " + doc.text, terms))
+    for (const auto& [name, doc] : index) {
+        const std::string& body = doc.text_cached ? doc.text : load_lowered_chat_text(name);
+        if (!contains_all(doc.title + " " + doc.project + " " + body, terms))
             continue;
         const int rank = contains_all(doc.title, terms) ? 0 : contains_all(doc.project, terms) ? 1 : 2;
         matches.push_back({rank, &doc});
@@ -212,8 +260,10 @@ json search_chats(const std::string& query, int limit, int offset) {
     json results = json::array();
     for (size_t i = static_cast<size_t>(offset); i < matches.size() && results.size() < static_cast<size_t>(limit); ++i) {
         json result = matches[i].doc->entry;
-        result["snippet"] = snippet(*matches[i].doc, terms);
+        result["snippet"] = snippet_for_chat(matches[i].doc->entry.value("name", ""), terms);
         results.push_back(std::move(result));
     }
+    if (memory_churn)
+        nebula::trim_process_memory();
     return {{"chats", results}, {"total", matches.size()}, {"total_chats", index.size()}, {"limit", limit}, {"offset", offset}};
 }

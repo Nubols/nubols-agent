@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from nubols_home import write_config
 
 def wire(protocol,text,complete=False):
     if protocol == "openai_chat_completions":
@@ -53,7 +54,7 @@ try:
         def batch(prompt):
             return subprocess.run([binary,"--batch",prompt,"--max-requests","2","--timeout","8","--workspace",directory,"--nubols-dir",str(state)],env=env,text=True,capture_output=True,timeout=12)
         for protocol in ("openai_chat_completions","anthropic_messages","openai_responses","internal_sse"):
-            (state/"config.json").write_text(json.dumps({"provider":"fixture","protocol":protocol,"model":"fixture","api_key":"test-only","url":f"http://127.0.0.1:{provider.server_port}/{protocol}","auto_summarize":False}))
+            write_config(state / 'config.json', json.dumps({"provider":"fixture","protocol":protocol,"model":"fixture","api_key":"test-only","url":f"http://127.0.0.1:{provider.server_port}/{protocol}","auto_summarize":False}))
             for prompt in ("DROP","TRUNCATED","CLEAN_EOF"):
                 result = batch(prompt)
                 assert result.returncode == 1,(protocol,prompt,result.returncode,result.stdout,result.stderr)

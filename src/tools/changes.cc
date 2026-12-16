@@ -1,5 +1,8 @@
 #include "tools/changes.hpp"
 
+#include "platform/fs.hpp"
+#include "platform/process.hpp"
+#include "platform/subprocess.hpp"
 #include "session/session.hpp"
 #include "util/json_io.hpp"
 
@@ -7,17 +10,13 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
-#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <mutex>
 #include <sstream>
 #include <string>
-#include <sys/file.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
-#include <unistd.h>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -26,37 +25,37 @@ namespace {
 std::atomic<unsigned long> g_change_sequence{0};
 std::mutex g_change_mutex;
 
-std::string shell_quote(const std::string& value) {
-    std::string out = "'";
-    for (char ch : value)
-        out += ch == '\'' ? "'\\''" : std::string(1, ch);
-    return out + "'";
-}
-
 struct CommandResult {
     int code = -1;
     std::string output;
 };
 
-CommandResult command(const std::string& value) {
+CommandResult git(const fs::path& repository, const std::vector<std::string>& arguments, bool trim = true) {
     CommandResult result;
-    FILE* pipe = popen((value + " 2>&1").c_str(), "r");
-    if (!pipe) {
+    nebula::platform::SubprocessOptions opts;
+    opts.argv.reserve(arguments.size() + 3);
+    opts.argv.push_back("git");
+    opts.argv.push_back("-C");
+    opts.argv.push_back(repository.string());
+    for (const auto& arg : arguments)
+        opts.argv.push_back(arg);
+    opts.stdin_null = true;
+    opts.stdout_pipe = true;
+    opts.merge_stderr_to_stdout = trim;
+    opts.stderr_null = !trim;
+
+    auto out = nebula::platform::run_command_capture(opts);
+    if (out.spawn_failed) {
         result.output = "cannot start git";
         return result;
     }
-    char buffer[4096];
-    while (fgets(buffer, sizeof(buffer), pipe))
-        result.output += buffer;
-    const int status = pclose(pipe);
-    result.code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-    while (!result.output.empty() && (result.output.back() == '\n' || result.output.back() == '\r'))
-        result.output.pop_back();
+    result.code = out.exit_code;
+    result.output = std::move(out.stdout_data);
+    if (trim) {
+        while (!result.output.empty() && (result.output.back() == '\n' || result.output.back() == '\r'))
+            result.output.pop_back();
+    }
     return result;
-}
-
-CommandResult git(const fs::path& repository, const std::string& arguments) {
-    return command("git -C " + shell_quote(repository.string()) + " " + arguments);
 }
 
 std::string workspace_key(const std::string& root) {
@@ -84,27 +83,16 @@ LedgerPaths paths_for(const std::string& workspace_root) {
 
 class LedgerLock {
 public:
-    explicit LedgerLock(const fs::path& path) {
-        std::error_code ec;
-        fs::create_directories(path.parent_path(), ec);
-        fd_ = open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-        if (fd_ >= 0 && flock(fd_, LOCK_EX) != 0) {
-            close(fd_);
-            fd_ = -1;
-        }
-    }
-    ~LedgerLock() {
-        if (fd_ >= 0) {
-            flock(fd_, LOCK_UN);
-            close(fd_);
-        }
-    }
+    explicit LedgerLock(const fs::path& path)
+        : lock_(path.string(), std::chrono::seconds(30), [] {
+            return false;
+        }) {}
     bool ok() const {
-        return fd_ >= 0;
+        return lock_.owns_lock();
     }
 
 private:
-    int fd_ = -1;
+    nebula::platform::ExclusiveFileLock lock_;
 };
 
 bool write_text(const fs::path& path, const std::string& content, std::string& error) {
@@ -138,8 +126,9 @@ bool atomic_replace(const fs::path& path, const std::string& content, bool prese
         error = "cannot create parent directories: " + ec.message();
         return false;
     }
-    const fs::path temporary = path.parent_path() / (path.filename().string() + ".nubols-restore-" + std::to_string(getpid()) + "-" +
-                                                     std::to_string(++sequence));
+    const fs::path temporary =
+        path.parent_path() / (path.filename().string() + ".nubols-restore-" + std::to_string(nebula::platform::process_id()) + "-" +
+                              std::to_string(++sequence));
     if (!write_text(temporary, content, error))
         return false;
     if (preserve_permissions && fs::exists(path)) {
@@ -180,23 +169,22 @@ bool initialize(const LedgerPaths& paths, const std::string& workspace_root, std
         error = "cannot create workspace ledger: " + ec.message();
         return false;
     }
-    chmod(paths.root.c_str(), 0700);
+    nebula::platform::restrict_dir_permissions(paths.root);
     const bool new_repository = !fs::exists(paths.repository / ".git");
     if (new_repository) {
         fs::create_directories(paths.repository, ec);
-        if (ec || git(paths.repository, "init -q").code != 0) {
+        if (ec || git(paths.repository, {"init", "-q"}).code != 0) {
             error = "cannot initialize shadow Git repository; install Git on PATH and check state-directory permissions";
             return false;
         }
     }
-    if (git(paths.repository, "config user.name " + shell_quote("Nubols Change Ledger")).code != 0 ||
-        git(paths.repository, "config user.email " + shell_quote("nubols@localhost")).code != 0 ||
-        git(paths.repository, "config commit.gpgsign false").code != 0 ||
-        git(paths.repository, "config core.autocrlf false").code != 0 ||
-        git(paths.repository, "config core.safecrlf false").code != 0 ||
+    if (git(paths.repository, {"config", "user.name", "Nubols Change Ledger"}).code != 0 ||
+        git(paths.repository, {"config", "user.email", "nubols@localhost"}).code != 0 ||
+        git(paths.repository, {"config", "commit.gpgsign", "false"}).code != 0 ||
+        git(paths.repository, {"config", "core.autocrlf", "false"}).code != 0 ||
+        git(paths.repository, {"config", "core.safecrlf", "false"}).code != 0 ||
         !write_text(paths.repository / ".git/info/attributes", "* -text -filter -ident\n", error) ||
-        (new_repository &&
-         git(paths.repository, "commit -q --allow-empty -m " + shell_quote("Initialize workspace ledger")).code != 0)) {
+        (new_repository && git(paths.repository, {"commit", "-q", "--allow-empty", "-m", "Initialize workspace ledger"}).code != 0)) {
         if (error.empty())
             error = "cannot configure shadow Git repository; check Git availability and state-directory permissions";
         return false;
@@ -262,25 +250,25 @@ bool stage_snapshot(const LedgerPaths& paths, const fs::path& relative, bool exi
     if (exists) {
         if (!write_text(target, content, error))
             return false;
-        CommandResult added = git(paths.repository, "add -f -- " + shell_quote(relative.generic_string()));
+        CommandResult added = git(paths.repository, {"add", "-f", "--", relative.generic_string()});
         if (added.code != 0) {
             error = "cannot stage ledger snapshot: " + added.output;
             return false;
         }
     } else {
         fs::remove(target, ec);
-        CommandResult removed = git(paths.repository, "rm -q --ignore-unmatch -- " + shell_quote(relative.generic_string()));
+        CommandResult removed = git(paths.repository, {"rm", "-q", "--ignore-unmatch", "--", relative.generic_string()});
         if (removed.code != 0) {
             error = "cannot stage removed ledger file: " + removed.output;
             return false;
         }
     }
-    CommandResult committed = git(paths.repository, "commit -q --allow-empty -m " + shell_quote(message));
+    CommandResult committed = git(paths.repository, {"commit", "-q", "--allow-empty", "-m", message});
     if (committed.code != 0) {
         error = "cannot commit ledger snapshot: " + committed.output;
         return false;
     }
-    CommandResult head = git(paths.repository, "rev-parse HEAD");
+    CommandResult head = git(paths.repository, {"rev-parse", "HEAD"});
     if (head.code != 0) {
         error = "cannot resolve ledger commit";
         return false;
@@ -288,7 +276,7 @@ bool stage_snapshot(const LedgerPaths& paths, const fs::path& relative, bool exi
     commit = head.output;
     blob.clear();
     if (exists) {
-        CommandResult oid = git(paths.repository, "rev-parse " + shell_quote("HEAD:" + relative.generic_string()));
+        CommandResult oid = git(paths.repository, {"rev-parse", "HEAD:" + relative.generic_string()});
         if (oid.code != 0) {
             error = "cannot resolve ledger blob";
             return false;
@@ -314,8 +302,8 @@ bool save_journal(const LedgerPaths& paths, const json& journal) {
 
 std::string patch_between(const LedgerPaths& paths, const std::string& before_commit, const std::string& after_commit,
                           const fs::path& relative) {
-    CommandResult diff = git(paths.repository, "diff --no-color --no-ext-diff --unified=3 " + shell_quote(before_commit) + " " +
-                                                   shell_quote(after_commit) + " -- " + shell_quote(relative.generic_string()));
+    CommandResult diff = git(paths.repository, {"diff", "--no-color", "--no-ext-diff", "--unified=3", before_commit, after_commit,
+                                                "--", relative.generic_string()});
     return diff.code == 0 ? diff.output : "";
 }
 
@@ -324,24 +312,12 @@ bool blob_content(const LedgerPaths& paths, const std::string& blob, bool exists
         content.clear();
         return true;
     }
-    CommandResult result = git(paths.repository, "cat-file blob " + shell_quote(blob));
+    CommandResult result = git(paths.repository, {"cat-file", "blob", blob}, /*trim=*/false);
     if (result.code != 0) {
-        error = "cannot read ledger blob: " + result.output;
+        error = "cannot read ledger blob";
         return false;
     }
-    content = result.output;
-    // popen output trimming is useful for command metadata but file blobs must
-    // preserve final newlines. Re-read through a temporary checkout-free file.
-    const fs::path temporary = paths.root / ("blob-" + std::to_string(getpid()) + ".tmp");
-    CommandResult extracted = command("git -C " + shell_quote(paths.repository.string()) + " cat-file blob " + shell_quote(blob) +
-                                      " > " + shell_quote(temporary.string()));
-    if (extracted.code != 0 || !read_text(temporary, content, error)) {
-        std::error_code ignored;
-        fs::remove(temporary, ignored);
-        return false;
-    }
-    std::error_code ignored;
-    fs::remove(temporary, ignored);
+    content = std::move(result.output);
     return true;
 }
 

@@ -35,12 +35,31 @@ class BoundaryGuardTest(unittest.TestCase):
             for name in cases:
                 self.assertTrue(any(item.startswith(name + ":") for item in found), name)
 
+    def test_tui_cannot_import_runtime_or_server_internals(self):
+        with tempfile.TemporaryDirectory() as home:
+            root = Path(home)
+            dependencies = [
+                "runtime/execution/run_service.hpp", "session/session.hpp",
+                "tools/bash.hpp", "agent/runner.hpp", "config/config.hpp",
+                "auth/codex_auth.hpp", "remote/event_source.hpp", "hooks/hooks_runner.hpp",
+                "security/security_mode.hpp", "platform/sandbox.hpp", "nebulad/work_queue.hpp",
+                "http/http_server.hpp", "httplib.h", "../runtime/paths.hpp",
+                "tui/../session/session_manager.hpp", "../../include/agent/context.hpp",
+            ]
+            expected = set()
+            for name in ("src/tui/view.cc", "include/tui/view.hpp"):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("".join(f"#include <{dep}>\n" for dep in dependencies))
+                expected.update(f"{name}: include {dep}" for dep in dependencies)
+            self.assertEqual(violations(root), expected)
+
     def test_legitimate_adapters_and_oauth_transport(self):
         with tempfile.TemporaryDirectory() as home:
             root = Path(home)
             cases = {
                 "src/http/log.cc": "std::cerr << message;\n",
-                "src/tui/render.cc": "#include <runtime/execution/run_service.hpp>\nstd::cout << text;\n",
+                "src/tui/render.cc": "#include <client/runtime_api.hpp>\n#include <tui/colors.hpp>\nstd::cout << text;\n",
                 "src/nebulad/main.cc": "#include <http/hook_sources.hpp>\n",
                 "src/auth/codex_auth.cc": "#include \"httplib.h\"\n",
                 "src/runtime/format.cc": "snprintf(buffer, n, \"%d\", value);\n",

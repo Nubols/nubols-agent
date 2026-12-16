@@ -36,6 +36,7 @@
   "src/session/session_manager.cc: layer include tools/registry.hpp",
   "src/tools/configuration.cc: layer include runtime/configuration/configuration.hpp",
   "src/tools/control_subagent.cc: layer include agent/subagent.hpp",
+  "src/tools/control_subagent.cc: layer include runtime/execution/run_service.hpp",
   "src/tools/create_subagent.cc: layer include agent/subagent.hpp",
   "src/tools/create_subagent.cc: layer include runtime/execution/run_service.hpp",
   "src/tools/edit_file.cc: layer include runtime/configuration/configuration_documents.hpp",

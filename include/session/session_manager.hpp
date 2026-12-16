@@ -21,11 +21,14 @@ using json = nlohmann::json;
 // from the agent definition overriding the base config where specified.
 namespace nebula::runtime {
 struct CapabilityRule;
-}
+struct PendingTitle;
+} // namespace nebula::runtime
 SecurityMode default_security_mode();
 
 struct Session {
     std::string chat_name;
+    // In-memory work follows this session and expires when the session is removed.
+    std::shared_ptr<nebula::runtime::PendingTitle> pending_title;
     std::optional<AgentDef> agent;
     bool default_profile = false;
     std::string provider;
@@ -61,6 +64,10 @@ struct Session {
     std::string check_permission(const std::string& tool_name) const;
 };
 
+// The servers this session may use: its own selection, else its agent's, else
+// the catalog defaults. Sandbox mode leaves out local stdio servers.
+std::vector<std::string> enabled_mcp_servers(const Session& session);
+
 // Singleton. Manages all live sessions keyed by chat name. Thread-safe.
 class SessionManager {
 public:
@@ -69,7 +76,7 @@ public:
     // Returns a snapshot of the session for chat_name, creating it when absent.
     // If the session is newly created, agent is applied; otherwise agent is ignored.
     // Callers never receive references into the manager's internal container.
-    Session get_or_create(const std::string& chat_name, std::optional<AgentDef> agent = std::nullopt);
+    Session get_or_create(const std::string& chat_name, std::optional<AgentDef> agent = std::nullopt, bool warm_mcps_async = false);
 
     // Returns a stable value snapshot, or nullopt if the session does not exist.
     std::optional<Session> get(const std::string& chat_name) const;
@@ -126,9 +133,12 @@ public:
     json resource_snapshot() const;
 
 private:
+    static constexpr size_t kMaxIdleSessions = 16;
+
     // I/O is serialized separately from the live-session mutex. Only changed
     // persisted fields refresh, preserving unsaved overrides when disk is stable.
     void refresh_persisted_settings(const std::string& chat_name) const;
+    void evict_idle_sessions(const std::string& keep_chat);
     mutable std::mutex settings_mtx_;
     mutable std::unordered_map<std::string, SessionSettingsSnapshot> observed_settings_;
 
@@ -137,5 +147,7 @@ private:
     std::mutex create_mtx_;
     mutable std::mutex mtx_;
     mutable std::unordered_map<std::string, Session> sessions_;
+    mutable std::unordered_map<std::string, uint64_t> last_access_seq_;
+    mutable uint64_t access_seq_ = 0;
     std::unordered_map<std::string, std::shared_ptr<EventChannel>> event_buses_;
 };

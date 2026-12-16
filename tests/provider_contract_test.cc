@@ -138,6 +138,30 @@ void anthropic_stream_contract() {
         {{"model", "claude-opus-5-5"}, {"reasoning_effort", "xhigh"}, {"temperature", .7}, {"thinking", false}});
     require(!opus.contains("temperature") && !opus.contains("thinking") && opus["output_config"]["effort"] == "xhigh",
             "Opus 5.5 uses adaptive thinking and rejects obsolete request knobs");
+    const auto request_for = [](const std::string& model, const std::string& effort, json extra = json::object()) {
+        json settings = {{"model", model}, {"reasoning_effort", effort}};
+        settings.update(extra);
+        return build_anthropic_messages_request({{"messages", json::array({{{"role", "user"}, {"content", "test"}}})}}, settings);
+    };
+    for (const char* model : {"claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-opus-5", "claude-opus-4-8"})
+        require(request_for(model, "low")["output_config"]["effort"] == "low", std::string("the picked effort reaches ") + model);
+    require(request_for("claude-opus-4-6", "xhigh")["output_config"]["effort"] == "high" &&
+                request_for("claude-opus-4-5", "max")["output_config"]["effort"] == "high" &&
+                request_for("claude-sonnet-5-5", "none")["output_config"]["effort"] == "low",
+            "an effort a model does not take becomes the nearest one it does");
+    require(!request_for("claude-haiku-4-5", "high").contains("output_config") &&
+                !request_for("claude-sonnet-4-5", "high").contains("output_config"),
+            "models that reject effort do not receive it");
+    const auto opus_48 = request_for("claude-opus-4-8", "high", {{"temperature", .5}});
+    require(opus_48["thinking"]["type"] == "adaptive" && !opus_48.contains("temperature"),
+            "Opus 4.8 gets adaptive thinking and no temperature");
+    require(!request_for("claude-opus-4-7", "high", {{"thinking", false}}).contains("thinking"),
+            "an agent that turns thinking off keeps it off on models where off is the default");
+    require(!request_for("claude-sonnet-5-5", "high").contains("thinking") &&
+                !request_for("claude-fable-5-2", "high", {{"temperature", .5}}).contains("temperature"),
+            "later models keep their default thinking and get no temperature");
+    require(request_for("claude-haiku-4-5", "high", {{"temperature", .5}})["temperature"] == .5,
+            "older models without thinking keep their temperature");
     const auto emit = [](AnthropicStreamParser& wire, const json& event) {
         return wire.feed("data: " + event.dump() + "\n\n");
     };
@@ -175,6 +199,20 @@ void anthropic_stream_contract() {
                 replayed["messages"][1]["content"][0]["signature"] == "signed-provider-state" &&
                 replayed["messages"][2]["content"].size() == 2,
             "Tool continuations echo signed thinking intact and group parallel tool results");
+    // The step's text, saved just before its calls, is already in the replay:
+    // it is not sent again, and never ahead of the signed thinking.
+    auto with_text = continuation;
+    with_text.insert(with_text.begin() + 1, json{{"role", "assistant"}, {"content", "Let me read both."}});
+    const auto replayed_with_text = build_anthropic_messages_request(
+        {{"messages", with_text}, {"anthropic_replay", {{completed[0].tool_id, completed[0].protocol_data}}}},
+        {{"model", "claude-opus-5-5"}});
+    require(replayed_with_text["messages"] == replayed["messages"],
+            "A step's saved text before replayed calls is not sent twice or before the thinking");
+    // Without a replay, the text and the calls form one assistant message.
+    const auto plain = build_anthropic_messages_request({{"messages", with_text}}, {{"model", "claude-opus-5-5"}});
+    require(plain["messages"][1]["role"] == "assistant" && plain["messages"][1]["content"][0]["text"] == "Let me read both." &&
+                plain["messages"][1]["content"][1]["type"] == "tool_use",
+            "A step's text and its tool calls are one assistant message");
     AnthropicStreamParser refusal;
     const auto refusal_events = emit(refusal, {{"type", "message_delta"}, {"delta", {{"stop_reason", "refusal"}}}});
     require(refusal_events.size() == 1 && refusal_events[0].type == EventType::Error && !refusal_events[0].retryable,

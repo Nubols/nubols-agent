@@ -59,6 +59,15 @@ with tempfile.TemporaryDirectory(prefix='nubols-search-http-') as directory:
             assert status == 200 and statistics['scope'] == 'local' and statistics['rangeDays'] == 7
             assert len(statistics['timeline']) == 7 and statistics['totals']['modelTurns'] == 0
             assert request('/usage', method='DELETE')[0] == 200
+            # Sidebar order: empty by default, saved as given, validated, private.
+            assert request('/sidebar/order') == (200, {'chats': [], 'projects': []})
+            order = {'chats': ['redis', 'other'], 'projects': ['__workspace__', '/w/app']}
+            put = lambda body, auth=True: request('/sidebar/order', auth, json.dumps(body).encode(), 'PUT')
+            assert put(order, False)[0] == 401 and request('/sidebar/order', False)[0] == 401
+            assert put(order) == (200, order) and request('/sidebar/order') == (200, order)
+            assert put({'chats': ['ok', 3], 'projects': []})[0] == 400
+            assert put({'chats': []})[0] == 400
+            assert request('/sidebar/order') == (200, order)
             assert (chats / 'redis.json').exists() and (state / 'config.json').exists()
             (root / 'notes.txt').write_text('hello workspace')
             (root / 'binary.dat').write_bytes(b'\x00\xff')
@@ -106,6 +115,30 @@ with tempfile.TemporaryDirectory(prefix='nubols-search-http-') as directory:
             assert [item['role'] for item in stored] == ['user', 'command']
             assert stored[0]['content'] == '/cwd'
             assert stored[0]['command_input'] is True
+            cwd_event = next(json.loads(line[6:]) for line in command_output.splitlines()
+                             if line.startswith('data: {') and 'command_result' in line)
+            assert cwd_event['output'] == stored[1]['output']
+            assert cwd_event['output'][0] == {'kind': 'field', 'label': 'Directory', 'values': [directory]}, cwd_event
+
+            def inspect(message, chat='web-command', authenticated=True):
+                return request('/chat/' + chat + '/commands/inspect', authenticated,
+                               json.dumps({'message': message}).encode())
+
+            original = (chats / 'web-command.json').read_bytes()
+            status, snapshot = inspect('/context')
+            assert status == 200 and snapshot['data']['messages'] == 2, snapshot
+            assert snapshot['output'] == [{'kind': 'context', 'label': '', 'values': []}]
+            assert inspect('/cwd') == (200, cwd_event)
+            assert inspect('/usage 2d')[1]['data']['days'] == 2
+            assert inspect('/config')[1]['data']['hooks']
+            assert inspect('/help', authenticated=False)[0] == 401
+            assert inspect('/help', chat='missing')[0] == 404
+            assert not (chats / 'missing.json').exists()
+            for rejected in [None, 42, '', 'help', '/cwd /tmp', '/config hooks off', '/safe *', '/compact',
+                             '/agent default', '/unknown', '/help\n/cwd']:
+                assert inspect(rejected)[0] == 400, rejected
+            assert inspect('/config')[1]['data']['hooks']
+            assert (chats / 'web-command.json').read_bytes() == original
             context_output = command('web-command', '/context')
             context_event = next(json.loads(line[6:]) for line in context_output.splitlines()
                                  if line.startswith('data: {') and 'command_result' in line)
@@ -117,6 +150,9 @@ with tempfile.TemporaryDirectory(prefix='nubols-search-http-') as directory:
             help_event = next(json.loads(line[6:]) for line in help_output.splitlines()
                               if line.startswith('data: {') and 'command_result' in line)
             assert help_event['format'] == 'help'
+            assert help_event['output'][0] == {'kind': 'heading', 'label': 'Commands:', 'values': []}
+            assert any(o['kind'] == 'list' and o['label'] == 'cwd' and o['values'] for o in help_event['output'])
+            assert inspect('/help') == (200, help_event)
             assert any(item['name'] == 'context' for item in help_event['data']['commands'])
             for text, kind, check in [
                 ('/usage 30d', 'usage', lambda data: data['days'] == 30 and len(data['daily']) == 30 and not data['costs']),
@@ -134,6 +170,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-search-http-') as directory:
             invalid_event = next(json.loads(line[6:]) for line in invalid_usage.splitlines()
                                  if line.startswith('data: {') and 'command_result' in line)
             assert invalid_event['format'] == 'text' and 'Usage: /usage' in invalid_event['content']
+            assert invalid_event['output'] == [{'kind': 'text', 'label': invalid_event['content'], 'values': []}]
             assert request('/files/upload?name=cv.pdf', False, b'pdf')[0] == 401
             assert request('/files/upload?name=..%2Fescape', data=b'bad')[0] == 400
             status, upload = request('/files/upload?name=cv.pdf', data=b'%PDF-example')
@@ -174,6 +211,62 @@ with tempfile.TemporaryDirectory(prefix='nubols-search-http-') as directory:
             (chats / 'redis.json').unlink()
             (chats / 'web-command.json').unlink()
             assert request('/chats/search')[1]['total_chats'] == 0
+
+            def seed(name, age, cwd=None, parent=None):
+                path = chats / (name + '.json')
+                path.write_text('[]')
+                os.utime(path, (age, age))
+                if cwd is not None:
+                    settings = {'cwd': str(cwd), 'project_root': directory}
+                    if parent:
+                        settings.update(kind='subagent', parent_chat=parent)
+                    (chats / (name + '.session')).write_text(json.dumps(settings))
+
+            seed('legacy', 50)
+            seed('outside', 40, root.parent)
+            seed('child', 30, root.parent, 'local')
+            seed('local', 20, root)
+            seed('missing', 10, root / 'missing')
+            select = '/chats?view=selection&saved=true&current=missing'
+            status, selection = request(select + '&scope=project&order=recent')
+            rows = selection['chats']
+            assert status == 200 and [row['name'] for row in rows] == ['local', 'child', 'missing'], rows
+            assert rows[0]['directory_available'] and rows[1]['depth'] == 1
+            assert rows[2]['active'] and rows[2]['directory_known'] and not rows[2]['directory_available']
+            assert request(select + '&scope=project')[1]['chats'][0]['name'] == 'missing'
+            rows = request(select + '&order=recent')[1]['chats']
+            assert rows[0]['name'] == 'legacy' and not rows[0]['directory_known'], rows
+            assert any(row['name'] == 'outside' for row in rows)
+            assert not (chats / 'legacy.session').exists()
+            assert all('directory_known' not in row for row in request('/chats')[1]['chats'])
+            assert request(select + '&scope=bad')[0] == 400
+            assert request(select + '&details=maybe')[0] == 400
+            full = request(select + '&order=recent')[1]
+            brief = request(select + '&order=recent&details=false')[1]
+            assert full['runtime_project'] == brief['runtime_project'] == directory
+            assert [row['name'] for row in brief['chats']] == [row['name'] for row in full['chats']]
+            assert all('sources' in row for row in full['chats']) and not any('sources' in row for row in brief['chats'])
+            assert request('/chat/absent/resume', data=b'{}')[0] == 404
+            assert request('/chat/missing/resume', data=b'{}')[0] == 409
+            assert request('/chat/legacy/resume', False, data=b'{}')[0] == 401
+            status, resumed = request('/chat/legacy/resume', data=b'{}')
+            assert status == 200 and resumed == {'chat': 'legacy', 'cwd': directory, 'legacy': True}, resumed
+            assert request('/chat/legacy/resume', data=b'{}')[1]['legacy'] is False
+            assert (chats / 'legacy.json').read_text() == '[]'
+
+            # Fork through the latest reply; delete can report an unknown chat.
+            latest = json.dumps({'through_message': 'latest'}).encode()
+            assert request('/chat/local/fork', data=latest)[0] == 400
+            assert request('/chat/local/fork', data=b'{"through_message": "newest"}')[0] == 400
+            (chats / 'local.json').write_text(json.dumps([
+                {'role': 'user', 'content': 'one'}, {'role': 'assistant', 'content': 'two'}, {'role': 'user', 'content': 'three'}]))
+            status, fork = request('/chat/local/fork', data=latest)
+            assert status == 201 and fork == {'chat': 'local fork', 'source': 'local'}, fork
+            assert [row['content'] for row in json.loads((chats / 'local fork.json').read_text())] == ['one', 'two']
+            assert request('/chat/local%20fork?strict=true', method='DELETE')[0] == 204
+            assert request('/chat/local%20fork?strict=true', method='DELETE')[0] == 404
+            assert request('/chat/local%20fork', method='DELETE')[0] == 204
+
             print('PASS: authenticated HTTP search, validation, updates and deletion')
         finally:
             process.terminate()

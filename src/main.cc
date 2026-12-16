@@ -1,28 +1,49 @@
 #include "cli/batch.hpp"
 #include "cli/batch_output.hpp"
+#include "cli/connect.hpp"
 #include "cli/doctor.hpp"
 #include "cli/options.hpp"
+#include "cli/runtime_host.hpp"
 #include "cli/update.hpp"
-#include "config/agent_md.hpp"
+#include "platform/terminal.hpp"
 #include "runtime/execution/command_owner.hpp"
 #include "runtime/runtime_info.hpp"
-#include "tui/app.hpp"
-#include "tui/terminal_capture.hpp"
 #include "util/allocator.hpp"
-#include "util/debug_log.hpp"
 
 #include <exception>
 #include <iostream>
 #include <string>
-#include <unistd.h>
+#include <vector>
 
-int main(int argc, char** argv) {
+static int run_cli(int argc, char** argv) {
     const int owner_entry = command_owner_entry(argc, argv);
     if (owner_entry >= 0)
         return owner_entry;
+    if (argc >= 2 && std::string(argv[1]) == "--internal-private-runtime") {
+        std::vector<char*> shifted;
+        shifted.reserve(static_cast<std::size_t>(argc));
+        shifted.push_back(argv[0]);
+        for (int i = 2; i < argc; ++i)
+            shifted.push_back(argv[i]);
+        nebula::configure_allocator();
+        const CliOptions cli = parse_cli_options(static_cast<int>(shifted.size()), shifted.data());
+        return run_private_runtime(cli, -1);
+    }
+    nebula::platform::enable_virtual_terminal();
     if (argc >= 2 && std::string(argv[1]) == "update")
         return run_update(argc, argv);
     nebula::configure_allocator();
+    if (argc >= 2 &&
+        (std::string(argv[1]) == "connect" || std::string(argv[1]) == "connections" || std::string(argv[1]) == "--ssh-runtime")) {
+        try {
+            if (std::string(argv[1]) == "connections")
+                return manage_connections(argc, argv);
+            return std::string(argv[1]) == "connect" ? connect_terminal(argc, argv) : serve_terminal();
+        } catch (const std::exception& error) {
+            std::cerr << "nubols: " << error.what() << "\n";
+            return 1;
+        }
+    }
     CliOptions cli = parse_cli_options(argc, argv);
     if (cli.help) {
         print_cli_help(std::cout, argv[0]);
@@ -48,45 +69,47 @@ int main(int argc, char** argv) {
     if (cli.configurer && cli.agent_name.empty())
         cli.agent_name = "configurer";
 
-    if (!cli.server_mode && !cli.batch_mode && !isatty(STDIN_FILENO)) {
+    if (!cli.server_mode && !cli.batch_mode && !nebula::platform::is_stdin_tty()) {
         std::cerr << "nubols: the TUI requires a terminal; use --serve to start the HTTP runtime or --batch to run a task\n";
         return 2;
     }
 
-    install_signal_handlers();
+    if (cli.batch_mode || cli.server_mode) {
+        if (cli.server_mode)
+            return run_server(cli);
+        stop_on_signals();
+        try {
+            return run_batch(cli);
+        } catch (const std::exception& error) {
+            std::cerr << "nubols: " << error.what() << "\n";
+            return 1;
+        }
+    }
 
     try {
-        if (cli.batch_mode)
-            return run_batch(cli);
-        std::unique_ptr<tui::TerminalCapture> capture;
-        if (!cli.server_mode)
-            capture = std::make_unique<tui::TerminalCapture>();
-        AppState app;
-        bootstrap_app(cli, app);
-        RuntimeThreads threads = start_runtime(app);
-
-        try {
-            if (cli.server_mode) {
-                run_server();
-            } else {
-                run_tui(app);
+        if (!cli.runtime_target.empty() && cli.runtime_target != "local") {
+            std::vector<std::string> storage = {"nubols", "connect", cli.runtime_target};
+            if (!cli.workspace_root.empty()) {
+                storage.push_back("--workspace");
+                storage.push_back(cli.workspace_root);
             }
-        } catch (...) {
-            // RuntimeThreads owns joinable std::threads. Shut them down before
-            // rethrowing so the original exception reaches the outer handler
-            // instead of std::thread::~thread calling std::terminate().
-            shutdown_runtime(app, threads);
-            throw;
+            if (cli.continue_chat)
+                storage.push_back("--continue");
+            std::vector<char*> cargs;
+            cargs.reserve(storage.size());
+            for (auto& s : storage)
+                cargs.push_back(s.data());
+            return connect_terminal(static_cast<int>(cargs.size()), cargs.data());
         }
-
-        shutdown_runtime(app, threads);
-        nebula::debug::write("runtime.shutdown", {{"status", "success"}});
-        nebula::debug::shutdown();
-        return 0;
+        if (cli.client_mode)
+            return client_terminal(cli);
+        return local_terminal(cli);
     } catch (const std::exception& error) {
-        nebula::debug::write("runtime.fatal", {{"error", error.what()}});
-        nebula::debug::shutdown();
         std::cerr << "nubols: " << error.what() << "\n";
         return 1;
     }
+}
+
+int main(int argc, char** argv) {
+    return run_cli(argc, argv);
 }

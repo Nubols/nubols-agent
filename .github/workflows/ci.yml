@@ -57,3 +57,29 @@ jobs:
         run: make -j2 CXX=clang++-18 CC=clang-18
       - name: Test
         run: make -j2 test CXX=clang++-18 CC=clang-18
+
+  windows:
+    name: Windows x86_64 (Zig cross-build)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Zig 0.17.1 and binutils
+        run: |
+          sudo apt-get update && sudo apt-get install -y binutils-mingw-w64-x86-64 cmake
+          curl -fsSL https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz | tar -xJ -C /tmp
+          echo "/tmp/zig-x86_64-linux-0.17.1" >> "$GITHUB_PATH"
+      - name: Build static Windows TLS/HTTP dependencies
+        run: sh scripts/build-cross-deps.sh x86_64-windows-gnu "$RUNNER_TEMP/win-deps"
+      - name: Cross-compile nubols.exe
+        run: |
+          make -j2 nubols.exe PLATFORM=windows OBJ_DIR=obj-win \
+            CXX="zig c++ -target x86_64-windows-gnu" \
+            CC="zig cc -target x86_64-windows-gnu" \
+            CURL_PREFIX="$RUNNER_TEMP/win-deps" \
+            MBEDTLS_PREFIX="$RUNNER_TEMP/win-deps"
+      - name: Verify only built-in Windows DLLs are imported
+        run: |
+          x86_64-w64-mingw32-objdump -p nubols.exe | grep "DLL Name:"
+          if x86_64-w64-mingw32-objdump -p nubols.exe | grep "DLL Name:" | grep -Eiv '(KERNEL32|WS2_32|bcrypt|CRYPT32|ADVAPI32|SHELL32|USER32|IPHLPAPI|api-ms-win-crt-).*\.dll'; then
+            echo "::error::nubols.exe imports a non-system DLL"; exit 1
+          fi

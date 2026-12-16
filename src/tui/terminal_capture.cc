@@ -1,5 +1,6 @@
 #include "tui/terminal_capture.hpp"
 #include "linenoise.h"
+#include "platform/terminal.hpp"
 #include "tui/display_lock.hpp"
 #include <algorithm>
 #include <cstdint>
@@ -7,8 +8,6 @@
 #include <iostream>
 #include <map>
 #include <streambuf>
-#include <sys/ioctl.h>
-#include <unistd.h>
 
 namespace tui {
 namespace {
@@ -143,10 +142,9 @@ class Surface {
 
 public:
     void geometry() {
-        winsize size{};
-        ioctl(STDOUT_FILENO, TIOCGWINSZ, &size);
-        const size_t cols = std::max(2, size.ws_col ? int(size.ws_col) : 80);
-        const size_t h = std::max(2, size.ws_row ? int(size.ws_row) : 24);
+        const auto size = nebula::platform::terminal_size();
+        const size_t cols = std::max(2, size.cols);
+        const size_t h = std::max(2, size.rows);
         const bool resized = cols != columns_ || h != height_;
         if (cols != columns_) {
             std::vector<Row> next;

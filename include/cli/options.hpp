@@ -9,6 +9,7 @@ struct CliOptions {
     BatchOutputFormat batch_output = BatchOutputFormat::Text;
     bool batch_output_set = false;
     bool server_mode = false;
+    bool client_mode = false;
     bool batch_mode = false;
     bool auto_approve = false;
     int batch_timeout = 1800;
@@ -25,6 +26,7 @@ struct CliOptions {
     bool doctor = false;
 
     std::string agent_name;
+    std::string runtime_target;
     std::string workspace_root;
     std::string nebula_dir;
     std::string error;

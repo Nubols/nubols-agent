@@ -2,12 +2,13 @@
 """Offline shell color/TTY passthrough, interactive input and nested Nubols."""
 import fcntl, json, os, pty, re, select, struct, subprocess, sys, tempfile, termios, time
 from pathlib import Path
+from nubols_home import write_config
 binary = str(Path(sys.argv[1]).resolve())
 with tempfile.TemporaryDirectory(prefix='nubols-shell-') as temp:
     root = Path(temp)
     for state in (root/'state', root/'.nubols'):
         state.mkdir()
-        (state/'config.json').write_text(json.dumps({'provider':'mock', 'model':'mock-model', 'url':'http://127.0.0.1:1'}))
+        write_config(state / 'config.json', json.dumps({'provider':'mock', 'model':'mock-model', 'url':'http://127.0.0.1:1'}))
     (root/'nubols').symlink_to(binary)
     env = {k:v for k,v in os.environ.items() if not k.startswith('NUBOLS_')}
     env.update(HOME=temp, TERM='xterm-256color', NUBOLS_OPENCODE_GO_BASE_URL='http://127.0.0.1:1')

@@ -78,6 +78,17 @@ When created, the child receives a small parent context packet:
 - parent compact summary, if available
 - otherwise a short recent parent context excerpt
 - the delegated task
+- the parent's `context`, when given: what it already found (files, line ranges,
+  decisions). The child is told to trust it instead of re-reading.
+
+`create_subagent` also takes optional `model` (a provider-prefixed id such as
+`claude-agent/claude-haiku-4-5`) and `reasoning_effort`; unset, the child uses
+the parent's. `list_subagents` reports each child's `tool_calls`, one model
+request each, so the cost of delegating is visible.
+
+A subagent starts without the parent's context and re-reads whatever it is not
+given. Delegate independent or parallel work, or reading-heavy work whose result
+is a short report; keep large, tightly connected changes in the parent.
 
 The child can inspect files and run tools according to inherited parent permissions, unless an explicit agent profile was selected. Its tool calls and intermediate messages stay in the child transcript.
 
@@ -90,15 +101,18 @@ The intended lifecycle is:
 - Parent creates a subagent with a name and task.
 - Child works in its own context and updates its own state.
 - Non-terminal updates are metadata only, useful for `/chats` and subagent listing.
-- Terminal states are `done`, `failed`, `blocked`, or `cancelled`.
+- Terminal states are `done`, `failed`, `blocked`, `cancelled`, or `paused`. `paused` means a run budget
+  (time, tokens, cost, or `NUBOLS_RUN_MAX_REQUESTS`) stopped the child; its history and work are kept.
 - When a child reaches a terminal state, the parent gets one notice with its state and report, the same way a finished [background terminal](terminals.md) is reported: before the parent's next model request if it is mid-turn, or as a new turn if it is idle. It is shown like any hook: a `[hook]` header, the report in gray, then the parent's reply.
 
 This keeps the parent context clean while still letting the parent react when delegated work finishes.
 
 The parent should not wait synchronously for child work. Instead, it can continue helping the user and later inspect child status with `list_subagents`. Finished child sessions remain visible beneath their parent in `/chats`. Searching either a parent or a child keeps the family visible, including children that do not match the query.
 
-`control_subagent` can cancel an active child or answer a child waiting for a
-permission/input choice. Choices are zero-based indices from the
+`control_subagent` can cancel an active child, answer a child waiting for a
+permission/input choice, or `continue` a finished child (for example a `paused` one) in its own
+session with an optional `message`. Continuing keeps everything the child already read, so it is
+cheaper than delegating the same task to a new subagent. Choices are zero-based indices from the
 `input_options` returned by `list_subagents`:
 
 When a child is waiting, the parent should describe the pending operation and
@@ -119,6 +133,10 @@ in the parent's tool permissions when you need that additional boundary.
 
 ```json
 {"chat":"sub-check-docs","action":"cancel"}
+```
+
+```json
+{"chat":"sub-check-docs","action":"continue","message":"Commit what you have, then finish the tests."}
 ```
 
 ## Parent/Child Communication

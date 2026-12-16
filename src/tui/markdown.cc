@@ -1,5 +1,6 @@
 #include "tui/markdown.hpp"
 #include "linenoise.h"
+#include "platform/terminal.hpp"
 #include "tui/colors.hpp"
 #include <algorithm>
 #include <cctype>
@@ -7,8 +8,6 @@
 #include <iomanip>
 #include <iostream>
 #include <sstream>
-#include <sys/ioctl.h>
-#include <unistd.h>
 #include <utility>
 
 namespace tui {
@@ -127,7 +126,7 @@ void StreamMarkdown::emit_code_line() {
 // ---- Tables ----
 
 static const char* table_color(const char* style) {
-    return isatty(STDOUT_FILENO) && !std::getenv("NO_COLOR") ? style : "";
+    return nebula::platform::is_stdout_tty() && !std::getenv("NO_COLOR") ? style : "";
 }
 
 static std::string trim_cell(const std::string& text) {
@@ -175,7 +174,30 @@ static std::vector<std::string> table_cells(const std::string& line) {
     return cells;
 }
 
+static bool is_link_scheme(const std::string& url) {
+    return url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0 || url.rfind("file://", 0) == 0 ||
+           url.rfind("mailto:", 0) == 0;
+}
+
 static std::string plain_cell(std::string text) {
+    // Strip markdown links [label](url) -> label.
+    size_t pos = 0;
+    while ((pos = text.find('[', pos)) != std::string::npos) {
+        const size_t close = text.find("](", pos + 1);
+        if (close == std::string::npos)
+            break;
+        const size_t end = text.find(')', close + 2);
+        if (end == std::string::npos)
+            break;
+        const std::string url = text.substr(close + 2, end - close - 2);
+        if (is_link_scheme(url)) {
+            const std::string label = text.substr(pos + 1, close - pos - 1);
+            text.replace(pos, end - pos + 1, label);
+            pos += label.size();
+        } else {
+            pos = close + 2;
+        }
+    }
     // Remove paired inline formatting delimiters without terminal cursor rewrites.
     for (const std::string marker : {"**", "__", "`", "*", "_"}) {
         size_t start = 0;
@@ -276,9 +298,8 @@ void StreamMarkdown::emit_table() {
                 }
             alignment[col] = numeric && seen ? 2 : 1;
         }
-    winsize size{};
-    ioctl(STDOUT_FILENO, TIOCGWINSZ, &size);
-    const int available = std::max(2, (size.ws_col ? int(size.ws_col) : 80) - 1);
+    const auto size = nebula::platform::terminal_size();
+    const int available = std::max(2, size.cols - 1);
     int total = int(count - 1) * 2;
     for (int width : widths)
         total += width;
@@ -482,6 +503,19 @@ void StreamMarkdown::flush() {
             emit_code_line();
         in_code_block = false;
         break;
+    case State::LinkLabel:
+        std::cout << '[' << link_label << std::flush;
+        link_label.clear();
+        break;
+    case State::LinkMid:
+        std::cout << '[' << link_label << ']' << std::flush;
+        link_label.clear();
+        break;
+    case State::LinkUrl:
+        std::cout << '[' << link_label << "](" << link_url << std::flush;
+        link_label.clear();
+        link_url.clear();
+        break;
     default:
         break;
     }
@@ -559,6 +593,13 @@ void StreamMarkdown::process(char c) {
         if (c == '`') {
             at_line_start = false;
             state = State::Backtick1;
+            return;
+        }
+        if (c == '[') {
+            at_line_start = false;
+            link_label.clear();
+            link_url.clear();
+            state = State::LinkLabel;
             return;
         }
         std::cout << c << std::flush;
@@ -789,6 +830,59 @@ void StreamMarkdown::process(char c) {
             return;
         }
         lang += c;
+        return;
+
+    // -------------------------------------------------------------- LinkLabel
+    case State::LinkLabel:
+        if (c == ']') {
+            state = State::LinkMid;
+            return;
+        }
+        if (c == '\n' || c == '[' || link_label.size() >= 256) {
+            std::cout << '[' << link_label << std::flush;
+            link_label.clear();
+            state = State::Normal;
+            process(c);
+            return;
+        }
+        link_label += c;
+        return;
+
+    case State::LinkMid:
+        if (c == '(') {
+            state = State::LinkUrl;
+            return;
+        }
+        std::cout << '[' << link_label << ']' << std::flush;
+        link_label.clear();
+        state = State::Normal;
+        process(c);
+        return;
+
+    case State::LinkUrl:
+        if (c == ')') {
+            if (!link_label.empty() && is_link_scheme(link_url)) {
+                if (nebula::platform::is_stdout_tty() && !std::getenv("NO_COLOR"))
+                    std::cout << kUnderline << link_label << kReset << line_style() << std::flush;
+                else
+                    std::cout << link_label << std::flush;
+            } else {
+                std::cout << '[' << link_label << "](" << link_url << ')' << std::flush;
+            }
+            link_label.clear();
+            link_url.clear();
+            state = State::Normal;
+            return;
+        }
+        if (c == '\n' || c == ' ' || c == '\t' || link_url.size() >= 2048) {
+            std::cout << '[' << link_label << "](" << link_url << std::flush;
+            link_label.clear();
+            link_url.clear();
+            state = State::Normal;
+            process(c);
+            return;
+        }
+        link_url += c;
         return;
 
     // -------------------------------------------------------------- CodeBlock

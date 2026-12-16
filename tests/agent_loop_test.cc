@@ -163,8 +163,62 @@ int main() {
                                                           : "no_progress"),
                 "budget reason is structured");
         require(calls == (kind == "repeated" ? 2 : 1), "no extra model request after budget exhaustion");
-        require(checkpoints.front().size() == 1 && checkpoints.back().back().value("role", "") == "tool_result",
+        const json& saved = checkpoints.back();
+        require(checkpoints.front().size() == 1 && saved.size() >= 2 && saved[saved.size() - 2].value("role", "") == "tool_result",
                 "user input and tool results are checkpointed");
+        require(saved.back().value("role", "") == "event" && saved.back().value("event", "") == "run_error" &&
+                    saved.back().value("error_code", "") == outcome.error_code,
+                "the budget stop is saved as the run's error");
+    }
+
+    {
+        // The call before the repeat pause carries a note in its result.
+        json history = json::array({{{"role", "user"}, {"content", "loop"}}});
+        TurnRequest repeat(history);
+        repeat.max_requests = 0;
+        repeat.max_total_tokens = 0;
+        repeat.max_repeated_results = 3;
+        std::vector<bool> noted;
+        repeat.source_factory = [&](const std::string&, const std::string&, const json& request, std::atomic<bool>*) {
+            noted.push_back(request["messages"].dump().find("One more identical result pauses the run") != std::string::npos);
+            return std::make_unique<VectorSource>(
+                std::vector<Event>{Event::tool_event("loop_probe", {{"value", 1}}, "same-" + std::to_string(noted.size()))});
+        };
+        const auto outcome = run_turn(std::move(repeat));
+        require(outcome.error_code == "no_progress", "identical results still pause the run");
+        require(noted == std::vector<bool>({false, false, true}), "the request before the pause carries the repeat note");
+    }
+
+    {
+        // A run near its budget gets one model-only note to save work and report.
+        json history = json::array({{{"role", "user"}, {"content", "loop"}}});
+        std::vector<int> warned;
+        json last_checkpoint;
+        TurnRequest near(history);
+        near.max_requests = 5;
+        near.max_total_tokens = 0;
+        near.checkpoint = [&](const json& state) {
+            last_checkpoint = state;
+        };
+        int calls = 0;
+        bool limits_shown = false;
+        near.source_factory = [&](const std::string&, const std::string&, const json& request, std::atomic<bool>*) {
+            ++calls;
+            if (calls == 1)
+                limits_shown = request["messages"].front().dump().find("This run has limits: 5 model requests") != std::string::npos;
+            if (request["messages"].dump().find("will pause at the limit") != std::string::npos)
+                warned.push_back(calls);
+            return std::make_unique<VectorSource>(
+                std::vector<Event>{Event::tool_event("loop_probe", {{"value", calls}}, "near-" + std::to_string(calls))});
+        };
+        const auto outcome = run_turn(std::move(near));
+        require(outcome.error_code == "request_budget" && calls == 5, "the near-limit run still stops at its budget");
+        require(warned == std::vector<int>{5}, "the limit note is sent once, at 80% of the budget");
+        require(last_checkpoint.dump().find("will pause at the limit") == std::string::npos, "the limit note is never stored");
+        require(limits_shown, "the first request shows the run's limits with the user's message");
+        require(last_checkpoint.front().value("harness", "").find("This run has limits:") != std::string::npos &&
+                    last_checkpoint.front().value("content", "") == "loop",
+                "the limits are stored as a harness note, leaving the user's text as written");
     }
 
     {
@@ -198,6 +252,43 @@ int main() {
         };
         exercise(false);
         exercise(true);
+        SessionManager::instance().remove(chat);
+        discard_transient_session_state(chat);
+    }
+
+    {
+        // After a step that ran tools, the model gets a stored status line.
+        const auto chat = new_transient_chat_id();
+        SessionManager::instance().get_or_create(chat);
+        json history = json::array({{{"role", "user"}, {"content", "status test"}}});
+        json saved;
+        TurnRequest request(history);
+        request.session_name = chat;
+        request.checkpoint = [&](const json& state) {
+            saved = state;
+        };
+        std::string second_request;
+        int calls = 0;
+        request.source_factory = [&](const auto&, const auto&, const json& body, auto*) {
+            ++calls;
+            if (calls == 2)
+                second_request = body["messages"].dump();
+            return std::make_unique<VectorSource>(
+                calls == 1 ? std::vector<Event>{Event::tool_event("loop_probe", {{"value", 5}}, "status-probe"),
+                                                Event::usage_event(
+                                                    {{"input_tokens", 1200}, {"cache_read_input_tokens", 800}, {"output_tokens", 40}})}
+                           : std::vector<Event>{Event::text_event("Done"), Event::done_event()});
+        };
+        const auto outcome = run_turn(std::move(request));
+        require(outcome.completed() && calls == 2, "the status run completes");
+        require(second_request.find("[status] step 1 | context 2,000 tokens") != std::string::npos &&
+                    second_request.find("this run 2,000 in (800 cached), 40 out") != std::string::npos &&
+                    second_request.find("elapsed") != std::string::npos,
+                "the request after a tool step carries the status line");
+        bool stored = false;
+        for (const auto& message : saved)
+            stored = stored || (message.value("event", "") == "status" && message.value("silent", false));
+        require(stored, "the status line is stored as a silent event");
         SessionManager::instance().remove(chat);
         discard_transient_session_state(chat);
     }

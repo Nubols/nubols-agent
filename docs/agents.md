@@ -6,7 +6,7 @@ An **agent** is a named configuration profile stored as a Markdown file with YAM
 
 - **Default:** uses the ordinary capability catalog, subject to selections and exclusions. Configuration tools are opt-in even here.
 - **Named profile:** explicitly selects native tools, MCPs, skills, commands and hooks. Omitted native tools are unavailable. Model and generation settings inherit when omitted.
-- **Default profile file:** `.nubols/default-agent.md` customizes Default with different omission rules; see below.
+- **Default agent file:** `.nubols/agents/default.md` customizes Default (model, effort, security, prompt) with different omission rules; see below.
 
 Project `AGENTS.md` rules always apply. Rule files in `.nubols/rules/` have a separate rule: an agent body replaces the ones it does not select, and an explicit `rules:` list opts files back in. Without a body or selector, your rule files stay active.
 
@@ -76,7 +76,7 @@ Provide feedback without making direct changes.
 
 ### Config overrides
 
-All fields are optional. When absent the base `.nubols/config.json` value is used.
+All fields are optional. When absent a named agent inherits the [Default agent](#default-agent)'s value.
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -150,17 +150,33 @@ child can always report completion.
 | `commands` | Custom command names. Absent = no custom commands. |
 | `rules` | Rule file names from `.nubols/rules/`. Omit with no body to keep your rules; a body replaces the ones not listed. Project `AGENTS.md` rules always apply. |
 
-## Default profile
+## Default agent
 
-The default session can be configured with `.nubols/default-agent.md`. It uses
-the same format as a named agent without changing the session into a named
-agent. Omitted selectors keep the ordinary default catalog; an explicit empty
-list such as `skills: []` disables that category.
+Default is an ordinary built-in agent profile. Nubols embeds one with no
+settings; `.nubols/agents/default.md` overrides it. Like any same-name agent, a
+project-level `default.md` replaces the global one as a whole: fields it omits
+are not taken from `~/.nubols/agents/default.md`.
 
-Default's model, reasoning effort and security mode are the global defaults set
-with `/config`, `/models` and `/effort` (Ctrl+D), shared by the TUI, Desktop and
-web. Those fields in `default-agent.md` are ignored; saving Default from Desktop
-writes them to `~/.nubols/config.json` instead.
+Default is where every chat's inherited model, reasoning effort, security mode,
+thinking and generation settings live; `config.json` only holds runtime and
+provider settings (see [configuration](config.md)). `/models`, `/effort`,
+`/config`, Desktop and web all edit this file, creating
+`~/.nubols/agents/default.md` from the built-in profile on first save:
+
+```markdown
+---
+model: opencode-go/gpt-5.6-luna
+reasoning_effort: high
+security_mode: sandbox
+---
+Answer briefly.
+```
+
+Default keeps its own omission rules: omitted selectors keep the ordinary
+catalog, and an explicit empty list such as `skills: []` disables that
+category. Without a `model:`, Nubols warns at startup and `nubols doctor` asks
+you to set one on the Default agent. The older `.nubols/default-agent.md` file
+and agent keys in `config.json` are ignored and reported as leftovers.
 
 ### Body
 

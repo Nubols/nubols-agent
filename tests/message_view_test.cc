@@ -29,6 +29,26 @@ int main() {
 
     raw.back()["responses_state"] = {{"items", json::array({{{"encrypted_content", "opaque"}}})}};
     json view = collapse_messages_for_api(raw);
+    const auto transcript = transcript_for_api(raw, false);
+    require(transcript.size() == raw.size() && transcript[1]["role"] == "tool_use" && transcript[2]["role"] == "tool_result",
+            "transcript retains separate calls and results at their history indices");
+    require(transcript[1]["args"] == raw[1]["args"] && transcript[2]["result"] == raw[2]["result"],
+            "transcript retains call arguments and results");
+    require(transcript.dump().find("responses_state") == std::string::npos, "transcript excludes continuation data");
+    auto redacted = transcript_for_api(
+        json::array({{{"role", "user"}, {"content", "prompt"}, {"display_content", "visible"}, {"harness", "private"}},
+                     {{"role", "thinking"}, {"content", "private"}},
+                     {{"role", "event"}, {"silent", true}, {"content", "private"}},
+                     {{"role", "event"}, {"hook", "workspace"}, {"passive", true}, {"change_id", "private"}, {"content", "private"}},
+                     {{"role", "shell"}, {"cmd", "pwd"}, {"output", "/tmp"}, {"exit_code", 0}, {"context", "private"}},
+                     {{"role", "assistant"}, {"stopped", true}, {"content", "partial"}}}),
+        true);
+    require(redacted.size() == 6 && redacted[0]["display_content"] == "visible" && redacted[4]["cmd"] == "pwd" &&
+                redacted[4]["output"] == "/tmp" && redacted[5]["stopped"] == true,
+            "transcript keeps shell and partial answers");
+    require(redacted.dump().find("private") == std::string::npos && redacted[1]["silent"] == true && redacted[2]["silent"] == true &&
+                redacted[3]["silent"] == true,
+            "silent placeholders preserve positions only");
     require(view.dump().find("responses_state") == std::string::npos, "private continuation state stays out of UI responses");
     require(view.size() == 3, "tool activity collapses into an assistant message");
     require(view[0].value("created_at_ms", 0LL) == 1000, "user timestamp survives the API projection");
@@ -75,6 +95,43 @@ int main() {
     require(collapse_messages_for_api(reasoning).size() == 2 && collapse_messages_for_api(reasoning, true).size() == 1 &&
                 collapse_messages_for_api(reasoning, true)[0]["role"] == "assistant",
             "hidden thinking is left out of the chat history");
+
+    const json status = {{"role", "event"}, {"event", "status"}, {"silent", true}, {"content", "[status] step 1"}};
+    const json steps = json::array({{{"role", "user"}, {"content", "go"}},
+                                    {{"role", "tool_use"}, {"id", "a"}, {"name", "bash"}, {"args", {{"cmd", "ls"}}}},
+                                    {{"role", "tool_result"}, {"id", "a"}, {"result", {{"output", "x"}}}},
+                                    status,
+                                    {{"role", "tool_use"}, {"id", "b"}, {"name", "bash"}, {"args", {{"cmd", "pwd"}}}},
+                                    {{"role", "tool_result"}, {"id", "b"}, {"result", {{"output", "/"}}}},
+                                    status,
+                                    {{"role", "assistant"}, {"content", "Done"}}});
+    const json grouped = collapse_messages_for_api(steps);
+    require(grouped.size() == 3 && grouped[1]["tool_calls"].size() == 2 && grouped[2].value("content", "") == "Done",
+            "status lines between tool steps keep the steps in one assistant message");
+
+    // Paging: 3 turns of user + assistant, history indexes 0..5.
+    json turns = json::array();
+    for (int turn = 0; turn < 3; ++turn) {
+        turns.push_back({{"role", "user"}, {"content", "q" + std::to_string(turn)}, {"history_start_index", turn * 2}});
+        turns.push_back({{"role", "assistant"}, {"content", "a" + std::to_string(turn)}, {"history_start_index", turn * 2 + 1}});
+    }
+    const json last = page_of_api_messages(turns, 2);
+    require(last["messages"].size() == 2 && last["messages"][0]["content"] == "q2" && last.value("has_more", false) &&
+                last.value("first_index", -1) == 4,
+            "the latest page is the newest messages");
+    const json widened = page_of_api_messages(turns, 1);
+    require(widened["messages"].size() == 2 && widened["messages"][0]["content"] == "q2",
+            "a page widens back to its turn's user message");
+    const json older = page_of_api_messages(turns, 2, last.value("first_index", 0LL));
+    require(older["messages"].size() == 2 && older["messages"][0]["content"] == "q1" && older.value("first_index", -1) == 2 &&
+                older.value("has_more", false),
+            "before returns the page before it");
+    const json first = page_of_api_messages(turns, 10, 2);
+    require(first["messages"].size() == 2 && !first.value("has_more", true) && first.value("first_index", -1) == 0,
+            "the first page has no more");
+    json steered = turns;
+    steered[4]["steered"] = true;
+    require(page_of_api_messages(steered, 1)["messages"][0]["content"] == "q1", "a steered message does not start a page");
 
     std::cout << "PASS: timestamped API message projection\n";
     return 0;

@@ -1,4 +1,5 @@
 #include "remote/model_catalog.hpp"
+#include "platform/tls.hpp"
 #include "remote/model_registry.hpp"
 
 #include "json.hpp"
@@ -95,6 +96,8 @@ std::optional<RuntimeModelInfo> infer_provider_model_route(const std::string& pr
 
     if (provider == "claude-agent")
         return RuntimeModelInfo{prefix + model_id, model_id, "Local Claude Code", provider, "", ProviderProtocol::InternalSse, {}};
+    if (provider == "antigravity")
+        return RuntimeModelInfo{prefix + model_id, model_id, "Antigravity", provider, "", ProviderProtocol::InternalSse, {}};
     if (provider == "codex")
         return infer_provider_model_route("openai-chatgpt", model_id);
     if (provider == "openai-chatgpt")
@@ -305,6 +308,7 @@ OllamaWindow ollama_window(const std::string& model) {
     }
     OllamaWindow window;
     if (CURL* curl = curl_easy_init()) {
+        nebula::platform::configure_curl_tls(curl);
         std::string body;
         const std::string url = base + "/api/show";
         const std::string payload = nlohmann::json{{"model", model}}.dump();

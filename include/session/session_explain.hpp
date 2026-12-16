@@ -2,6 +2,7 @@
 
 #include "json.hpp"
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -44,5 +45,9 @@ struct SessionExplanation {
     std::size_t tools_count = 0;
 };
 
-SessionExplanation explain_session(const std::string& chat_name);
+struct SessionExplainBatch;
+
+SessionExplanation explain_session(const std::string& chat_name, bool include_tools = true, SessionExplainBatch* batch = nullptr);
 json session_explanation_json(const SessionExplanation& explanation);
+
+std::shared_ptr<SessionExplainBatch> make_session_explain_batch();

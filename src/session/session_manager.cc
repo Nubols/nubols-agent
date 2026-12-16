@@ -13,13 +13,15 @@
 #include "runtime/execution/run_registry.hpp"
 #include "session/session.hpp"
 #include "tools/registry.hpp"
+#include "util/allocator.hpp"
 
 #include <algorithm>
 #include <filesystem>
 #include <unordered_set>
 
 SecurityMode default_security_mode() {
-    return parse_security_mode(load_config().value("security_mode", "default")).value_or(SecurityMode::Default);
+    const auto profile = load_default_agent_file();
+    return profile && profile->security_mode ? *profile->security_mode : SecurityMode::Default;
 }
 
 // ── Session ───────────────────────────────────────────────────────────────────
@@ -53,6 +55,14 @@ static bool session_mcp_enabled(const Session& sess, const std::string& name) {
     return !is_mcp_server_excluded_by_default(name, sess.cwd);
 }
 
+std::vector<std::string> enabled_mcp_servers(const Session& session) {
+    std::vector<std::string> names;
+    for (const auto& [name, _] : mcp_catalog(session.cwd))
+        if (session_mcp_enabled(session, name))
+            names.push_back(name);
+    return names;
+}
+
 std::string Session::check_permission(const std::string& tool_name) const {
     if (agent) {
         const auto it = agent->permissions.find(tool_name);
@@ -67,15 +77,23 @@ std::string Session::check_permission(const std::string& tool_name) const {
     return it == agent->permissions.end() ? "" : it->second;
 }
 
+// The Default agent's model uses config.json's provider/url endpoint when one
+// is set (custom endpoints such as Ollama); named agents route by model id.
+static std::string inherited_default_model(const Session& session) {
+    if (const char* env = std::getenv("NUBOLS_MODEL"); env && *env)
+        return env;
+    return session.default_profile && session.agent && session.agent->model ? *session.agent->model : config_get_model();
+}
+
 std::string Session::effective_provider() const {
-    if (provider.empty() && model.empty() && agent && agent->model)
+    if (provider.empty() && model.empty() && agent && agent->model && !default_profile)
         return resolve_runtime_model(*agent->model).provider;
     if (provider.empty() && model.empty()) {
-        // A configured default model with no provider, as in a hand-edited
-        // config.json, takes the provider its id names ("opencode-go/...").
-        const auto cfg = load_config();
-        if (cfg.value("provider", "").empty() && !cfg.value("model", "").empty())
-            if (const auto route = resolve_runtime_model(cfg.value("model", "")); !route.provider.empty())
+        // A default model with no configured provider takes the provider its
+        // id names ("opencode-go/...").
+        const auto default_model = inherited_default_model(*this);
+        if (load_config().value("provider", "").empty() && !default_model.empty())
+            if (const auto route = resolve_runtime_model(default_model); !route.provider.empty())
                 return route.provider;
     }
     const auto configured = provider.empty() ? load_config().value("provider", "") : provider;
@@ -85,19 +103,22 @@ std::string Session::effective_provider() const {
 std::string Session::effective_url() const {
     if (effective_provider() == "openai-chatgpt")
         return "https://api.openai.com/v1/responses";
-    if (url.empty() && model.empty() && agent && agent->model)
+    if (url.empty() && model.empty() && agent && agent->model && !default_profile)
         return resolve_runtime_model(*agent->model).url;
     if (url.empty() && model.empty()) {
         const auto cfg = load_config();
-        if (cfg.value("provider", "").empty() && cfg.value("url", "").empty() && !cfg.value("model", "").empty())
-            if (const auto route = resolve_runtime_model(cfg.value("model", "")); !route.url.empty())
+        const auto default_model = inherited_default_model(*this);
+        if (cfg.value("provider", "").empty() && cfg.value("url", "").empty() && !default_model.empty())
+            if (const auto route = resolve_runtime_model(default_model); !route.url.empty())
                 return route.url;
     }
     return url.empty() ? config_get_url() : url;
 }
 
 std::string Session::effective_model() const {
-    std::string resolved = !model.empty() ? model : ((agent && agent->model) ? *agent->model : config_get_model());
+    std::string resolved = !model.empty()                                ? model
+                           : (agent && agent->model && !default_profile) ? *agent->model
+                                                                         : inherited_default_model(*this);
     const auto provider = effective_provider();
     if (provider == "openai-chatgpt" && resolved.rfind("codex/", 0) == 0)
         resolved.erase(0, 6);
@@ -112,7 +133,8 @@ std::string Session::effective_reasoning_effort() const {
         return reasoning_effort;
     if (agent && agent->reasoning_effort)
         return *agent->reasoning_effort;
-    return load_config().value("reasoning_effort", "medium");
+    const auto profile = nebula::runtime::capabilities(cwd)->default_agent;
+    return profile && profile->reasoning_effort ? *profile->reasoning_effort : "medium";
 }
 
 std::string Session::effective_system_prompt(std::vector<nebula::runtime::CapabilityRule>* resolved_rules) const {
@@ -233,6 +255,13 @@ json Session::effective_tools_json() const {
     //                  If mcp is absent, no MCP tools are included.
     //   load_skill:    auto-included when agent->skills is non-empty (no tools entry needed).
     json filtered = json::array();
+    // Subagents multiply token use, so the parent-side tools are off unless
+    // the subagents setting is on. A configured agent that lists them keeps them.
+    const bool unrestricted = !agent || (default_profile && agent->permissions.empty());
+    const auto config = load_config();
+    const bool subagents_enabled = config.value("subagents_enabled", false);
+    // send_message wakes other sessions: off unless its setting is on, as subagents.
+    const bool send_message_enabled = config.value("send_message_enabled", false);
     for (auto& tool : all) {
         std::string name = tool.value("name", "");
         bool is_mcp = name.size() >= 5 && name.substr(0, 4) == "mcp:";
@@ -250,12 +279,28 @@ json Session::effective_tools_json() const {
                 filtered.push_back(tool);
             continue;
         }
+        // send_message and list_sessions come together: the setting turns on
+        // both, and an agent that lists one gets the other.
+        if (name == "send_message" || name == "list_sessions") {
+            if (meta.kind == "subagent" || (unrestricted && !send_message_enabled))
+                continue;
+            if (!unrestricted) {
+                auto permission = agent->permissions.find(name);
+                if (permission == agent->permissions.end())
+                    permission = agent->permissions.find(name == "list_sessions" ? "send_message" : "list_sessions");
+                if (permission == agent->permissions.end() || permission->second == "deny")
+                    continue;
+                filtered.push_back(tool);
+                continue;
+            }
+        }
         if (name == "create_subagent" || name == "list_subagents" || name == "control_subagent") {
             if (meta.kind == "subagent")
                 continue;
-            // Parent-side subagent tools follow the normal native-tool policy:
-            // unrestricted sessions receive them, configured agents must list
-            // them explicitly.
+            // All three come together with the subagents setting; configured
+            // agents must list them explicitly, as other native tools.
+            if (unrestricted && !subagents_enabled)
+                continue;
         }
 
         if (is_mcp) {
@@ -317,7 +362,7 @@ SessionManager& SessionManager::instance() {
     return inst;
 }
 
-Session SessionManager::get_or_create(const std::string& chat_name, std::optional<AgentDef> agent) {
+Session SessionManager::get_or_create(const std::string& chat_name, std::optional<AgentDef> agent, bool warm_mcps_async) {
     if (auto existing = get(chat_name))
         return *existing;
 
@@ -388,21 +433,76 @@ Session SessionManager::get_or_create(const std::string& chat_name, std::optiona
                                                  return !session_mcp_enabled(session, mcp_name);
                                              }),
                               session.loaded_mcps.end());
-    for (const auto& mcp_name : session.loaded_mcps)
-        ensure_mcp_server(mcp_name, session.cwd);
-    for (const auto& [mcp_name, _] : mcp_catalog(session.cwd)) {
-        if (!session_mcp_enabled(session, mcp_name))
-            continue;
+    for (const auto& mcp_name : enabled_mcp_servers(session)) {
         if (std::find(session.loaded_mcps.begin(), session.loaded_mcps.end(), mcp_name) == session.loaded_mcps.end())
             session.loaded_mcps.push_back(mcp_name);
-        ensure_mcp_server(mcp_name, session.cwd);
+    }
+    if (!warm_mcps_async) {
+        for (const auto& mcp_name : session.loaded_mcps)
+            ensure_mcp_server(mcp_name, session.cwd);
     }
     session.meta = load_session_meta(chat_name);
 
-    std::lock_guard<std::mutex> lock(mtx_);
-    auto [it, inserted] = sessions_.emplace(chat_name, session);
-    (void)inserted;
-    return it->second;
+    Session result;
+    bool check_eviction = false;
+    {
+        std::lock_guard<std::mutex> lock(mtx_);
+        auto [it, inserted] = sessions_.emplace(chat_name, session);
+        last_access_seq_[chat_name] = ++access_seq_;
+        check_eviction = inserted && sessions_.size() > kMaxIdleSessions;
+        result = it->second;
+    }
+    if (check_eviction)
+        evict_idle_sessions(chat_name);
+    return result;
+}
+
+void SessionManager::evict_idle_sessions(const std::string& keep_chat) {
+    const std::string active = active_chat();
+    std::unordered_set<std::string> busy;
+    for (const auto& run : RunRegistry::instance().snapshot())
+        busy.insert(run.chat_name);
+
+    size_t evicted = 0;
+    {
+        std::lock_guard<std::mutex> settings_lock(settings_mtx_);
+        std::lock_guard<std::mutex> lock(mtx_);
+        if (sessions_.size() <= kMaxIdleSessions)
+            return;
+
+        std::unordered_set<std::string> parents;
+        for (const auto& [name, s] : sessions_) {
+            if (!s.meta.parent_chat.empty())
+                parents.insert(s.meta.parent_chat);
+        }
+
+        std::vector<std::pair<uint64_t, std::string>> candidates;
+        for (const auto& [name, s] : sessions_) {
+            if (name == keep_chat || name == active || is_transient_chat(name))
+                continue;
+            if (busy.count(name) || parents.count(name) || event_buses_.count(name))
+                continue;
+            if (s.agent && s.agent->hooks && !s.agent->hooks->empty())
+                continue;
+            const auto seq_it = last_access_seq_.find(name);
+            candidates.push_back({seq_it == last_access_seq_.end() ? 0 : seq_it->second, name});
+        }
+        if (candidates.empty())
+            return;
+
+        std::sort(candidates.begin(), candidates.end());
+        const size_t excess = sessions_.size() - kMaxIdleSessions;
+        const size_t to_evict = std::min(excess, candidates.size());
+        for (size_t i = 0; i < to_evict; ++i) {
+            const auto& name = candidates[i].second;
+            sessions_.erase(name);
+            last_access_seq_.erase(name);
+            observed_settings_.erase(name);
+            ++evicted;
+        }
+    }
+    if (evicted > 0)
+        nebula::trim_process_memory();
 }
 
 void SessionManager::refresh_persisted_settings(const std::string& chat_name) const {
@@ -566,6 +666,7 @@ std::optional<Session> SessionManager::get(const std::string& chat_name) const {
         auto it = sessions_.find(chat_name);
         if (it == sessions_.end())
             return std::nullopt;
+        last_access_seq_[chat_name] = ++access_seq_;
         session = it->second;
     }
     // Resolve after releasing the session lock. Every caller receives one coherent
@@ -747,6 +848,7 @@ void SessionManager::remove(const std::string& chat_name) {
     std::lock_guard<std::mutex> settings_lock(settings_mtx_);
     std::lock_guard<std::mutex> lock(mtx_);
     sessions_.erase(chat_name);
+    last_access_seq_.erase(chat_name);
     observed_settings_.erase(chat_name);
     auto it = event_buses_.find(chat_name);
     if (it != event_buses_.end()) {
@@ -777,6 +879,7 @@ bool SessionManager::release_unused_transient(const std::string& chat_name) {
             if (name != chat_name && child.meta.parent_chat == chat_name)
                 return false;
         sessions_.erase(found);
+        last_access_seq_.erase(chat_name);
     }
     discard_transient_session_state(chat_name);
     return true;
@@ -807,6 +910,8 @@ void SessionManager::rename(const std::string& from, const std::string& to) {
         sessions_.erase(sit);
         moved.chat_name = to;
         sessions_[to] = std::move(moved);
+        last_access_seq_.erase(from);
+        last_access_seq_[to] = ++access_seq_;
     }
 
     auto bit = event_buses_.find(from);

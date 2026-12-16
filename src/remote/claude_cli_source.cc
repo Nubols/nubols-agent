@@ -1,10 +1,13 @@
 #include "remote/claude_cli_source.hpp"
 #include "runtime/usage/plan_limits.hpp"
 
+#include "platform/fs.hpp"
 #include "platform/process.hpp"
+#include "platform/subprocess.hpp"
 #include "remote/provider_process.hpp"
 #include "remote/tool_protocol.hpp"
 
+#include "runtime/execution/process_state.hpp"
 #include "runtime/execution/run_context.hpp"
 #include "runtime/input_images.hpp"
 #include "runtime/runtime_info.hpp"
@@ -22,19 +25,12 @@
 #include <cstring>
 #include <ctime>
 #include <deque>
-#include <fcntl.h>
 #include <filesystem>
 #include <map>
 #include <mutex>
 #include <set>
-#include <signal.h>
-#include <spawn.h>
 #include <sstream>
-#include <sys/wait.h>
 #include <thread>
-#include <unistd.h>
-
-extern char** environ;
 
 namespace {
 using json = nlohmann::json;
@@ -50,7 +46,7 @@ struct Connection {
 std::string executable_path() {
     const auto usable = [](const std::filesystem::path& path) {
         std::error_code error;
-        return std::filesystem::is_regular_file(path, error) && access(path.c_str(), X_OK) == 0;
+        return std::filesystem::is_regular_file(path, error);
     };
     if (const auto* override = std::getenv("NUBOLS_CLAUDE_CODE"); override && *override)
         return usable(override) ? override : "";
@@ -86,8 +82,8 @@ Connection connection(const std::atomic<bool>* stop_flag = nullptr) {
     return {executable, "connected", billing, identity};
 }
 
-// /models and status probes reuse a recent successful check. Turns still check
-// fresh, and a failed check is never reused so a new sign-in shows immediately.
+// /models and status probes reuse a recent check (30s when connected, 5s
+// otherwise). Turns still check fresh, and /auth claude clears the cache.
 std::mutex recent_mutex;
 std::chrono::steady_clock::time_point recent_expires;
 
@@ -98,8 +94,10 @@ Connection recent_connection() {
     const std::lock_guard lock(mutex);
     if (std::chrono::steady_clock::now() < expires)
         return last;
-    last = connection();
-    expires = last.status == "connected" ? std::chrono::steady_clock::now() + 30s : std::chrono::steady_clock::time_point{};
+    if (g_stop.load())
+        return {{}, "error", {}, {}};
+    last = connection(&g_stop);
+    expires = std::chrono::steady_clock::now() + (last.status == "connected" ? 30s : 5s);
     return last;
 }
 
@@ -268,10 +266,14 @@ std::string short_tool_name(const std::string& name) {
 }
 
 // The JSON a Nubols tool result becomes for Claude.
-json mcp_result(const json& result) {
+// `note`: the harness's status line for the step, a second text block of
+// its last result (see the continuation in stream()).
+json mcp_result(const json& result, const std::string& note = "") {
     const std::string text = result.is_string() ? result.get<std::string>() : result.dump();
-    return {{"content", json::array({{{"type", "text"}, {"text", text}}})},
-            {"isError", result.is_object() && result.contains("error")}};
+    json content = json::array({{{"type", "text"}, {"text", text}}});
+    if (!note.empty())
+        content.push_back({{"type", "text"}, {"text", note}});
+    return {{"content", std::move(content)}, {"isError", result.is_object() && result.contains("error")}};
 }
 
 // Identifies a message regardless of when it was stored.
@@ -355,54 +357,17 @@ public:
     }
 
     bool start(std::vector<std::string> args, const std::map<std::string, std::string>& set, const std::vector<std::string>& unset) {
-        int input[2], output[2];
-        if (nebula::platform::pipe_cloexec(input) != 0)
+        nebula::platform::SubprocessOptions opts;
+        opts.argv = std::move(args);
+        opts.env = set;
+        opts.unset_env = unset;
+        opts.stdin_pipe = true;
+        opts.stdout_pipe = true;
+        opts.stderr_null = true;
+        opts.own_process_tree = true;
+        proc_ = nebula::platform::Subprocess::spawn(opts);
+        if (!proc_)
             return false;
-        if (nebula::platform::pipe_cloexec(output) != 0) {
-            close(input[0]);
-            close(input[1]);
-            return false;
-        }
-        std::vector<std::string> environment;
-        for (char** entry = environ; entry && *entry; ++entry) {
-            const std::string item = *entry;
-            const auto name = item.substr(0, item.find('='));
-            if (set.count(name) || std::find(unset.begin(), unset.end(), name) != unset.end())
-                continue;
-            environment.push_back(item);
-        }
-        for (const auto& [name, value] : set)
-            environment.push_back(name + "=" + value);
-        std::vector<char*> envp, argv;
-        for (auto& item : environment)
-            envp.push_back(item.data());
-        envp.push_back(nullptr);
-        for (auto& argument : args)
-            argv.push_back(argument.data());
-        argv.push_back(nullptr);
-
-        posix_spawn_file_actions_t actions;
-        posix_spawnattr_t attributes;
-        posix_spawn_file_actions_init(&actions);
-        posix_spawnattr_init(&attributes);
-        const bool spawned = posix_spawn_file_actions_adddup2(&actions, input[0], STDIN_FILENO) == 0 &&
-                             posix_spawn_file_actions_adddup2(&actions, output[1], STDOUT_FILENO) == 0 &&
-                             posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) == 0 &&
-                             posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP) == 0 &&
-                             posix_spawnattr_setpgroup(&attributes, 0) == 0 &&
-                             posix_spawnp(&pid_, argv.front(), &actions, &attributes, argv.data(), envp.data()) == 0;
-        posix_spawnattr_destroy(&attributes);
-        posix_spawn_file_actions_destroy(&actions);
-        close(input[0]);
-        close(output[1]);
-        if (!spawned) {
-            pid_ = -1;
-            close(input[1]);
-            close(output[0]);
-            return false;
-        }
-        in_ = input[1];
-        out_ = output[0];
         reader_ = std::thread([this] {
             read_lines();
         });
@@ -411,19 +376,10 @@ public:
 
     bool send(const json& message) {
         const std::lock_guard lock(write_mutex_);
-        if (in_ < 0)
+        if (!proc_)
             return false;
         const std::string line = message.dump() + "\n";
-        size_t written = 0;
-        while (written < line.size()) {
-            const auto count = nebula::platform::write_no_sigpipe(in_, line.data() + written, line.size() - written);
-            if (count < 0 && errno == EINTR)
-                continue;
-            if (count <= 0)
-                return false;
-            written += static_cast<size_t>(count);
-        }
-        return true;
+        return proc_->write_stdin(line.data(), line.size());
     }
 
     // The next output line; nothing after `timeout`, or once the process has
@@ -448,40 +404,22 @@ public:
     void stop() {
         {
             const std::lock_guard lock(write_mutex_);
-            if (in_ >= 0)
-                close(in_);
-            in_ = -1;
+            if (proc_)
+                proc_->close_stdin();
         }
-        if (pid_ > 0) {
-            kill(-pid_, SIGTERM);
-            int status = 0;
-            const auto deadline = std::chrono::steady_clock::now() + 1s;
-            while (waitpid(pid_, &status, WNOHANG) == 0) {
-                if (std::chrono::steady_clock::now() >= deadline) {
-                    kill(-pid_, SIGKILL);
-                    while (waitpid(pid_, &status, 0) < 0 && errno == EINTR) {
-                    }
-                    break;
-                }
-                std::this_thread::sleep_for(20ms);
-            }
-            pid_ = -1;
-        }
+        if (proc_)
+            proc_->terminate(1000);
         if (reader_.joinable())
             reader_.join();
-        if (out_ >= 0)
-            close(out_);
-        out_ = -1;
+        proc_.reset();
     }
 
 private:
     void read_lines() {
         std::string partial;
         char buffer[16384];
-        while (true) {
-            const auto count = read(out_, buffer, sizeof(buffer));
-            if (count < 0 && errno == EINTR)
-                continue;
+        while (proc_) {
+            const int count = proc_->read_stdout(buffer, sizeof(buffer), -1);
             if (count <= 0)
                 break;
             partial.append(buffer, static_cast<size_t>(count));
@@ -505,8 +443,7 @@ private:
         ready_.notify_one();
     }
 
-    pid_t pid_ = -1;
-    int in_ = -1, out_ = -1;
+    std::unique_ptr<nebula::platform::Subprocess> proc_;
     std::thread reader_;
     std::mutex mutex_, write_mutex_;
     std::condition_variable ready_;
@@ -526,10 +463,11 @@ struct ClaudeSession {
         json rpc_id;
     };
     std::map<std::string, Held> held;    // tool_use id -> call Claude is waiting on
-    std::map<std::string, json> answers; // results that came before their call
+    std::map<std::string, json> answers; // MCP replies for results that came before their call
     std::set<std::string> announced;     // tool_use ids handed to Nubols
     bool in_turn = false;
     int next_request = 1;
+    long long pending_output = 0; // output tokens of steps that made no request of their own
     std::chrono::steady_clock::time_point used = std::chrono::steady_clock::now();
 
     ~ClaudeSession() {
@@ -545,13 +483,13 @@ struct ClaudeSession {
     bool reply_mcp(const std::string& request_id, const json& rpc_id, const json& result) {
         return reply(request_id, {{"mcp_response", {{"jsonrpc", "2.0"}, {"id", rpc_id}, {"result", result}}}});
     }
-    void answer(const std::string& id, const json& result) {
+    void answer(const std::string& id, const json& result, const std::string& note = "") {
         const auto waiting = held.find(id);
         if (waiting == held.end()) {
-            answers[id] = result;
+            answers[id] = mcp_result(result, note);
             return;
         }
-        reply_mcp(waiting->second.request_id, waiting->second.rpc_id, mcp_result(result));
+        reply_mcp(waiting->second.request_id, waiting->second.rpc_id, mcp_result(result, note));
         held.erase(waiting);
     }
     void answer_all(const std::string& reason) {
@@ -622,25 +560,15 @@ class ClaudeCliSource final : public EventSource {
                                                  const std::string& system, const json& tools, const std::string& directory,
                                                  std::string& error) {
         auto session = std::make_shared<ClaudeSession>();
-        char prompt_name[] = "/tmp/nubols-claude-system-XXXXXX";
-        const int prompt_fd = mkstemp(prompt_name);
-        if (prompt_fd < 0) {
+        static std::atomic<unsigned long> prompt_seq{0};
+        const auto prompt_path =
+            std::filesystem::temp_directory_path() /
+            ("nubols-claude-system-" + std::to_string(nebula::platform::process_id()) + "-" + std::to_string(++prompt_seq) + ".txt");
+        if (!nebula::platform::create_new_file(prompt_path, system.data(), system.size(), 0600)) {
             error = "Could not prepare the Claude Code system prompt.";
             return nullptr;
         }
-        session->prompt_path = prompt_name;
-        size_t written = 0;
-        while (written < system.size()) {
-            const auto count = write(prompt_fd, system.data() + written, system.size() - written);
-            if (count <= 0)
-                break;
-            written += static_cast<size_t>(count);
-        }
-        close(prompt_fd);
-        if (written != system.size()) {
-            error = "Could not prepare the Claude Code system prompt.";
-            return nullptr;
-        }
+        session->prompt_path = prompt_path.string();
         for (const auto& tool : tools)
             if (tool.is_object() && tool.contains("name"))
                 session->tools[short_tool_name(tool.value("name", ""))] = tool.value("name", "");
@@ -770,7 +698,7 @@ class ClaudeCliSource final : public EventSource {
             return false;
         }
         if (const auto ready = session.answers.find(id); ready != session.answers.end()) {
-            session.reply_mcp(request_id, rpc_id, mcp_result(ready->second));
+            session.reply_mcp(request_id, rpc_id, ready->second);
             session.answers.erase(ready);
             return false;
         }
@@ -798,7 +726,20 @@ class ClaudeCliSource final : public EventSource {
         json usage = json::object();
         bool limit_rejected = false;
         auto last_output = std::chrono::steady_clock::now();
+        bool requested = false; // a model request started in this step
         auto finish_step = [&] {
+            // Claude Code makes a response's tool calls one at a time, each its
+            // own step. A step without a request of its own is marked, so the
+            // runner counts one request; its output tokens go to the next one.
+            if (!requested) {
+                session.pending_output += usage.value("output_tokens", 0LL);
+                push(Event::usage_event({{"_nebula_same_request", true}}));
+                return;
+            }
+            if (session.pending_output > 0) {
+                usage["output_tokens"] = usage.value("output_tokens", 0LL) + session.pending_output;
+                session.pending_output = 0;
+            }
             // Claude Code asks for a tool before its message's final output
             // count arrives; that count lands in the next step, so the total
             // stays exact and this step reports what it has.
@@ -855,10 +796,19 @@ class ClaudeCliSource final : public EventSource {
                 const auto event = line->value("event", json::object());
                 const std::string kind = event.value("type", "");
                 if (kind == "message_start" && event.contains("message") && event["message"].is_object()) {
+                    requested = true;
                     // Output tokens are counted once, from message_delta's final figure.
                     auto start = event["message"].value("usage", json::object());
                     if (start.is_object())
                         start.erase("output_tokens");
+                    // A step can take several requests (one writing the cache, the
+                    // next reading it back). Each request's input is the whole
+                    // context, so the step's input is its last request's, not the
+                    // sum; summing doubled the context figure.
+                    if (start.is_object())
+                        for (const auto& [key, value] : start.items())
+                            if (value.is_number_integer())
+                                usage.erase(key);
                     add_usage(usage, start);
                 } else if (kind == "message_delta")
                     add_usage(usage, json{{"output_tokens", event.value("usage", json::object()).value("output_tokens", 0LL)}});
@@ -940,13 +890,8 @@ class ClaudeCliSource final : public EventSource {
         }
         const auto messages = request.value("messages", json::array());
         tool_catalog_ = request.value("tools", json::array());
-        // Nubols' system prompt replaces Claude Code's. Tools reach Claude
-        // natively, so the prompt's own tool list is not repeated.
-        auto system = request.value("system", std::string());
-        if (const auto start = system.find("## Available Tools\n"); start != std::string::npos) {
-            const auto end = system.find("\n## ", start + 1);
-            system.erase(start, end == std::string::npos ? std::string::npos : end + 1 - start);
-        }
+        // Nubols' system prompt replaces Claude Code's.
+        const auto system = request.value("system", std::string());
         const std::string fingerprint = directory + "\n" + model + "\n" + effort + "\n" +
                                         std::to_string(std::hash<std::string>{}(system)) + "\n" +
                                         std::to_string(std::hash<std::string>{}(tool_catalog_.dump()));
@@ -965,24 +910,32 @@ class ClaudeCliSource final : public EventSource {
             // new messages from the user or Nubols (notices).
             std::vector<std::pair<std::string, json>> results;
             json input = json::array();
+            // The step's status line rides on its last result. Sent as input
+            // mid-turn, Claude Code would present it as a message from the user.
+            std::string status;
             for (size_t i = session->seen.size(); i < messages.size(); ++i) {
                 const auto& message = messages[i];
                 const auto role = message.value("role", "");
                 if (role == "tool_result")
                     results.emplace_back(message.value("id", ""), message.value("result", json::object()));
+                else if (role == "event" && message.value("event", "") == "status")
+                    status = message_text(message);
                 else if (role == "user" || role == "event") {
                     append_user_content(input, message);
                 }
             }
             if (session->in_turn && !results.empty()) {
-                for (const auto& [id, result] : results)
-                    session->answer(id, result);
+                for (size_t r = 0; r < results.size(); ++r)
+                    session->answer(results[r].first, results[r].second, r + 1 == results.size() ? status : "");
                 if (!input.empty()) {
                     session->answer_all("Not run: the user sent a new message instead.");
                     session->send_user(input, true);
                 }
                 continued = true;
             } else if (!session->in_turn && !input.empty()) {
+                // A new turn: the status line leads the user's message.
+                if (!status.empty())
+                    input.insert(input.begin(), json{{"type", "text"}, {"text", status}});
                 session->answers.clear();
                 continued = session->send_user(input, false);
             }

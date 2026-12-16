@@ -1,4 +1,6 @@
 #include "remote/model_registry.hpp"
+#include "platform/process.hpp"
+#include "platform/tls.hpp"
 
 #include "json.hpp"
 
@@ -149,8 +151,7 @@ std::string window_key(const std::string& provider, const std::string& model) {
 
 std::string today() {
     const auto now = std::time(nullptr);
-    std::tm local{};
-    gmtime_r(&now, &local);
+    std::tm local = nebula::platform::utc_time(now);
     char buffer[16];
     std::strftime(buffer, sizeof(buffer), "%Y-%m-%d", &local);
     return buffer;
@@ -274,6 +275,7 @@ bool refresh_now(const std::string& url, bool force, const std::atomic<bool>* st
         return true;
 
     CURL* curl = curl_easy_init();
+    nebula::platform::configure_curl_tls(curl);
     if (!curl)
         return false;
     std::string body, etag;

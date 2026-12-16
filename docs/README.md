@@ -13,9 +13,10 @@ Start with a small task and add capabilities when needed.
 
 1. [Complete a terminal task](tui.md).
 2. [Start and resume sessions](sessions.md).
-3. [Explore files, edit and verify](files.md), and [run long or interactive programs](terminals.md).
-4. [Choose permissions](permissions.md).
-5. [Attach images](input-images.md) or [use web tools](web.md).
+3. [Connect to Cloud, SSH, and HTTPS runtimes](connections.md).
+4. [Explore files, edit and verify](files.md), and [run long or interactive programs](terminals.md).
+5. [Choose permissions](permissions.md).
+6. [Attach images](input-images.md) or [use web tools](web.md).
 
 ## Customize
 

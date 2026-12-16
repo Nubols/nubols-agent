@@ -89,6 +89,14 @@ int main() {
     auto cwd = nebula::runtime::dispatch_session_command("test", "/cwd", messages);
     require(cwd.output.front().kind == "field" && cwd.output.front().values.front() == (root / "project").string(),
             "cwd returns structured fields");
+    const auto effort = nebula::runtime::dispatch_session_command("test", "/effort", messages);
+    require(effort.data["choices"].size() == 5 && effort.data.contains("current") && effort.output.front().label == "Effort",
+            "effort without a level lists the levels and the current one");
+    const auto security = nebula::runtime::dispatch_session_command("test", "/security", messages);
+    require(security.data["current"] == "default" && security.data["choices"].size() == 3,
+            "security without a mode lists the modes and the current one");
+    const auto unknown = nebula::runtime::dispatch_session_command("test", "/effort loud", messages);
+    require(unknown.output.front().label.rfind("Unknown effort: loud\n", 0) == 0, "an unknown effort names the value");
     auto limits = nebula::runtime::dispatch_session_command("test", "/config", messages);
     require(!limits.data.value("conversation_screen", true), "conversation screen defaults to disabled");
     const auto screen = nebula::runtime::dispatch_session_command("test", "/config conversation-screen on", messages);
@@ -132,6 +140,9 @@ int main() {
     load_ext_commands();
     require(nebula::runtime::dispatch_session_command("test", "/context", messages).user_message == "override",
             "custom command may override builtin");
+    require(!nebula::runtime::inspect_session_command("test", "/context"), "inspection rejects a shadowed builtin");
+    require(!nebula::runtime::inspect_session_command("test", "/status"), "inspection cannot run a shell template");
+    require(!nebula::runtime::inspect_session_command("test", "/delegate task"), "inspection cannot start a subagent");
     // The delegated worker can still persist its result after the assertions.
     // Stop and join owned work before removing the fixture's files.
     g_stop.store(true);

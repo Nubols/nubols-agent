@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check source and header dependencies, core output, and adapter execution."""
 import json
+import posixpath
 import re
 from pathlib import Path
 
@@ -15,7 +16,7 @@ EXTENSIONS = {".h", ".hh", ".hpp", ".hxx", ".c", ".cc", ".cpp", ".cxx"}
 LAYERS = (
     ("util", "platform"),
     ("security", "runtime/paths", "runtime/runtime_info", "runtime/documentation",
-     "runtime/input_images", "runtime/harness_messages", "runtime/primitives"),
+     "runtime/input_images", "runtime/pasted_images", "runtime/harness_messages", "runtime/primitives"),
     ("session",),
     ("auth", "config", "runtime/usage"),
     ("remote",),
@@ -44,6 +45,17 @@ def layer_unit(path):
         return "runtime/" + parts[1].split(".")[0]
     return parts[0]
 
+def tui_runtime_dependency(relative, dependency):
+    # Check both include-root paths and paths relative to a TUI source/header.
+    for base in ("include", relative.parent.as_posix()):
+        path = posixpath.normpath(posixpath.join(base, dependency))
+        folder, _, name = path.partition("/")
+        if folder in {"src", "include"} and (
+                name.split("/")[0] in CORE | {"http", "nebulad"} or
+                name in {"platform/sandbox.hpp", "httplib.h"}):
+            return True
+    return False
+
 def violations(root=ROOT):
     found = set()
     for folder in ("include", "src"):
@@ -61,7 +73,8 @@ def violations(root=ROOT):
                 forbidden = (
                     neutral and target in {"tui", "http"} or
                     subsystem in CORE - {"hooks"} and target in {"hooks", "nebulad"} or
-                    subsystem == "http" and target == "tui")
+                    subsystem == "http" and target == "tui" or
+                    subsystem == "tui" and tui_runtime_dependency(relative, dependency))
                 # OAuth owns a loopback callback listener; it does not import
                 # the Runtime API adapter. Other neutral modules cannot host it.
                 if (neutral and dependency == "httplib.h" and
@@ -86,8 +99,8 @@ def violations(root=ROOT):
                 if re.search(r'\\(?:033|x1[bB]|e)\[', text):
                     found.add(f"{relative.as_posix()}: terminal escape")
             # Operating-system specifics live only in src/platform/<os>/ behind
-            # include/platform/ (vendored third-party headers are exempt).
-            if subsystem != "platform" and path.name not in {"json.hpp", "httplib.h"}:
+            # include/platform/ (vendored third-party libraries are exempt).
+            if subsystem != "platform" and path.name not in {"json.hpp", "httplib.h", "httplib.cc"}:
                 if re.search(r'^\s*#\s*if.*\b(?:__linux__|__APPLE__|_WIN32|__MACH__)\b', text, re.M):
                     found.add(f"{relative.as_posix()}: OS check outside platform")
                 for header in re.findall(r'^\s*#\s*include\s*<((?:linux|mach-o|sys/(?:inotify|prctl|syscall|epoll))[^>]*)>', text, re.M):

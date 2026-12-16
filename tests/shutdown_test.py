@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+from nubols_home import write_config
 
 # The fixture is the external supervisor for deliberately orphaned jobs.
 # Adopt and reap them instead of leaving zombies behind in the host PID 1.
@@ -79,7 +80,7 @@ try:
         env = {k:v for k,v in os.environ.items() if not k.startswith('NUBOLS_')}; env['HOME'] = directory
         config = {'provider': 'openai', 'model': 'fixture', 'api_key': 'test-only',
                   'url': f'http://127.0.0.1:{provider.server_port}/v1/chat/completions', 'auto_summarize': False}
-        (state/'config.json').write_text(json.dumps(config))
+        write_config(state / 'config.json', json.dumps(config))
         (state/'agents/runner.md').write_text('---\ntools:\n  bash: allow\n  create_subagent: allow\n  load_mcp: allow\n---\nRun the requested command.\n')
         mcp_script = root/'hung_mcp.py'
         mcp_script.write_text('import os,signal,subprocess,time\nfrom pathlib import Path\nsignal.signal(signal.SIGTERM,signal.SIG_IGN)\nPath("mcp.pid").write_text(str(os.getpid()))\nchild=subprocess.Popen(["sleep","60"])\nPath("mcp-child.pid").write_text(str(child.pid))\ntime.sleep(60)\n')
@@ -196,7 +197,7 @@ try:
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0)); port = sock.getsockname()[1]
         config.update(port=port, http_token='shutdown-fixture')
-        (state/'config.json').write_text(json.dumps(config))
+        write_config(state / 'config.json', json.dumps(config))
         base = f'http://127.0.0.1:{port}'
         proc = subprocess.Popen(common+['--serve'], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         def ready():

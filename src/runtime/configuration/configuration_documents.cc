@@ -1,20 +1,18 @@
 #include "runtime/configuration/configuration_documents.hpp"
+#include "config/builtin_agents.hpp"
 #include "config/config.hpp"
 #include "config/mcp.hpp"
+#include "platform/fs.hpp"
 #include "runtime/configuration/capabilities.hpp"
 #include "runtime/configuration/configuration.hpp"
 #include "session/session_manager.hpp"
+#include "util/crypto.hpp"
 #include "util/file_lock.hpp"
 #include "util/json_io.hpp"
 #include <algorithm>
 #include <array>
-#include <cerrno>
-#include <fcntl.h>
 #include <filesystem>
-#include <openssl/sha.h>
 #include <set>
-#include <sys/stat.h>
-#include <unistd.h>
 #include <vector>
 
 namespace nebula::runtime {
@@ -22,8 +20,8 @@ namespace {
 namespace fs = std::filesystem;
 constexpr size_t max_document_bytes = 4 * 1024 * 1024;
 std::string revision(const std::string& content) {
-    std::array<unsigned char, SHA256_DIGEST_LENGTH> digest{};
-    SHA256(reinterpret_cast<const unsigned char*>(content.data()), content.size(), digest.data());
+    std::array<unsigned char, nebula::util::kSha256DigestLength> digest{};
+    nebula::util::sha256(content.data(), content.size(), digest.data());
     static const char hex[] = "0123456789abcdef";
     std::string result;
     for (auto byte : digest) {
@@ -42,7 +40,7 @@ fs::path target(const std::string& kind, const std::string& name, const std::str
     const fs::path root = fs::weakly_canonical(dirs.back());
     fs::path path;
     if (kind == "agents")
-        path = name == "default" || name == "Default" ? root / "default-agent.md" : root / "agents" / (name + ".md");
+        path = root / "agents" / ((name == "Default" ? std::string("default") : name) + ".md");
     else if (kind == "rules")
         path = root / "rules" / (name + ".md");
     else if (kind == "commands")
@@ -58,6 +56,11 @@ fs::path target(const std::string& kind, const std::string& name, const std::str
             path = packaged;
     } else
         throw DocumentError(DocumentFailure::Invalid, "Unsupported configuration document kind");
+    if (kind == "agents") {
+        // A fresh home may have no agents/ folder yet (Default's first save).
+        std::error_code ec;
+        fs::create_directories(path.parent_path(), ec);
+    }
     const auto parent = fs::weakly_canonical(path.parent_path());
     const auto relative = parent.lexically_relative(root);
     if (relative.empty() || *relative.begin() == "..")
@@ -66,70 +69,26 @@ fs::path target(const std::string& kind, const std::string& name, const std::str
 }
 ConfigurationDocument read(const fs::path& path) {
     ConfigurationDocument result{"", "missing", path.string(), false};
-    int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-    if (fd < 0) {
-        if (errno == ENOENT)
-            return result;
-        throw DocumentError(DocumentFailure::Io, "Cannot read configuration document");
-    }
-    struct stat info {};
-    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0 ||
-        static_cast<unsigned long long>(info.st_size) > max_document_bytes) {
-        close(fd);
+    const auto status = nebula::platform::read_regular_file(path, max_document_bytes, result.content);
+    if (status == nebula::platform::RegularReadResult::Missing)
+        return result;
+    if (status == nebula::platform::RegularReadResult::Invalid)
         throw DocumentError(DocumentFailure::Invalid, "Configuration document must be a regular file of at most 4 MiB");
-    }
-    std::array<char, 8192> buffer{};
-    for (;;) {
-        const auto count = ::read(fd, buffer.data(), buffer.size());
-        if (count < 0 && errno == EINTR)
-            continue;
-        if (count < 0 || result.content.size() + (count > 0 ? count : 0) > max_document_bytes) {
-            close(fd);
-            throw DocumentError(DocumentFailure::Io, "Cannot read configuration document");
-        }
-        if (!count)
-            break;
-        result.content.append(buffer.data(), count);
-    }
-    close(fd);
+    if (status != nebula::platform::RegularReadResult::Ok)
+        throw DocumentError(DocumentFailure::Io, "Cannot read configuration document");
     result.exists = true;
     result.revision = revision(result.content);
     return result;
 }
 void write(const fs::path& path, const std::string& content, bool executable) {
-    auto pattern = path.string() + ".tmp.XXXXXX";
-    std::vector<char> temporary(pattern.begin(), pattern.end());
-    temporary.push_back(0);
-    int fd = mkostemp(temporary.data(), O_CLOEXEC);
-    if (fd < 0)
-        throw DocumentError(DocumentFailure::Io, "Cannot create configuration temporary file");
-    bool ok = fchmod(fd, executable ? 0750 : 0600) == 0;
-    size_t offset = 0;
-    while (ok && offset < content.size()) {
-        const auto count = ::write(fd, content.data() + offset, content.size() - offset);
-        if (count < 0 && errno == EINTR)
-            continue;
-        if (count <= 0) {
-            ok = false;
-            break;
-        }
-        offset += static_cast<size_t>(count);
-    }
-    if (ok)
-        ok = fsync(fd) == 0;
-    if (close(fd) != 0)
-        ok = false;
-    if (ok)
-        ok = rename(temporary.data(), path.c_str()) == 0;
-    if (!ok) {
-        unlink(temporary.data());
+    const bool ok = nebula::platform::atomic_write_file(
+        path.string(),
+        [&content](const std::function<bool(const char*, std::size_t)>& sink) {
+            return sink(content.data(), content.size());
+        },
+        executable ? 0750 : 0600);
+    if (!ok)
         throw DocumentError(DocumentFailure::Io, "Cannot save configuration document");
-    }
-    int parent = open(path.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (parent >= 0) {
-        fsync(parent);
-        close(parent);
-    }
 }
 } // namespace
 ConfigurationDocument read_configuration_document(const std::string& kind, const std::string& name, const std::string& cwd) {
@@ -163,30 +122,18 @@ ConfigurationDocument save_configuration_document(const std::string& kind, const
     if (current.revision != expected_revision)
         throw DocumentError(DocumentFailure::Conflict, "Configuration changed since it was loaded; reload before saving");
     const bool is_default = name == "Default" || name == "default";
-    if (agent && is_default) {
-        // The Default agent shares its model, effort and security with
-        // /config: saving them here changes the global defaults.
-        json shared = json::object();
-        if (agent->model)
-            shared["model"] = *agent->model;
-        if (agent->reasoning_effort)
-            shared["reasoning_effort"] = *agent->reasoning_effort;
-        if (agent->security_mode)
-            shared["security_mode"] = security_mode_name(*agent->security_mode);
-        const auto applied = configure_defaults(shared);
-        if (applied.contains("error"))
-            throw DocumentError(DocumentFailure::Invalid, applied["error"].get<std::string>());
-        agent->model.reset();
-        agent->reasoning_effort.reset();
-        agent->thinking.reset();
-        agent->security_mode.reset();
+    if (agent && is_default && agent->model) {
+        // A newly chosen Default model routes like /models: record its endpoint.
+        const auto previous = capabilities(cwd)->default_agent;
+        if (!previous || previous->model != agent->model)
+            (void)save_default_model_endpoint(*agent->model);
     }
     write(path, content, false);
     if (agent) {
         agent->name = is_default ? "Default" : name;
         agent->source_file = path.string();
-        std::array<unsigned char, SHA256_DIGEST_LENGTH> digest{};
-        SHA256(reinterpret_cast<const unsigned char*>(content.data()), content.size(), digest.data());
+        std::array<unsigned char, nebula::util::kSha256DigestLength> digest{};
+        nebula::util::sha256(content.data(), content.size(), digest.data());
         agent->source_revision.assign(reinterpret_cast<const char*>(digest.data()), digest.size());
         SessionManager::instance().refresh_agent_profile(agent->name, *agent, is_default);
     }
@@ -207,10 +154,38 @@ bool delete_configuration_document(const std::string& kind, const std::string& n
         throw DocumentError(DocumentFailure::Conflict, "Configuration changed since it was loaded; reload before deleting");
     if (!current.exists)
         return false;
-    if (unlink(path.c_str()) != 0)
+    std::error_code ec;
+    if (!fs::remove(path, ec) || ec)
         throw DocumentError(DocumentFailure::Io, "Cannot delete configuration document");
     (void)capabilities(cwd);
     return true;
+}
+
+void update_default_agent(const std::function<void(AgentDef&)>& mutate, const std::string& cwd) {
+    // Edit the file that currently supplies Default, so a project's own
+    // agents/default.md keeps winning; else create the global one.
+    const auto current_profile = capabilities(cwd)->default_agent;
+    fs::path path = current_profile && current_profile->source_file.rfind("bundled:", 0) != 0 && !current_profile->source_file.empty()
+                        ? fs::path(current_profile->source_file)
+                        : fs::path(nebula_root()) / "agents" / "default.md";
+    std::error_code ec;
+    fs::create_directories(path.parent_path(), ec);
+    std::string content;
+    {
+        persistence::FileLock lock(path.string());
+        const auto current = read(path);
+        auto agent = parse_agent_md(current.exists ? current.content : bundled_default_markdown());
+        mutate(agent);
+        content = serialize_agent_md(agent);
+        write(path, content, false);
+        agent.name = "Default";
+        agent.source_file = path.string();
+        std::array<unsigned char, nebula::util::kSha256DigestLength> digest{};
+        nebula::util::sha256(content.data(), content.size(), digest.data());
+        agent.source_revision.assign(reinterpret_cast<const char*>(digest.data()), digest.size());
+        SessionManager::instance().refresh_agent_profile(agent.name, agent, true);
+    }
+    (void)capabilities(cwd);
 }
 
 namespace {
@@ -410,8 +385,6 @@ std::string configuration_file_kind(const fs::path& input) {
                     return "mcps";
                 if (parts[0] == "hooks.json")
                     return "hooks";
-                if (parts[0] == "default-agent.md")
-                    return "agents";
             }
             if (parts.size() == 2) {
                 const auto ext = path.extension();

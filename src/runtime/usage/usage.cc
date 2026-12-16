@@ -1,5 +1,6 @@
 #include "runtime/usage/usage.hpp"
 #include "config/config.hpp"
+#include "platform/process.hpp"
 #include "remote/model_registry.hpp"
 #include "session/chat_registry.hpp"
 #include "session/session.hpp"
@@ -21,8 +22,7 @@ std::string legacy_event_id(const std::string& session, const json& event, size_
 }
 std::string date(long long timestamp) {
     time_t t = timestamp;
-    tm local{};
-    localtime_r(&t, &local);
+    tm local = nebula::platform::local_time(t);
     char result[16];
     std::strftime(result, sizeof(result), "%Y-%m-%d", &local);
     return result;
@@ -138,8 +138,7 @@ static json usage_snapshot_for_records(int days, long long now, const json& reco
         now = std::time(nullptr);
     // Build calendar days, rather than assuming local days are always 24 hours.
     time_t end = now;
-    tm midnight{};
-    localtime_r(&end, &midnight);
+    tm midnight = nebula::platform::local_time(end);
     midnight.tm_hour = midnight.tm_min = midnight.tm_sec = 0;
     midnight.tm_mday -= days - 1;
     midnight.tm_isdst = -1;
@@ -372,8 +371,7 @@ json usage_dashboard_snapshot(int days, long long now) {
     };
     char zone[64];
     const time_t time = now;
-    tm local{};
-    localtime_r(&time, &local);
+    tm local = nebula::platform::local_time(time);
     std::strftime(zone, sizeof(zone), "%Z", &local);
     return {{"scope", "local"},
             {"rangeDays", days},

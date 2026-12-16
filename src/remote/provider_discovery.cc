@@ -1,4 +1,5 @@
 #include "remote/provider_discovery.hpp"
+#include "platform/tls.hpp"
 
 #include "config/config.hpp"
 #include "remote/provider_protocol.hpp"
@@ -150,6 +151,7 @@ std::vector<RuntimeModelInfo> discover_provider_models(const std::string& provid
     }
 
     CURL* curl = curl_easy_init();
+    nebula::platform::configure_curl_tls(curl);
     if (!curl) {
         if (warning)
             *warning = "Unable to initialize provider model discovery.";
@@ -166,9 +168,10 @@ std::vector<RuntimeModelInfo> discover_provider_models(const std::string& provid
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, append_response);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
-    // A local server is either listening or not; do not stall the picker.
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, keyless ? 1000L : 5000L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, 10000L);
+    // A local server on loopback answers in <1 ms; 250 ms avoids Windows' 2 s
+    // closed-port TCP delay while still giving a running Ollama plenty of time.
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, keyless ? 250L : 5000L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, keyless ? 2000L : 10000L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     const CURLcode code = curl_easy_perform(curl);
     long status = 0;
@@ -177,8 +180,12 @@ std::vector<RuntimeModelInfo> discover_provider_models(const std::string& provid
     curl_easy_cleanup(curl);
 
     // Ollama that is not running is the normal case, not an error to report.
-    if (keyless && code == CURLE_COULDNT_CONNECT)
+    // On Windows a closed loopback port times out before Winsock refuses it.
+    if (keyless && (code == CURLE_COULDNT_CONNECT || code == CURLE_OPERATION_TIMEDOUT)) {
+        const std::lock_guard lock(cache_mutex);
+        cache[cache_key] = {std::chrono::steady_clock::now() + std::chrono::seconds(30), {}};
         return {};
+    }
     if (code != CURLE_OK || status >= 400) {
         if (warning) {
             *warning = code != CURLE_OK ? std::string("Provider model discovery failed: ") + curl_easy_strerror(code)

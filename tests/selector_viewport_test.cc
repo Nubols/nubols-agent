@@ -68,14 +68,17 @@ int main(int argc, char** argv) {
                 }
                 return result;
             };
-            const int choice = tui::live_select_rows("Choose:", rows, 120, 0, false, {},
-                                                     [&](int index, char action) {
-                                                         if (action == 's')
-                                                             paused[size_t(index)] = !paused[size_t(index)];
-                                                         if (action == 'x')
-                                                             stopped[size_t(index)] = true;
-                                                     },
-                                                     {mode == "search", "", {}})
+            tui::LiveSelectSearch search;
+            search.enabled = (mode == "search");
+            const int choice = tui::live_select_rows(
+                                   "Choose:", rows, 120, 0, false, {},
+                                   [&](int index, char action) {
+                                       if (action == 's')
+                                           paused[size_t(index)] = !paused[size_t(index)];
+                                       if (action == 'x')
+                                           stopped[size_t(index)] = true;
+                                   },
+                                   search)
                                    .index;
             std::cout << "RESULT:" << choice << "\n";
         }

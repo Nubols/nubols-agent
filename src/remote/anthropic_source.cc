@@ -1,5 +1,7 @@
 #include "remote/anthropic_source.hpp"
+#include "platform/tls.hpp"
 #include "remote/provider_headers.hpp"
+#include "remote/stream_transfer.hpp"
 
 #include "config/config.hpp"
 #include "remote/model_catalog.hpp"
@@ -19,11 +21,55 @@
 #include <set>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace {
 
 bool claude_55(const std::string& model) {
     return model == "claude-opus-5-5" || model == "claude-sonnet-5-5" || model == "claude-haiku-5-5";
+}
+
+bool starts_with(const std::string& text, const char* prefix) {
+    return text.rfind(prefix, 0) == 0;
+}
+
+// The effort levels each Claude model accepts, from the API's model table.
+// Models that are not listed (Sonnet 4.5, Haiku 4.5 and older) reject effort.
+std::vector<std::string> claude_effort_levels(const std::string& model) {
+    for (const char* prefix : {"claude-fable-", "claude-mythos-", "claude-opus-5", "claude-sonnet-5", "claude-haiku-5",
+                               "claude-opus-4-7", "claude-opus-4-8"})
+        if (starts_with(model, prefix))
+            return {"low", "medium", "high", "xhigh", "max"};
+    if (starts_with(model, "claude-opus-4-6") || starts_with(model, "claude-sonnet-4-6"))
+        return {"low", "medium", "high", "max"};
+    if (starts_with(model, "claude-opus-4-5"))
+        return {"low", "medium", "high"};
+    return {};
+}
+
+// The chosen effort, or the nearest level the model accepts: "none" and
+// "minimal" become low, and a level above the model's range becomes its top.
+std::string claude_effort(const std::string& model, const std::string& chosen) {
+    const auto levels = claude_effort_levels(model);
+    if (levels.empty())
+        return "";
+    if (std::find(levels.begin(), levels.end(), chosen) != levels.end())
+        return chosen;
+    if (chosen == "none" || chosen == "minimal")
+        return "low";
+    if (chosen == "xhigh")
+        return std::find(levels.begin(), levels.end(), "max") != levels.end() ? "high" : levels.back();
+    if (chosen == "max")
+        return levels.back();
+    return "medium";
+}
+
+// Opus 4.6-4.8 and Sonnet 4.6 run without thinking unless the request turns
+// adaptive thinking on; on later models it is on by default (and on some
+// cannot be turned off), so the request leaves it out.
+bool claude_needs_adaptive_thinking(const std::string& model) {
+    return starts_with(model, "claude-opus-4-6") || starts_with(model, "claude-opus-4-7") || starts_with(model, "claude-opus-4-8") ||
+           starts_with(model, "claude-sonnet-4-6");
 }
 
 void append_content(json& messages, const std::string& role, json block) {
@@ -42,7 +88,7 @@ std::string soft_system_prompt(const std::string& system) {
 }
 
 json effective_settings() {
-    json settings = load_config();
+    json settings = config_with_default_agent();
     const std::string& session_name = current_run_session_name();
     if (session_name.empty())
         return settings;
@@ -106,6 +152,7 @@ public:
         worker = std::thread([this, url = std::move(url), payload = std::move(payload), api_key = std::move(api_key), auth_type,
                               provider_headers = std::move(provider_headers)] {
             CURL* curl = curl_easy_init();
+            nebula::platform::configure_curl_tls(curl);
             if (!curl) {
                 std::lock_guard lock(mutex);
                 events.push(Event::error_event("curl: failed to initialize request", true));
@@ -161,7 +208,7 @@ public:
                 });
             curl_easy_setopt(curl, CURLOPT_WRITEDATA, this);
 
-            const CURLcode result = curl_easy_perform(curl);
+            const CURLcode result = remote::perform_stream(curl, stop_flag);
             long status = 0;
             curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
             long retry_after_seconds = 0;
@@ -255,6 +302,17 @@ json build_anthropic_messages_request(const json& agent_request, const json& set
             if (replayed_ids.count(id))
                 continue;
             if (replay.is_object() && replay.contains(id) && replay[id].is_array()) {
+                // The replay is the step's whole original content (its
+                // thinking first, its text, its calls). The step's text saved
+                // just before it is dropped: kept, it would come before the
+                // thinking, which the API refuses, and say the text twice.
+                if (!messages.empty() && messages.back().value("role", "") == "assistant" && messages.back()["content"].is_array()) {
+                    json& content = messages.back()["content"];
+                    while (!content.empty() && content.back().value("type", "") == "text")
+                        content.erase(content.size() - 1);
+                    if (content.empty())
+                        messages.erase(messages.size() - 1);
+                }
                 messages.push_back({{"role", "assistant"}, {"content", replay[id]}});
                 for (const auto& block : replay[id])
                     if (block.value("type", "") == "tool_use")
@@ -311,14 +369,18 @@ json build_anthropic_messages_request(const json& agent_request, const json& set
         }
     }
     const auto model = request.value("model", "");
-    if (model == "claude-opus-5-5") {
-        const auto configured = settings.value("reasoning_effort", json{});
-        const auto effort = configured.is_string() ? configured.get<std::string>() : "medium";
-        constexpr const char* levels[] = {"low", "medium", "high", "xhigh", "max"};
-        request["output_config"] = {
-            {"effort", std::find(std::begin(levels), std::end(levels), effort) != std::end(levels) ? effort : "medium"}};
-    }
-    if (!claude_55(model) && settings.contains("temperature"))
+    // The effort the user picked reaches every model that takes one (each
+    // model's default differs, so leaving it out would not match the picker).
+    const auto configured = settings.value("reasoning_effort", json{});
+    const auto effort = claude_effort(model, configured.is_string() ? configured.get<std::string>() : "medium");
+    if (!effort.empty())
+        request["output_config"] = {{"effort", effort}};
+    const auto thinking = settings.value("thinking", json{});
+    if (claude_needs_adaptive_thinking(model) && !(thinking.is_boolean() && !thinking.get<bool>()))
+        request["thinking"] = {{"type", "adaptive"}};
+    // Sampling knobs are rejected from Opus 4.7 on, and do not combine with thinking.
+    const auto sampling_removed = claude_effort_levels(model).size() == 5;
+    if (!sampling_removed && !request.contains("thinking") && settings.contains("temperature"))
         request["temperature"] = settings["temperature"];
     if (output_names)
         *output_names = std::move(names);

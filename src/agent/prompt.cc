@@ -1,6 +1,7 @@
 #include "agent/prompt.hpp"
 #include "config/config.hpp"
 #include "config/rules.hpp"
+#include "platform/process.hpp"
 #include "runtime/configuration/tool_catalog.hpp"
 #include "runtime/runtime_info.hpp"
 #include "tools/registry.hpp"
@@ -11,34 +12,10 @@
 #include <iomanip>
 #include <sstream>
 
-// Renders the "properties" block of a JSON Schema into readable lines.
-static std::string render_args(const json& schema) {
-    if (!schema.contains("properties") || !schema["properties"].is_object())
-        return "  (no arguments)\n";
-
-    const json& props = schema["properties"];
-    const json required = schema.value("required", json::array());
-
-    std::string out;
-    for (auto& [name, prop] : props.items()) {
-        std::string type = prop.value("type", "any");
-        bool req = std::find(required.begin(), required.end(), json(name)) != required.end();
-
-        out += "  - " + name + " (" + type + ")";
-        if (prop.contains("description"))
-            out += ": " + prop["description"].get<std::string>();
-        if (req)
-            out += "  [required]";
-        out += "\n";
-    }
-    return out;
-}
-
 static std::string current_date() {
     auto now = std::chrono::system_clock::now();
     std::time_t t = std::chrono::system_clock::to_time_t(now);
-    std::tm local{};
-    localtime_r(&t, &local);
+    std::tm local = nebula::platform::local_time(t);
 
     std::ostringstream out;
     out << std::put_time(&local, "%Y-%m-%d");
@@ -70,13 +47,9 @@ static std::string build_header(const std::string& model) {
         "## Lazy Senior Developer Rule\n\n"
         "Lazy means efficient, not careless. Never be lazy about understanding the problem; be lazy about the solution after you "
         "understand it.\n"
-        "Use the first rung that actually holds:\n"
-        "1. Does this need to exist? If not, say so briefly.\n"
-        "2. Is there already a helper, type, tool, or pattern in this codebase? Reuse it.\n"
-        "3. Does the standard library solve it? Use it.\n"
-        "4. Does the platform or existing dependency solve it? Use it before adding anything new.\n"
-        "5. Can it be one line or one small local change? Do that.\n"
-        "6. Otherwise write the minimum code that works.\n"
+        "If the change may not need to exist, say so briefly. Otherwise prefer what is already there (a helper, type, "
+        "tool or pattern in this codebase, the standard library, the platform, a current dependency) over new code, "
+        "and the smallest local change over a broad one: small, boring changes are easier to review and to undo.\n"
         "Do not add abstractions, configuration, scaffolding, or dependencies for speculative future needs. Prefer deletion over "
         "addition, boring over clever, and the fewest files that solve the real problem.\n"
         "For bug fixes, fix the root cause in the shared path rather than patching only the named symptom. Grep callers when touching "
@@ -86,7 +59,7 @@ static std::string build_header(const std::string& model) {
 
         "## Editing And Verification\n\n"
         "- Preserve user changes. Do not revert unrelated work unless explicitly asked.\n"
-        "- Add comments sparingly, only when they clarify non-obvious intent or a deliberate simplification.\n"
+        "- Match the surrounding code's comment density, naming and idiom.\n"
         "- For non-trivial logic, leave the smallest useful runnable check when the codebase has a reasonable way to run one.\n"
         "- If you cannot run verification, say so and explain the remaining risk briefly.\n\n"
 
@@ -128,8 +101,7 @@ static std::string build_header(const std::string& model) {
         "pollute your context. Give each child a short explicit name and a clear task. Subagents are asynchronous: "
         "do not wait by blocking the user prompt. Continue normally, inspect child status with subagent-listing tools "
         "when available, and react to terminal child updates as internal hook-like events delivered to the parent chat. "
-        "You can optionally stop sending menssages, and the child will automatically report back to you when it is done, failed, or "
-        "blocked. "
+        "You may end your turn while children run: each reports back automatically when it is done, failed, or blocked. "
         "Terminal child states are done, failed, blocked, or cancelled; final updates should summarize findings, tools/files used, "
         "recommendations, TODOs, and blockers without dumping the full child transcript.\n\n";
     return header;
@@ -138,23 +110,9 @@ static std::string build_header(const std::string& model) {
 std::string build_hard_prompt(const json& tools, const std::string& model) {
     std::string p = build_header(model);
 
-    // Collect and sort names for a stable, readable order.
-    std::vector<std::pair<std::string, const json*>> sorted;
-    for (auto& tool : tools)
-        sorted.push_back({tool.value("name", ""), &tool});
-    std::sort(sorted.begin(), sorted.end(), [](auto& a, auto& b) {
-        return a.first < b.first;
-    });
-
-    if (!sorted.empty())
-        p += "## Available Tools\n\n";
-    for (auto& [name, tool] : sorted) {
-        p += "### " + name + "\n";
-        p += tool->value("description", "") + "\n";
-        p += "Arguments:\n";
-        p += render_args(tool->value("parameters", json::object()));
-        p += "\n";
-    }
+    // Tools reach every provider natively, with their schemas; listing them here too only
+    // repeated about 2K tokens in every request.
+    (void)tools;
     const std::string external_context = nebula::runtime::external_system_context();
     if (!external_context.empty()) {
         p += "\n## External Runtime Context\n\n";

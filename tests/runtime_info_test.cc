@@ -28,10 +28,24 @@ int main() {
     const json capabilities = nebula::runtime::capabilities_json();
     require(capabilities.at("api_version") == version.at("api_version"), "capabilities report the same API version");
     const json& features = capabilities.at("features");
+    require(features.at("pasted_images") == true && features.at("sign_in_terminal") == true, "paste and sign-in are discoverable");
+    require(features.at("terminal_streams") == true, "terminal streams are discoverable");
+    require(features.at("user_subagents") == true, "user subagents are discoverable");
+    require(features.at("composer_queue") == true, "the composer queue is discoverable");
+    require(features.at("chat_capability_selection") == true, "chat capability selection is discoverable");
+    require(features.at("filename_titles") == true, "filename titles are discoverable");
+    require(features.at("history_transcript") == true, "history transcript is discoverable");
+    require(features.at("revision_checked_sends") == true, "revision checked sends are discoverable");
+    require(features.at("live_turn_events") == true, "live turn events are discoverable");
+    require(features.at("chat_selection") == true, "chat selection is discoverable");
+    require(features.at("terminal_frontend") == true, "attached terminals are discoverable");
+    require(features.at("chat_navigation") == true, "brief lists, latest forks and strict deletes are discoverable");
     require(features.at("chat_streaming") == "sse", "SSE streaming is discoverable");
+    require(features.at("transient_chats") == true, "transient chat publication is discoverable");
     require(features.at("workspace_changes") == true, "workspace change tracking is discoverable");
     require(features.at("explicit_workspace_paths") == true, "explicit workspace paths are discoverable");
     require(features.at("provider_device_auth") == true, "headless provider authentication is discoverable");
+    require(features.at("structured_commands") == true, "command snapshots are discoverable");
     require(features.at("session_cwd") == true, "session CWD is discoverable");
 
     require(setenv("NUBOLS_RUNTIME_METADATA", R"({"kind":"managed_workspace","resources":{"memory_limit_bytes":2147483648}})", 1) == 0,

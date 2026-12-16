@@ -1,44 +1,114 @@
-#include "httplib.h"
-#include "platform/sandbox.hpp"
-#include "remote/claude_cli_source.hpp"
-#include "remote/model_registry.hpp"
-#include "runtime/configuration/configuration.hpp"
-#include "runtime/configuration/mcp_auth.hpp"
-#include <csignal>
-#include <mutex>
-#include <poll.h>
-#include <sys/wait.h>
-#include <unistd.h>
-extern "C" {
-#include "linenoise.h"
-}
-#include "config/ext_commands.hpp"
-#include "runtime/configuration/commands.hpp"
-#include "runtime/execution/process_state.hpp"
-#include "runtime/execution/run_service.hpp"
-#include "session/chat_title.hpp"
-#include "session/session.hpp"
-#include "session/session_manager.hpp"
-#include "tui/background_view.hpp"
 #include "tui/commands.hpp"
+#include "client/callback_listener.hpp"
+#include "client/connections.hpp"
+#include "tui/app.hpp"
+#include "tui/background_view.hpp"
+#include "tui/chat.hpp"
+#include "tui/colors.hpp"
 #include "tui/context_view.hpp"
 #include "tui/fields.hpp"
-#include "tui/session_lock.hpp"
+#include "tui/interrupt.hpp"
+#include "tui/prompt_marker.hpp"
+#include "tui/runtime.hpp"
+#include "tui/selector.hpp"
+#include "tui/session_print.hpp"
+#include "tui/shell.hpp"
 #include "tui/terminal_attach.hpp"
+#include "tui/transcript.hpp"
 #include "tui/usage_view.hpp"
 
+#include "platform/process.hpp"
+#include "platform/terminal.hpp"
 #include <algorithm>
-#include <atomic>
 #include <cctype>
 #include <chrono>
+#include <cstdlib>
 #include <future>
 #include <iomanip>
 #include <iostream>
+#include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <sstream>
 #include <thread>
 #include <unordered_map>
+
+extern "C" {
+#include "linenoise.h"
+}
+
+using nebula::client::route;
+using nebula::client::RuntimeError;
+using tui::ChatView;
+using tui::interrupted;
+using tui::open_chat;
+using tui::unsaved_chat;
+
+// The user's own commands in the open chat's project. The editor asks on every
+// key, so non-fresh reads return the cache and refresh off the input thread.
+static std::map<std::string, std::string> user_commands(bool fresh = false) {
+    struct Cache {
+        std::mutex mutex;
+        std::string chat;
+        std::map<std::string, std::string> commands;
+        std::chrono::steady_clock::time_point read_at{};
+        bool refreshing = false;
+    };
+    static Cache& cache = *new Cache();
+    const auto current = open_chat();
+    const auto key = tui::active + "/" + current;
+    const auto now = std::chrono::steady_clock::now();
+    if (!fresh) {
+        std::map<std::string, std::string> cached;
+        bool start_refresh = false;
+        {
+            std::lock_guard<std::mutex> lock(cache.mutex);
+            if (cache.chat == key)
+                cached = cache.commands;
+            if (!cache.refreshing && (cache.chat != key || now - cache.read_at >= std::chrono::seconds(10))) {
+                cache.refreshing = true;
+                start_refresh = true;
+            }
+        }
+        if (start_refresh && !current.empty()) {
+            tui::command_lookup =
+                std::async(std::launch::async, [current, key, client = tui::runtime_connections.at(tui::active).client] {
+                    std::map<std::string, std::string> found;
+                    bool ok = false;
+                    try {
+                        const auto listed = client->get(route({"frontend", "chats", current, "commands"}), {}, [] {
+                            return tui::closing.load();
+                        });
+                        for (const auto& command : listed.at("commands"))
+                            found[command.at("name")] = command.at("description");
+                        ok = true;
+                    } catch (const std::exception&) {
+                    }
+                    std::lock_guard<std::mutex> lock(cache.mutex);
+                    if (ok) {
+                        cache.chat = key;
+                        cache.commands = std::move(found);
+                        cache.read_at = std::chrono::steady_clock::now();
+                    }
+                    cache.refreshing = false;
+                });
+        } else if (start_refresh) {
+            std::lock_guard<std::mutex> lock(cache.mutex);
+            cache.refreshing = false;
+        }
+        return cached;
+    }
+    std::map<std::string, std::string> found;
+    const auto listed = tui::runtime().get(route({"frontend", "chats", current, "commands"}));
+    for (const auto& command : listed.at("commands"))
+        found[command.at("name")] = command.at("description");
+    std::lock_guard<std::mutex> lock(cache.mutex);
+    cache.chat = key;
+    cache.commands = found;
+    cache.read_at = std::chrono::steady_clock::now();
+    return found;
+}
 
 // ---- Registry ----
 
@@ -53,8 +123,9 @@ void register_command(const Command& cmd) {
 
 static std::vector<std::string> help_order() {
     return {
-        "auth",   "chats", "new",      "context", "usage", "compact",  "models", "effort", "security", "config", "cwd",    "terminal",
-        "skills", "mcps",  "commands", "rules",   "agent", "subagent", "report", "rename", "delete",   "safe",   "unsafe", "exit",
+        "auth",   "chats",  "new",      "context", "usage",  "compact",  "models", "effort", "security",
+        "config", "cwd",    "terminal", "skills",  "mcps",   "commands", "rules",  "agent",  "subagent",
+        "report", "rename", "delete",   "safe",    "unsafe", "connect",  "exit",
     };
 }
 
@@ -75,9 +146,8 @@ static std::vector<std::string> sorted_command_names() {
         if (!seen.count(name))
             rest.push_back(name);
     }
-    const auto session = SessionManager::instance().get(active_chat());
-    for (const auto& [name, command] : all_ext_commands(session ? session->cwd : "")) {
-        (void)command;
+    for (const auto& [name, description] : user_commands()) {
+        (void)description;
         if (!seen.count(name) && std::find(rest.begin(), rest.end(), name) == rest.end())
             rest.push_back(name);
     }
@@ -127,10 +197,8 @@ std::string hint_for_input(const std::string& buf) {
     std::map<std::string, std::string> descriptions;
     for (const auto& [name, cmd] : registry())
         descriptions[name] = cmd.description;
-    const auto session = SessionManager::instance().get(active_chat());
-    for (const auto& [name, cmd] : all_ext_commands(session ? session->cwd : "")) {
-        descriptions[name] = cmd.description.empty() ? "User command: " + name : cmd.description;
-    }
+    for (const auto& [name, text] : user_commands())
+        descriptions[name] = text.empty() ? "User command: " + name : text;
     std::string match, description;
     int count = 0;
     for (const auto& [name, text] : descriptions) {
@@ -158,80 +226,44 @@ std::vector<std::string> command_completions_for_input(const std::string& buf) {
 }
 
 namespace {
-thread_local bool live_snapshot_command = false;
-}
+// Commands given during a turn read the saved chat instead of waiting for it.
+bool during_turn = false;
+} // namespace
 bool command_available_while_running(const std::string& line) {
     std::istringstream input(line.size() > 0 ? line.substr(1) : "");
     std::string name;
     input >> name;
-    const auto session = SessionManager::instance().get(active_chat());
-    if (all_ext_commands(session ? session->cwd : "").count(name))
+    if (user_commands(true).count(name))
         return false; // Custom commands may execute tools or change history.
     return name == "chats" || name == "help" || name == "usage" || name == "context" || name == "terminal" || name == "terminals";
 }
-CommandResult dispatch_live_command(const std::string& line, json& messages, std::string& history_revision) {
-    if (!command_available_while_running(line))
-        return CommandResult::Continue;
+void dispatch_live_command(const std::string& line) {
     struct Restore {
-        bool previous = live_snapshot_command;
         ~Restore() {
-            live_snapshot_command = previous;
+            during_turn = false;
         }
     } restore;
-    live_snapshot_command = true;
-    return dispatch_command(line, messages, history_revision);
+    during_turn = true;
+    ChatView ignored;
+    dispatch_command(line, ignored);
 }
 
-CommandResult dispatch_command(const std::string& line, json& messages, std::string& history_revision) {
+CommandResult dispatch_command(const std::string& line, ChatView& view) {
     std::istringstream ss(line.substr(1));
     std::string name;
     ss >> name;
     std::string args;
     std::getline(ss >> std::ws, args);
 
-    const auto session = SessionManager::instance().get(active_chat());
-    RunContext context = current_run_context() ? *current_run_context() : RunContext{};
-    if (session) {
-        context.session_name = session->chat_name;
-        context.working_directory = session->cwd;
-    }
-    RunContextScope scope(std::move(context));
-    if (all_ext_commands(session ? session->cwd : "").count(name))
-        return run_session_command(line, messages, true, &history_revision);
+    if (user_commands(true).count(name))
+        return run_session_command(line, view);
     auto it = registry().find(name);
     if (it == registry().end()) {
         std::cout << "Unknown command: /" << name << "  (try /help)\n";
         return CommandResult::Continue;
     }
-    return it->second.fn(messages, args, history_revision);
+    return it->second.fn(view, args);
 }
-
-#include "agent/subagent.hpp"
-#include "auth/api_key_store.hpp"
-#include "auth/codex_auth.hpp"
-#include "auth/firecrawl_auth.hpp"
-#include "auth/opencode_auth.hpp"
-#include "config/agent_md.hpp"
-#include "config/config.hpp"
-#include "config/hooks.hpp"
-#include "config/mcp.hpp"
-#include "config/skills.hpp"
-#include "hooks/hooks_runner.hpp"
-#include "linenoise.h"
-#include "remote/model_catalog.hpp"
-#include "remote/provider_discovery.hpp"
-#include "runtime/execution/run_registry.hpp"
-#include "runtime/execution/session_notices.hpp"
-#include "session/chat_registry.hpp"
-#include "session/chat_search.hpp"
-#include "session/session.hpp"
-#include "session/session_explain.hpp"
-#include "tools/bash.hpp"
-#include "tools/terminals.hpp"
-#include "tui/colors.hpp"
-#include "tui/selector.hpp"
-#include "tui/session_print.hpp"
-#include "tui/transcript.hpp"
 
 struct HookRenderSuppressGuard {
     bool active = true;
@@ -257,21 +289,20 @@ static std::vector<std::string> checked_names(const std::vector<std::string>& na
     return out;
 }
 
-static std::vector<bool> checked_state(const std::vector<std::string>& names,
-                                       const std::optional<std::vector<std::string>>& selected) {
+// `selected` is a list of names, or null when everything is on.
+static std::vector<bool> checked_state(const std::vector<std::string>& names, const json& selected) {
     std::vector<bool> checked;
     checked.reserve(names.size());
-    for (const auto& name : names) {
-        checked.push_back(!selected || std::find(selected->begin(), selected->end(), name) != selected->end());
-    }
+    for (const auto& name : names)
+        checked.push_back(selected.is_null() || std::find(selected.begin(), selected.end(), name) != selected.end());
     return checked;
 }
 
 static std::string spinner_frame() {
-    static const std::vector<std::string> frames = {"✵", "✴", "✸", "✹", "✸", "✴"};
+    static const std::vector<std::string> frames = {"|", "/", "-", "\\"};
     using namespace std::chrono;
     auto ms = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
-    return frames[static_cast<size_t>((ms / 260) % frames.size())];
+    return frames[static_cast<size_t>((ms / 150) % frames.size())];
 }
 
 static std::string animated_ellipsis() {
@@ -287,58 +318,17 @@ static std::string hook_listening_frame() {
     return frames[static_cast<size_t>((ms / 650) % frames.size())];
 }
 
-static std::string compact_chat_title(const std::string& title) {
-    constexpr size_t kMaxTitle = 36;
-    if (title.size() <= kMaxTitle)
-        return title;
-    return title.substr(0, kMaxTitle - 3) + "…";
+static bool run_needs_input(const json& run) {
+    return run.value("status", "") == "needs_input" || !run.value("input_prompt", "").empty() ||
+           !run.value("input_options", json::array()).empty();
 }
 
-static std::string run_status_label(const RunInfo& run) {
-    if (run.status == "needs_input" || !run.input_prompt.empty() || !run.input_options.empty())
+static std::string run_status_label(const json& run) {
+    if (run_needs_input(run))
         return "Needs input";
-    if (run.status == "cancelling")
+    if (run.value("status", "") == "cancelling")
         return "Cancelling" + animated_ellipsis();
     return "Thinking" + animated_ellipsis();
-}
-
-static std::optional<RunInfo> active_run_for_chat(const std::string& chat) {
-    std::optional<RunInfo> selected;
-    for (const auto& run : RunRegistry::instance().snapshot()) {
-        if (run.chat_name != chat)
-            continue;
-        if (!selected || run.updated_at_ms >= selected->updated_at_ms)
-            selected = run;
-    }
-    return selected;
-}
-
-static bool cancel_chat_run(const std::string& chat) {
-    auto run = active_run_for_chat(chat);
-    if (!run || !run->cancellable)
-        return false;
-    return RunRegistry::instance().cancel(run->run_id);
-}
-
-static void toggle_chat_hooks(const ChatEntry& chat) {
-    if (chat.transient || !chat.has_hooks)
-        return;
-    save_session_hooks_paused(chat.name, !chat.hooks_paused);
-}
-
-static std::optional<AgentDef> persisted_agent_for_chat(const std::string& chat) {
-    auto [saved_name, saved_md] = load_session_agent(chat);
-    if (!saved_name.empty())
-        return load_agent_file(saved_name, load_session_cwd(chat));
-    if (!saved_md.empty())
-        return parse_agent_md(saved_md);
-    return std::nullopt;
-}
-
-static void load_command_history(const std::string& name, json& messages, std::string& revision) {
-    auto snapshot = load_chat_snapshot(name);
-    messages = std::move(snapshot.messages);
-    revision = std::move(snapshot.revision);
 }
 
 static std::pair<std::string, std::string> parse_agent_flag(const std::string& args) {
@@ -354,38 +344,29 @@ static std::pair<std::string, std::string> parse_agent_flag(const std::string& a
     return {agent, rest};
 }
 
-static std::vector<tui::LiveSelectRow> chat_picker_rows(const std::vector<ChatEntry>& chats) {
+static std::vector<tui::LiveSelectRow> chat_picker_rows(const std::vector<json>& chats) {
     std::vector<tui::LiveSelectRow> display;
     for (const auto& chat : chats) {
         tui::LiveSelectRow row;
-        if (chat.depth > 0) {
-            row.prefix = std::string("  ") + (chat.last_child ? "└ " : "├ ");
-            row.title = compact_chat_title(display_chat_title(chat.display_name));
-        } else {
-            row.title = compact_chat_title(display_chat_title(chat.display_name));
-        }
-        if (chat.kind == "subagent")
+        const bool active = chat.value("active", false);
+        if (chat.value("depth", 0) > 0)
+            row.prefix = std::string("  ") + (chat.value("last_child", true) ? "└ " : "├ ");
+        row.title = chat.value("title", "");
+        if (chat.value("kind", "") == "subagent")
             row.title_color = tui::c(tui::kGray);
-        if (chat.has_hooks) {
-            row.marker = chat.hooks_paused ? "⚬" : hook_listening_frame();
+        if (chat.value("has_hooks", false)) {
+            row.marker = chat.value("hooks_paused", false) ? "⚬" : hook_listening_frame();
             row.marker_color = tui::c(tui::kCyan);
         }
-        if (chat.transient)
+        if (chat.value("transient", false))
             row.suffix += "  (unsaved)";
-        if (chat.active)
+        if (active)
             row.suffix += "  (active)";
-        row.bold = chat.active;
-
-        std::string agent = chat.agent.empty() ? "Default" : chat.agent;
-        row.chip = "[Agent: " + format_agent_name(agent) + "]";
-
-        if (auto run = active_run_for_chat(chat.name)) {
-            bool needs_input = run->status == "needs_input" || !run->input_prompt.empty() || !run->input_options.empty();
-            row.status = spinner_frame() + " " + run_status_label(*run);
-            if (needs_input)
-                row.status_color = tui::c(tui::kWarn);
-            else
-                row.status_color = tui::c(tui::kBlue);
+        row.bold = active;
+        row.chip = "[Agent: " + format_agent_name(chat.value("agent", "Default")) + "]";
+        if (const auto run = chat.value("run", json()); run.is_object()) {
+            row.status = spinner_frame() + " " + run_status_label(run);
+            row.status_color = run_needs_input(run) ? tui::c(tui::kWarn) : tui::c(tui::kBlue);
         }
         display.push_back(row);
     }
@@ -404,38 +385,177 @@ struct ChatPickerOptions {
     std::string initial_query;
 };
 
-static std::optional<ChatEntry> pick_chat(ChatPickerOptions& options) {
-    const std::string project = discover_project_root(nebula_workspace_root());
+static void open_browser(const std::string& url) {
+    (void)nebula::platform::open_url(url);
+}
+
+// Where the key a provider uses comes from, "" without one.
+static std::string key_source(const std::string& path) {
+    return tui::runtime().get(path).value("source", "");
+}
+static bool save_key(const std::string& path, const std::string& key) {
+    try {
+        tui::runtime().post(path, {{"api_key", key}});
+        return true;
+    } catch (const RuntimeError& error) {
+        if (error.status == 0)
+            throw;
+        return false;
+    }
+}
+
+static std::string runtime_display_name(const std::string& id) {
+    if (id.empty() || id == "local")
+        return "Local";
+    if (id == "cloud")
+        return "Cloud";
+    return id;
+}
+
+static std::string scoped_title(const std::string& name) {
+    return name + " · " + runtime_display_name(tui::active);
+}
+
+static std::vector<std::string> connected_runtime_ids() {
+    std::vector<std::string> ids;
+    if (tui::runtime_connections.count("local"))
+        ids.push_back("local");
+    for (const auto& [id, _] : tui::runtime_connections) {
+        if (id != "local")
+            ids.push_back(id);
+    }
+    if (ids.empty())
+        ids.push_back(tui::active.empty() ? "local" : tui::active);
+    return ids;
+}
+
+static std::optional<json> pick_chat(ChatPickerOptions& options) {
+    const auto runtime_ids = connected_runtime_ids();
+    size_t rt_idx = 0;
+    for (size_t i = 0; i < runtime_ids.size(); ++i) {
+        if (runtime_ids[i] == tui::active) {
+            rt_idx = i;
+            break;
+        }
+    }
+    auto current_rt = [&]() -> const std::string& {
+        return runtime_ids[rt_idx];
+    };
+    auto current_client = [&]() -> const nebula::client::RuntimeClient& {
+        auto it = tui::runtime_connections.find(current_rt());
+        return it != tui::runtime_connections.end() && it->second.client ? *it->second.client : tui::runtime();
+    };
+    auto current_chat_for = [&](const std::string& id) -> std::string {
+        if (id == tui::active)
+            return open_chat();
+        auto it = tui::runtime_connections.find(id);
+        return it != tui::runtime_connections.end() ? it->second.chat : std::string{};
+    };
+    std::map<std::string, std::string> project_by_rt;
+    auto make_query = [&](const std::string& rt_id) {
+        nebula::client::Query query = {{"view", "selection"}, {"details", "false"}};
+        if (!options.all)
+            query.emplace_back("scope", "project");
+        if (options.saved_only)
+            query.emplace_back("saved", "true");
+        if (options.recent_first)
+            query.emplace_back("order", "recent");
+        query.emplace_back("current", current_chat_for(rt_id));
+        return query;
+    };
+    auto annotate = [](json result, const std::string& rt_id) {
+        auto& chats = result.at("chats");
+        for (auto& chat : chats) {
+            chat["_runtime"] = rt_id;
+            if (rt_id != tui::active)
+                chat["active"] = false;
+        }
+        return result;
+    };
+    auto fetch_sync = [&] {
+        const std::string rt_id = current_rt();
+        auto result = annotate(current_client().get("/chats", make_query(rt_id)), rt_id);
+        project_by_rt[rt_id] = result.value("runtime_project", std::string{});
+        return result;
+    };
+
+    struct AsyncRefresh {
+        std::atomic<bool> stop{false};
+        std::future<json> future;
+        std::string rt_id;
+        bool scope_all = false;
+        void cancel() {
+            stop = true;
+            if (future.valid())
+                future.wait();
+            stop = false;
+        }
+        ~AsyncRefresh() {
+            cancel();
+        }
+    } bg_refresh;
+
+    auto selection = fetch_sync();
+    auto last_fetch = std::chrono::steady_clock::now();
+    bool need_sync = false;
+    bool force_bg = false;
     // live_select_rows reports indices into the rows it last painted, which
     // can be one refresh older than `entries`; keep that list for lookups.
-    std::vector<ChatEntry> entries, painted;
+    std::vector<json> entries = selection.at("chats").get<std::vector<json>>();
+    std::vector<json> painted = entries;
     auto load = [&] {
-        auto next = chat_registry_snapshot();
-        next.erase(std::remove_if(next.begin(), next.end(),
-                                  [&](const auto& entry) {
-                                      if (options.saved_only && !entry.saved)
-                                          return true;
-                                      // Unsaved sessions are live in this process, so in this project.
-                                      return !options.all && entry.saved &&
-                                             !session_belongs_to_project(
-                                                 session_location(entry.parent_chat.empty() ? entry.name : entry.parent_chat),
-                                                 project);
-                                  }),
-                   next.end());
-        if (options.recent_first) {
-            const auto recent = list_chats();
-            std::stable_sort(next.begin(), next.end(), [&](const auto& a, const auto& b) {
-                return std::find(recent.begin(), recent.end(), a.name) < std::find(recent.begin(), recent.end(), b.name);
-            });
+        const std::string rt_id = current_rt();
+        const auto now = std::chrono::steady_clock::now();
+        if (need_sync) {
+            need_sync = false;
+            force_bg = false;
+            bg_refresh.cancel();
+            try {
+                selection = fetch_sync();
+                entries = selection.at("chats").get<std::vector<json>>();
+            } catch (const std::exception&) {
+                entries.clear();
+            }
+            last_fetch = now;
+        } else {
+            if (bg_refresh.future.valid() && bg_refresh.future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                auto fresh = bg_refresh.future.get();
+                if (fresh.is_object() && fresh.contains("chats") && bg_refresh.rt_id == rt_id && bg_refresh.scope_all == options.all) {
+                    project_by_rt[rt_id] = fresh.value("runtime_project", project_by_rt[rt_id]);
+                    entries = fresh.at("chats").get<std::vector<json>>();
+                }
+                last_fetch = now;
+            }
+            const auto poll_interval = rt_id == "local" ? std::chrono::milliseconds(400) : std::chrono::milliseconds(1000);
+            if (!bg_refresh.future.valid() && (force_bg || now - last_fetch >= poll_interval)) {
+                force_bg = false;
+                auto it = tui::runtime_connections.find(rt_id);
+                if (it != tui::runtime_connections.end() && it->second.client) {
+                    bg_refresh.rt_id = rt_id;
+                    bg_refresh.scope_all = options.all;
+                    auto client = it->second.client;
+                    auto query = make_query(rt_id);
+                    bg_refresh.future = std::async(std::launch::async, [client, query, rt_id, annotate, &bg_refresh]() -> json {
+                        try {
+                            auto res = client->get("/chats", query, [&] {
+                                return bg_refresh.stop.load();
+                            });
+                            return annotate(std::move(res), rt_id);
+                        } catch (const std::exception&) {
+                            return json(nullptr);
+                        }
+                    });
+                }
+            }
         }
-        painted = std::move(entries);
-        entries = nest_chat_entries(next, !options.recent_first);
+        painted = entries;
         auto rows = chat_picker_rows(entries);
         for (size_t i = 0; i < entries.size(); ++i) {
-            if (!entries[i].saved)
+            if (!entries[i].value("saved", false))
                 continue;
-            const auto location = session_location(entries[i].name);
-            rows[i].suffix += !location.known ? "  (directory unknown)" : !location.available ? "  (directory missing)" : "";
+            rows[i].suffix += !entries[i].value("directory_known", false)       ? "  (directory unknown)"
+                              : !entries[i].value("directory_available", false) ? "  (directory missing)"
+                                                                                : "";
         }
         if (rows.empty()) {
             tui::LiveSelectRow empty;
@@ -447,44 +567,55 @@ static std::optional<ChatEntry> pick_chat(ChatPickerOptions& options) {
         return rows;
     };
     auto prompt = [&] {
-        return options.title + " - " + (options.all ? "All chats" : project) +
-               "\n[Type to search · Enter open · Ctrl+Q scope · Ctrl+X stop working · Ctrl+S hooks · Esc " + options.escape_hint + "]";
+        const std::string rt_id = current_rt();
+        const std::string proj = project_by_rt[rt_id].empty() ? "All chats" : project_by_rt[rt_id];
+        return options.title + " " + (options.all ? "All chats" : proj) + " · Runtime " + runtime_display_name(rt_id) + " (" +
+               std::to_string(rt_idx + 1) + "/" + std::to_string(runtime_ids.size()) + ")";
     };
 
     // Cache search hits per query: the picker re-filters on every refresh.
     // Row labels still match, so unsaved chats the index skips stay findable.
     std::string searched_query;
+    std::string searched_rt;
     std::set<std::string> searched_names;
     auto match_chats = [&](const std::vector<tui::LiveSelectRow>& shown, const std::string& typed) {
         auto matches = tui::filter_rows(shown, typed);
         if (typed.find_first_not_of(" \t") == std::string::npos)
             return matches;
-        if (typed != searched_query) {
+        const std::string rt_id = current_rt();
+        if (typed != searched_query || rt_id != searched_rt) {
             searched_query = typed;
+            searched_rt = rt_id;
             searched_names.clear();
-            for (int offset = 0;; offset += 100) {
-                const json page = search_chats(typed, 100, offset);
-                for (const auto& hit : page["chats"])
-                    searched_names.insert(hit.value("name", ""));
-                if (page["chats"].size() < 100)
-                    break;
+            try {
+                for (int offset = 0;; offset += 100) {
+                    const json page =
+                        current_client().get("/chats/search", {{"q", typed}, {"limit", "100"}, {"offset", std::to_string(offset)}});
+                    for (const auto& hit : page["chats"])
+                        searched_names.insert(hit.value("name", ""));
+                    if (page["chats"].size() < 100)
+                        break;
+                }
+            } catch (const std::exception&) {
             }
         }
         for (size_t i = 0; i < shown.size() && i < entries.size(); ++i)
-            if (searched_names.count(entries[i].name))
+            if (searched_names.count(entries[i].value("name", "")))
                 matches.push_back(static_cast<int>(i));
         // Label-only hits (including unsaved chats) need the same family
         // context as transcript hits returned by search_chats.
+        auto family = [](const json& entry) {
+            return entry.at("_runtime").get<std::string>() + "/" +
+                   (entry.at("parent_chat").is_string() ? entry.at("parent_chat").get<std::string>() : entry.value("name", ""));
+        };
         std::set<std::string> families;
         for (int index : matches) {
             if (index < 0 || static_cast<size_t>(index) >= entries.size())
                 continue;
-            const auto& entry = entries[static_cast<size_t>(index)];
-            families.insert(entry.parent_chat.empty() ? entry.name : entry.parent_chat);
+            families.insert(family(entries[static_cast<size_t>(index)]));
         }
         for (size_t i = 0; i < shown.size() && i < entries.size(); ++i) {
-            const auto& entry = entries[i];
-            if (families.count(entry.parent_chat.empty() ? entry.name : entry.parent_chat))
+            if (families.count(family(entries[i])))
                 matches.push_back(static_cast<int>(i));
         }
         std::sort(matches.begin(), matches.end());
@@ -492,23 +623,44 @@ static std::optional<ChatEntry> pick_chat(ChatPickerOptions& options) {
         return matches;
     };
 
+    const std::string hints = std::string(runtime_ids.size() > 1 ? "←/→ runtime · " : "") +
+                              "Enter open · Ctrl+Q scope · Ctrl+X stop · Ctrl+S hooks · Esc " + options.escape_hint;
     const auto result = tui::live_select_rows(
         prompt(), load, 120, 0, true,
         [&] {
             options.all = !options.all;
+            need_sync = true;
             return prompt();
         },
         [&](int index, char action) {
+            if ((action == '<' || action == '>') && runtime_ids.size() > 1) {
+                rt_idx = action == '<' ? (rt_idx + runtime_ids.size() - 1) % runtime_ids.size() : (rt_idx + 1) % runtime_ids.size();
+                searched_query.clear();
+                searched_rt.clear();
+                searched_names.clear();
+                need_sync = true;
+                return;
+            }
             // Actions run before the next refresh, so `entries` is what is painted.
             if (index < 0 || index >= int(entries.size()))
                 return;
             const auto chosen = entries[size_t(index)];
-            if (action == 's')
-                toggle_chat_hooks(chosen);
-            else if (action == 'x')
-                cancel_chat_run(chosen.name);
+            const auto id = chosen.at("_runtime").get<std::string>();
+            const auto& owner = *tui::runtime_connections.at(id).client;
+            const auto run = chosen.value("run", json());
+            try {
+                if (action == 's' && !chosen.value("transient", false) && chosen.value("has_hooks", false)) {
+                    owner.put(route({"chat", chosen.at("name"), "hooks"}), {{"paused", !chosen.value("hooks_paused", false)}});
+                    need_sync = true;
+                } else if (action == 'x' && run.is_object() && run.value("cancellable", false)) {
+                    owner.post(route({"runs", run.at("id"), "cancel"}));
+                    need_sync = true;
+                }
+            } catch (const RuntimeError&) {
+                // It ended or was deleted meanwhile; the next refresh shows it.
+            }
         },
-        {true, options.initial_query, match_chats});
+        {true, options.initial_query, match_chats, {}, hints, {}, 11, prompt});
     if (result.action != '\n' || result.index < 0 || result.index >= int(painted.size()))
         return std::nullopt;
     return painted[size_t(result.index)];
@@ -521,525 +673,830 @@ std::string choose_continue_chat() {
         const auto chosen = pick_chat(options);
         if (!chosen)
             return "";
-        const std::string name = chosen->name;
-        const auto location = session_location(name);
-        if (location.known && !location.available) {
-            std::cout << "Cannot open chat: saved directory is missing: " << location.cwd << "\n";
-            continue;
+        const std::string name = chosen->at("name");
+        try {
+            const auto opened = tui::runtime().post(route({"chat", name, "resume"}));
+            if (opened.value("legacy", false))
+                std::cout << "Legacy chat has no reliable directory; using " << opened.value("cwd", "") << "\n";
+            return name;
+        } catch (const RuntimeError& error) {
+            if (error.body.value("error", "") != "directory_missing")
+                throw;
+            std::cout << "Cannot open chat: saved directory is missing: " << error.body.value("cwd", "") << "\n";
         }
-        if (!location.known)
-            std::cout << "Legacy chat has no reliable directory; using " << nebula_workspace_root() << "\n";
-        ensure_session_location(name);
-        return name;
     }
 }
 
-CommandResult run_session_command(const std::string& line, json& messages, bool show_output, std::string* history_revision) {
-    const std::string chat = active_chat();
-    ChatLock lock;
-    if (!chat.empty() && !has_scoped_active_chat() && !live_snapshot_command) {
-        lock = tui::acquire_session_lock(chat, [] {
-            return g_stop.load() || g_cancel.load();
-        });
-        if (!lock.owns_lock())
-            return CommandResult::Continue;
-    }
-    const size_t previous_messages = messages.size();
-    auto cancel_poll = [] {
-        if (!linenoiseInputRoom())
-            return false;
-        pollfd input{STDIN_FILENO, POLLIN, 0};
-        if (poll(&input, 1, 0) <= 0 || !(input.revents & POLLIN))
-            return false;
-        char key;
-        if (read(STDIN_FILENO, &key, 1) != 1)
-            return false;
-        if (key == 3)
-            return true;
-        linenoiseBufferInput(&key, 1);
+// Ctrl+C while a command runs; other keys wait for the next prompt.
+static bool interrupt_typed() {
+    if (!linenoiseInputRoom())
         return false;
-    };
-    auto result = nebula::runtime::dispatch_session_command(chat, line, messages, &g_cancel, cancel_poll);
-    if (result.history_changed && !has_scoped_active_chat() && !is_transient_chat(chat)) {
-        // Neutral commands append passive events; merge those into fresh
-        // persisted history instead of replacing it with the TUI's old draft.
-        update_chat(chat, [&](json& persisted) {
-            for (size_t i = previous_messages; i < messages.size(); ++i)
-                persisted.push_back(messages[i]);
-        });
-        if (history_revision)
-            load_command_history(chat, messages, *history_revision);
-        else
-            messages = load_chat(chat);
-    }
-    if (show_output && line == "/context" && messages.size() > previous_messages && !has_scoped_active_chat())
-        std::cout << "[synced " << messages.size() << " messages from disk]\n";
-    // Hidden output still shows plain text, which is how a command reports a refusal or error.
-    for (const auto& output : result.output) {
-        if (!show_output && output.kind != "text")
+    char key = 0;
+    if (nebula::platform::read_stdin_timeout(&key, 1, 0) != 1)
+        return false;
+    if (key == 3)
+        return true;
+    linenoiseBufferInput(&key, 1);
+    return false;
+}
+
+// Waits for a command without leaving the keyboard unread. Stopping it lets
+// it say what it did until then.
+static json wait_for_command(const std::string& chat, const std::string& line, bool snapshot) {
+    static int sequence = 0;
+    const std::string id = "tui-" + std::to_string(nebula::platform::process_id()) + "-" + std::to_string(++sequence);
+    auto answer = std::async(std::launch::async, [&] {
+        return tui::runtime().request("POST", route({"frontend", "chats", chat, "commands"}),
+                                      {{"id", id}, {"message", line}, {"snapshot", snapshot}}, [] {
+                                          return false;
+                                      });
+    });
+    bool stopped = false;
+    while (answer.wait_for(std::chrono::milliseconds(20)) != std::future_status::ready) {
+        if (stopped || !(interrupted() || interrupt_typed()))
             continue;
-        if (output.kind == "field") {
+        try {
+            tui::runtime().remove(route({"frontend", "commands", id}));
+            stopped = true;
+        } catch (const RuntimeError&) {
+            // It has not started yet, or it has just ended.
+            tui::interrupt.store(true);
+        }
+    }
+    return answer.get();
+}
+
+CommandResult run_session_command(const std::string& line, ChatView& view, bool show_output) {
+    const std::string chat = open_chat();
+    const size_t previous_messages = view.messages.size();
+    const json result = wait_for_command(chat, line, during_turn);
+    if (result.value("cancelled", false))
+        return CommandResult::Continue;
+    if (result.value("history_changed", false) && !during_turn)
+        view.load(chat);
+    if (show_output && line == "/context" && view.messages.size() > previous_messages)
+        std::cout << "[synced " << view.messages.size() << " messages from disk]\n";
+    // Hidden output still shows plain text, which is how a command reports a refusal or error.
+    for (const auto& output : result.at("output")) {
+        const std::string kind = output.at("kind"), label = output.at("label");
+        const auto texts = output.at("values").get<std::vector<std::string>>();
+        if (!show_output && kind != "text")
+            continue;
+        if (kind == "field") {
             std::vector<std::string> values;
-            for (size_t i = 0; i < output.values.size(); ++i) {
-                if (output.label == "Files" && i > 0)
-                    values.push_back(std::string(tui::c(tui::kGray)) + output.values[i] + tui::c(tui::kReset));
+            for (size_t i = 0; i < texts.size(); ++i) {
+                if (label == "Files" && i > 0)
+                    values.push_back(std::string(tui::c(tui::kGray)) + texts[i] + tui::c(tui::kReset));
                 else
-                    values.push_back(tui::field_value(output.values[i]));
+                    values.push_back(tui::field_value(texts[i]));
             }
             const bool agent_command = line == "/agent" || line.rfind("/agent ", 0) == 0;
-            tui::print_fields(output.label, values, agent_command ? output.label.size() + 1 : 10);
-        } else if (output.kind == "context")
-            tui::render_context(result.data);
-        else if (output.kind == "usage")
-            tui::render_usage(result.data);
-        else if (output.kind == "heading")
-            std::cout << tui::c(tui::kGray) << output.label << tui::c(tui::kReset) << "\n";
-        else if (output.kind == "list")
-            std::cout << "  /" << std::left << std::setw(16) << output.label << tui::c(tui::kGray) << output.values.front()
-                      << tui::c(tui::kReset) << "\n";
-        else if (output.kind == "session") {
-            auto session = SessionManager::instance().get_or_create(chat);
-            print_session_info(chat, 0, load_config().value("port", 7777), session.agent, load_hooks());
-        } else
-            std::cout << output.label;
+            tui::print_fields(label, values, agent_command ? label.size() + 1 : 10);
+        } else if (kind == "context")
+            tui::render_context(result.at("data"));
+        else if (kind == "usage")
+            tui::render_usage(result.at("data"));
+        else if (kind == "heading")
+            std::cout << tui::c(tui::kGray) << label << tui::c(tui::kReset) << "\n";
+        else if (kind == "list")
+            std::cout << "  /" << std::left << std::setw(16) << label << tui::c(tui::kGray) << texts.front() << tui::c(tui::kReset)
+                      << "\n";
+        else if (kind == "session")
+            print_session_info(tui::chat_info(chat, "session"));
+        else
+            std::cout << label;
     }
-    if (result.run_agent)
-        messages.push_back({{"role", "user"}, {"content", result.user_message}});
-    return result.run_agent ? CommandResult::RunAgent : CommandResult::Continue;
+    if (!result.at("run_agent").get<bool>())
+        return CommandResult::Continue;
+    view.add_message(result.at("message"));
+    return CommandResult::RunAgent;
 }
 
 static void authenticate_mcp(const std::string& name) {
-    const auto catalog = mcp_catalog();
-    const auto entry = catalog.find(name);
-    if (entry == catalog.end() || !entry->second.config.contains("url")) {
-        std::cout << "Choose an HTTP MCP server: /mcps auth <name>\n";
-        return;
-    }
-    httplib::Server callback;
-    callback.new_task_queue = [] {
-        return new httplib::ThreadPool(1);
-    };
-    const int port = callback.bind_to_any_port("127.0.0.1");
-    if (port < 0) {
+    std::optional<nebula::client::CallbackListener> callback;
+    try {
+        callback.emplace();
+    } catch (const std::exception&) {
         std::cout << "Cannot start MCP login callback.\n";
         return;
     }
-    json event;
+    json login;
     try {
-        event = nebula::runtime::begin_mcp_authorization(name, entry->second.config,
-                                                         "http://127.0.0.1:" + std::to_string(port) + "/callback");
-    } catch (const std::exception& error) {
-        std::cout << error.what() << "\n";
+        login = tui::runtime().post(route({"mcps", name, "auth"}), {{"chat", open_chat()}, {"redirect_uri", callback->url()}});
+    } catch (const RuntimeError& error) {
+        if (error.status == 404)
+            std::cout << "Choose an HTTP MCP server: /mcps auth <name>\n";
+        else
+            std::cout << error.what() << "\n";
         return;
     }
-    const auto state = event.at("state").get<std::string>();
-    std::atomic<bool> done{false};
-    std::string outcome;
-    callback.Get("/callback", [&](const httplib::Request& request, httplib::Response& response) {
-        if (request.get_param_value("state") != state) {
-            response.status = 400;
-            response.set_content("Invalid login state.", "text/plain");
+    const std::string state = login.at("state");
+    callback->expect(state);
+    const std::string auth_url = login.at("authorization_url").get<std::string>();
+    if (tui::remote_prompt.empty())
+        open_browser(auth_url);
+    tui::BrowserAuthOptions auth_opts;
+    auth_opts.title = name + " sign-in";
+    auth_opts.url = auth_url;
+    auth_opts.wait_label = "Waiting for authorization";
+    auth_opts.poll_interval_ms = 100;
+    const auto wait_status = tui::wait_for_browser_auth(auth_opts, [&]() {
+        if (interrupted())
+            return tui::BrowserAuthPoll::Failed;
+        return callback->answer() ? tui::BrowserAuthPoll::Done : tui::BrowserAuthPoll::Pending;
+    });
+    const auto answer = wait_status == tui::BrowserAuthStatus::Done ? callback->answer() : std::nullopt;
+    callback.reset();
+    try {
+        if (answer && !answer->refused) {
+            tui::runtime().post("/mcps/auth/callback", {{"state", state}, {"code", answer->code}, {"connect", true}});
+            std::cout << "MCP authorized: " << name << "\n";
             return;
         }
-        try {
-            if (request.has_param("error"))
-                throw std::runtime_error("MCP login cancelled by the authorization server");
-            (void)nebula::runtime::complete_mcp_authorization(state, request.get_param_value("code"));
-            outcome = "MCP authorized: " + name;
-        } catch (const std::exception& error) {
-            outcome = error.what();
-            response.status = 400;
-        }
-        response.set_content("Return to Nubols.", "text/plain");
-        done.store(true);
-    });
-    std::thread listener([&] {
-        callback.listen_after_bind();
-    });
-    callback.wait_until_ready(); // a stop() before it listens would be lost
-    std::cout << "Open this URL to authorize " << name << ":\n"
-              << event.at("authorization_url").get<std::string>() << "\nWaiting for login (Ctrl+C to cancel)...\n"
-              << std::flush;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(5);
-    while (!done.load() && !g_cancel.load() && !g_stop.load() && std::chrono::steady_clock::now() < deadline) {
-        pollfd input{STDIN_FILENO, POLLIN, 0};
-        if (linenoiseInputRoom() && poll(&input, 1, 50) > 0 && (input.revents & POLLIN)) {
-            char key;
-            if (read(STDIN_FILENO, &key, 1) == 1) {
-                if (key == 3)
-                    break;
-                linenoiseBufferInput(&key, 1);
-            }
-        } else
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        tui::runtime().post("/mcps/auth/callback", {{"state", state}, {"error", "cancelled"}});
+        std::cout << (answer                                            ? "MCP login cancelled by the authorization server.\n"
+                      : wait_status == tui::BrowserAuthStatus::TimedOut ? "MCP login timed out.\n"
+                                                                        : "MCP login cancelled.\n");
+    } catch (const RuntimeError& error) {
+        std::cout << error.what() << "\n";
     }
-    callback.stop();
-    listener.join();
-    nebula::runtime::cancel_mcp_authorization(state);
-    if (!done.load())
-        std::cout << "MCP login cancelled or timed out.\n";
-    else {
-        std::cout << outcome << "\n";
-        if (outcome == "MCP authorized: " + name)
-            (void)ensure_mcp_server(name);
-    }
-}
-
-namespace {
-std::mutex prefetch_mutex;
-std::thread prefetch_thread;
-std::atomic<bool> prefetch_running{false};
-std::chrono::steady_clock::time_point prefetch_started{};
-} // namespace
-
-void prefetch_models() {
-    // The sources cache for 5 minutes; refresh a little before that.
-    const std::lock_guard lock(prefetch_mutex);
-    const auto now = std::chrono::steady_clock::now();
-    if (prefetch_running.load() ||
-        (prefetch_started != std::chrono::steady_clock::time_point{} && now - prefetch_started < std::chrono::minutes(4)))
-        return;
-    if (prefetch_thread.joinable())
-        prefetch_thread.join();
-    prefetch_started = now;
-    prefetch_running = true;
-    prefetch_thread = std::thread([] {
-        try {
-            auto claude = std::async(std::launch::async, [] {
-                return claude_cli_models(claude_cli_status());
-            });
-            auto chatgpt = std::async(std::launch::async, [] {
-                return chatgpt_has_credentials() ? chatgpt_list_models(nullptr) : std::vector<CodexModelInfo>{};
-            });
-            discover_catalog_models(nullptr);
-            claude.get();
-            chatgpt.get();
-        } catch (...) {
-        }
-        prefetch_running = false;
-    });
-}
-
-void stop_model_prefetch() {
-    const std::lock_guard lock(prefetch_mutex);
-    if (prefetch_thread.joinable())
-        prefetch_thread.join();
 }
 
 void register_builtin_commands() {
-    register_command({"rules", "Inspect active rules and their sources",
-                      [](json& messages, const std::string&, [[maybe_unused]] std::string& history_revision) {
-                          return run_session_command("/rules", messages);
+    register_command({"rules", "Inspect active rules and their sources", [](ChatView& view, const std::string&) {
+                          return run_session_command("/rules", view);
                       }});
-    register_command({"new", "Start a new chat (current chat is saved)",
-                      [](json& messages, const std::string&, [[maybe_unused]] std::string& history_revision) {
-                          messages = json::array();
-                          history_revision = "transient";
-                          std::string chat = new_transient_chat_id();
-                          set_active_chat(chat);
-                          SessionManager::instance().get_or_create(chat);
-                          int port = load_config().value("port", 7777);
-                          print_banner();
-                          print_session_info(chat, messages.size(), port, std::nullopt, load_hooks());
-                          return CommandResult::Continue;
-                      }});
+    register_command(
+        {"new", "Start a new chat: /new [runtime] [cwd]", [](ChatView& view, const std::string& args) {
+             std::string target_rt = tui::active;
+             std::string target_cwd;
+             auto trim = [](std::string s) {
+                 while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front())))
+                     s.erase(0, 1);
+                 while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back())))
+                     s.pop_back();
+                 return s;
+             };
+             const std::string clean_args = trim(args);
+             if (!clean_args.empty()) {
+                 std::istringstream in(clean_args);
+                 std::string first;
+                 in >> first;
+                 std::string rest;
+                 std::getline(in, rest);
+                 rest = trim(rest);
+                 if (tui::runtime_connections.count(first)) {
+                     target_rt = first;
+                     target_cwd = rest;
+                 } else {
+                     target_cwd = clean_args;
+                 }
+             } else if (tui::runtime_connections.size() > 1 && nebula::platform::is_stdin_tty() && nebula::platform::is_stdout_tty()) {
+                 const auto runtime_ids = connected_runtime_ids();
+                 std::vector<tui::LiveSelectRow> rows;
+                 for (const auto& id : runtime_ids) {
+                     tui::LiveSelectRow row;
+                     row.title = runtime_display_name(id);
+                     row.suffix = std::string(18 > row.title.size() ? 18 - row.title.size() : 2, ' ');
+                     if (id == tui::active) {
+                         row.status = "Current";
+                         row.status_color = tui::c(tui::kWarn);
+                     } else {
+                         row.status = "Connected";
+                         row.status_color = tui::c(tui::kSuccess);
+                     }
+                     rows.push_back(std::move(row));
+                 }
+                 const int picked =
+                     tui::select_rows("New chat · Select runtime", rows, false, {}, nullptr, {}, "Enter select · Esc cancel");
+                 if (picked < 0) {
+                     tui::print_status("Chat", "cancelled", "", tui::kGray);
+                     return CommandResult::Continue;
+                 }
+                 target_rt = runtime_ids[static_cast<size_t>(picked)];
+                 std::string default_dir;
+                 try {
+                     const auto& client = *tui::runtime_connections.at(target_rt).client;
+                     default_dir = client.get("/chats", {{"view", "selection"}, {"details", "false"}}).value("runtime_project", "");
+                 } catch (const std::exception&) {
+                 }
+                 if (!default_dir.empty())
+                     linenoiseSetInitialText(default_dir.c_str());
+                 char* raw = linenoise("Directory (Enter to confirm): ");
+                 std::cout << "\n";
+                 if (!raw) {
+                     tui::print_status("Chat", "cancelled", "", tui::kGray);
+                     return CommandResult::Continue;
+                 }
+                 target_cwd = trim(std::string(raw));
+                 linenoiseFree(raw);
+                 if (target_cwd == default_dir)
+                     target_cwd.clear();
+             }
+             if (target_rt != tui::active) {
+                 tui::next_connection = target_rt;
+                 tui::new_chat_on_switch = true;
+                 tui::new_chat_cwd = target_cwd;
+                 tui::print_status("Chat", "new", runtime_display_name(target_rt));
+                 return CommandResult::Exit;
+             }
+             view.clear();
+             const std::string chat = tui::new_unsaved_chat();
+             tui::show_chat(chat);
+             if (!target_cwd.empty()) {
+                 try {
+                     tui::runtime().post(route({"chat", chat, "command"}), {{"line", "/cwd " + target_cwd}});
+                 } catch (const std::exception& e) {
+                     std::cout << "Could not set directory: " << e.what() << "\n";
+                 }
+             }
+             tui::print_status("Chat", "new", target_cwd.empty() ? runtime_display_name(target_rt) : target_cwd);
+             return CommandResult::Continue;
+         }});
 
-    register_command({"fork", "Fork the current chat through its latest assistant message",
-                      [](json& messages, const std::string&, std::string& history_revision) {
-                          const auto current = active_chat();
-                          if (current.empty() || is_transient_chat(current)) {
+    register_command({"fork", "Fork the current chat through its latest assistant message", [](ChatView& view, const std::string&) {
+                          const auto current = open_chat();
+                          if (current.empty() || unsaved_chat(current)) {
                               std::cout << "A saved assistant reply is required to fork.\n";
                               return CommandResult::Continue;
                           }
-                          auto ownership = tui::acquire_session_lock(current, [] {
-                              return g_stop.load() || g_cancel.load();
-                          });
-                          if (!ownership.owns_lock())
+                          const auto answer = tui::wait_for_chat("POST", route({"chat", current, "fork"}),
+                                                                 {{"through_message", "latest"}}, interrupted);
+                          if (!answer)
                               return CommandResult::Continue;
-                          const auto snapshot = load_chat_snapshot(current);
-                          size_t point = snapshot.messages.size();
-                          while (point > 0) {
-                              --point;
-                              const auto role = snapshot.messages[point].value("role", "");
-                              if (role == "assistant" || role == "tool_result")
-                                  break;
-                          }
-                          if (snapshot.messages.empty() || (snapshot.messages[point].value("role", "") != "assistant" &&
-                                                            snapshot.messages[point].value("role", "") != "tool_result")) {
-                              std::cout << "No assistant message to fork yet.\n";
+                          if (!answer->contains("chat")) {
+                              std::cout << answer->value("error", "Could not fork the chat.") << "\n";
                               return CommandResult::Continue;
                           }
-                          while (point + 1 < snapshot.messages.size()) {
-                              const auto role = snapshot.messages[point + 1].value("role", "");
-                              if (role != "tool_use" && role != "tool_result")
-                                  break;
-                              ++point;
-                          }
-                          const auto fork = fork_chat(current, point, snapshot.revision);
-                          SessionManager::instance().get_or_create(fork);
-                          set_active_chat(fork);
-                          load_command_history(fork, messages, history_revision);
-                          std::cout << "Forked '" << current << "' to '" << fork << "'.\n";
+                          const std::string fork = answer->at("chat");
+                          tui::show_chat(fork);
+                          view.load(fork);
+                          tui::print_status("Chat", fork, "forked from " + current);
                           return CommandResult::Continue;
                       }});
 
-    register_command({"chats", "Search and resume sessions: /chats [query]",
-                      [](json& messages, const std::string& query, [[maybe_unused]] std::string& history_revision) {
+    register_command({"chats", "Search and resume sessions: /chats [query]", [](ChatView& view, const std::string& query) {
                           HookRenderSuppressGuard suppress_hook_render;
                           ChatPickerOptions options{"Sessions", "to exit", true, false, false, query};
                           const auto picked = pick_chat(options);
-                          if (!picked)
+                          if (!picked) {
+                              tui::print_status("Chat", "unchanged", "", tui::kGray);
                               return CommandResult::Continue;
-                          const ChatEntry& chosen_entry = *picked;
-                          std::string chosen = chosen_entry.name;
-
-                          bool same_chat = chosen_entry.active;
-                          if (!chosen_entry.transient)
-                              load_command_history(chosen, messages, history_revision);
+                          }
+                          const std::string chosen = picked->at("name");
+                          if (picked->at("_runtime") != tui::active) {
+                              tui::next_connection = picked->at("_runtime");
+                              tui::selected_chat = chosen;
+                              return CommandResult::Exit;
+                          }
+                          const bool same_chat = picked->value("active", false);
+                          view.load(chosen);
 
                           if (same_chat) {
                               suppress_hook_render.release();
                               tui::flush_pending_hook_renders(chosen);
+                              tui::print_status("Chat", chosen, "already open", tui::kGray);
                               return CommandResult::Continue;
                           }
 
-                          set_active_chat(chosen);
+                          const auto info = tui::runtime().post(route({"frontend", "chats", chosen, "open"}));
+                          tui::follow_open_chat(chosen);
                           tui::discard_pending_hook_renders(chosen);
-                          auto agent = chosen_entry.transient ? std::nullopt : persisted_agent_for_chat(chosen);
-                          SessionManager::instance().get_or_create(chosen, agent);
-                          if (agent)
-                              SessionManager::instance().set_agent(chosen, *agent);
-                          int port = load_config().value("port", 7777);
-                          print_resume_context(chosen, messages);
-                          print_session_info(chosen, messages.size(), port, agent, load_hooks());
+                          tui::print_status("Chat", chosen, "opened");
+                          print_resume_context(view);
+                          print_session_info(info);
                           suppress_hook_render.release();
                           return CommandResult::Continue;
                       }});
 
-    register_command({"subagent", "Create an isolated subagent: /subagent [--agent name] <task>",
-                      [](json& messages, const std::string& args, [[maybe_unused]] std::string& history_revision) {
-                          auto [agent_name, task] = parse_agent_flag(args);
-                          if (task.empty()) {
-                              std::cout << "Usage: /subagent [--agent name] <task>\n";
-                              return CommandResult::Continue;
-                          }
+    register_command(
+        {"subagent", "Create an isolated subagent: /subagent [--agent name] <task>", [](ChatView& view, const std::string& args) {
+             auto [agent_name, task] = parse_agent_flag(args);
+             if (task.empty()) {
+                 std::cout << "Usage: /subagent [--agent name] <task>\n";
+                 return CommandResult::Continue;
+             }
 
-                          std::string parent = active_chat();
-                          if (parent.empty() || is_transient_chat(parent)) {
-                              std::cout << "Subagents need a named parent chat first.\n";
-                              return CommandResult::Continue;
-                          }
-                          SessionMeta parent_meta = load_session_meta(parent);
-                          if (parent_meta.kind == "subagent") {
-                              std::cout << "Subagents are limited to one level. Use /parent first.\n";
-                              return CommandResult::Continue;
-                          }
+             const std::string parent = open_chat();
+             json created;
+             try {
+                 created = tui::runtime().post(route({"chat", parent, "subagents"}),
+                                               {{"task", task}, {"agent", agent_name}, {"start", false}});
+             } catch (const RuntimeError& error) {
+                 // An unsaved chat has nothing to delegate from.
+                 std::cout << (error.status == 404 ? "Subagents need a named parent chat first." : error.what()) << "\n";
+                 return CommandResult::Continue;
+             }
+             const std::string child = created.at("chat"), agent = created.at("agent");
+             view.load(child);
+             view.turn = json::object();
+             tui::show_chat(child);
 
-                          SessionMeta meta;
-                          meta.kind = "subagent";
-                          meta.parent_chat = parent;
-                          meta.purpose = task;
-                          meta.status = "working";
+             tui::print_field("Subagent", child);
+             tui::print_field("Parent", parent);
+             tui::print_field("Agent", agent);
+             tui::print_field("Task", task);
+             std::cout << "Switched to subagent.\n";
+             print_session_info(tui::chat_info(child, agent == "default" ? "none" : "session"));
+             return CommandResult::RunAgent;
+         }});
 
-                          std::optional<AgentDef> agent;
-                          if (!agent_name.empty()) {
-                              agent = load_agent_file(agent_name);
-                              if (!agent) {
-                                  std::cout << "Agent not found: " << agent_name << "\n";
-                                  return CommandResult::Continue;
-                              }
-                          } else {
-                              agent = inherited_subagent_agent(parent);
-                          }
-                          json parent_messages = load_chat(parent);
-                          messages = build_subagent_initial_messages(parent, task, &parent_messages);
-                          const auto settings = subagent_initial_settings(parent, meta, agent, agent_name.empty());
-                          const std::string child = create_subagent_chat("sub-" + subagent_slugify(task, "task"), messages, settings);
-                          load_command_history(child, messages, history_revision);
-                          SessionManager::instance().get_or_create(child);
-
-                          set_active_chat(child);
-
-                          tui::print_field("Subagent", child);
-                          tui::print_field("Parent", parent);
-                          tui::print_field("Agent", agent ? (agent->name.empty() ? "parent profile" : agent->name) : "default");
-                          tui::print_field("Task", task);
-                          std::cout << "Switched to subagent.\n";
-                          int port = load_config().value("port", 7777);
-                          print_session_info(child, messages.size(), port, agent, load_hooks());
-                          return CommandResult::RunAgent;
-                      }});
-
-    register_command({"report", "Report subagent findings to the parent and switch back",
-                      [](json& messages, const std::string& args, [[maybe_unused]] std::string& history_revision) {
-                          std::string child = active_chat();
-                          SessionMeta meta = load_session_meta(child);
-                          if (meta.kind != "subagent" || meta.parent_chat.empty()) {
+    register_command({"report", "Report subagent findings to the parent and switch back", [](ChatView& view, const std::string& args) {
+                          std::string child = open_chat();
+                          const auto info = tui::chat_info(child);
+                          const std::string parent = info.at("parent_chat");
+                          if (info.at("kind") != "subagent" || parent.empty()) {
                               std::cout << "Current chat is not a subagent.\n";
                               return CommandResult::Continue;
                           }
-
-                          std::string purpose = meta.purpose;
-                          if (!args.empty())
-                              purpose += "\nExtra report note: " + args;
-                          auto result = RunService::report_subagent(child, meta.parent_chat, purpose, messages);
-                          if (!result.outcome.completed() || result.text.empty()) {
+                          const auto answer =
+                              tui::wait_for_chat("POST", route({"chat", child, "report"}), {{"note", args}}, interrupted);
+                          if (!answer || !answer->contains("report")) {
                               std::cout << "Could not create subagent report.\n";
                               return CommandResult::Continue;
                           }
-
-                          const std::string& report = result.text;
-                          update_chat(meta.parent_chat, [&](json& parent_messages) {
-                              parent_messages.push_back(
-                                  {{"role", "assistant"}, {"content", "[subagent report: " + child + "]\n\n" + report}});
-                          });
-
-                          const auto updated = update_session_meta(child, [&](SessionMeta& current) {
-                              current.status = "done";
-                              current.summary = report;
-                              current.terminal = true;
-                          });
-                          if (updated)
-                              SessionManager::instance().set_meta(child, *updated);
-
-                          set_active_chat(meta.parent_chat);
-                          load_command_history(meta.parent_chat, messages, history_revision);
-                          tui::print_field("Parent", meta.parent_chat);
-                          int port = load_config().value("port", 7777);
-                          print_session_info(meta.parent_chat, messages.size(), port, std::nullopt, load_hooks());
+                          tui::show_chat(parent);
+                          view.load(parent);
+                          tui::print_field("Parent", parent);
+                          print_session_info(tui::chat_info(parent, "none"));
                           return CommandResult::Continue;
                       }});
 
-    register_command({"delete", "Delete a saved chat: /delete <name>",
-                      [](json& messages, const std::string& args, [[maybe_unused]] std::string& history_revision) {
+    register_command({"delete", "Delete a saved chat: /delete <name>", [](ChatView& view, const std::string& args) {
                           if (args.empty()) {
                               std::cout << "Usage: /delete <name>\n";
                               return CommandResult::Continue;
                           }
-                          terminals::close_chat(args);
-                          drop_session_notices(args);
-                          if (!delete_chat(args)) {
+                          try {
+                              tui::runtime().remove(route({"chat", args}), {{"strict", "true"}});
+                          } catch (const RuntimeError& error) {
+                              if (error.status != 404)
+                                  throw;
                               std::cout << "No chat named '" << args << "'\n";
                               return CommandResult::Continue;
                           }
-                          if (active_chat() == args) {
-                              messages = json::array();
-                              history_revision = "transient";
-                              clear_active_chat();
+                          if (open_chat() == args) {
+                              view.clear();
+                              tui::follow_open_chat("");
                           }
-                          std::cout << tui::c(tui::kGray) << "Deleted '" << args << "'\n" << tui::c(tui::kReset);
+                          tui::print_status("Chat", args, "deleted");
                           return CommandResult::Continue;
                       }});
 
-    register_command({"rename", "Rename the current chat: /rename <title>",
-                      [](json& messages, const std::string& args, [[maybe_unused]] std::string& history_revision) {
-                          // The title is what lists show; the chat keeps its key,
-                          // so its terminals, notices and links stay attached.
-                          const std::string title = user_chat_title(args);
-                          if (title.empty()) {
+    register_command({"rename", "Rename the current chat: /rename <title>", [](ChatView& view, const std::string& args) {
+                          // The title is what lists show; a saved chat keeps its
+                          // key, so its terminals, notices and links stay attached.
+                          if (args.find_first_not_of(" \t") == std::string::npos) {
                               std::cout << "Usage: /rename <title>\n";
                               return CommandResult::Continue;
                           }
-                          std::string current = active_chat();
+                          const std::string current = open_chat();
                           if (current.empty()) {
                               std::cout << "No active chat to rename.\n";
                               return CommandResult::Continue;
                           }
-                          auto ownership = tui::acquire_session_lock(current, [] {
-                              return g_stop.load() || g_cancel.load();
-                          });
-                          if (!ownership.owns_lock())
+                          const bool unsaved = unsaved_chat(current);
+                          const auto answer = tui::wait_for_chat("PUT", route({"chat", current, "title"}),
+                                                                 {{"title", args}, {"publish_transient", unsaved}}, interrupted);
+                          if (!answer)
                               return CommandResult::Continue;
-                          if (is_transient_chat(current)) {
-                              // Saved now, under a key made from the title, as
-                              // automatic naming does.
-                              const std::string base = sanitize_chat_title(title);
-                              std::string key = base;
-                              for (int i = 2; key.empty() || chat_namespace_exists(key); ++i)
-                                  key = (base.empty() ? std::string("chat") : base) + "_" + std::to_string(i);
-                              try {
-                                  const auto initial = SessionManager::instance().get_or_create(current);
-                                  create_chat_snapshot(key, messages, nebula::runtime::initial_session_settings(initial), current);
-                              } catch (const ChatHistoryConflict&) {
-                                  std::cout << "Could not rename chat.\n";
-                                  return CommandResult::Continue;
-                              }
-                              SessionManager::instance().rename(current, key);
-                              terminals::rename_chat(current, key);
-                              rename_session_notices(current, key);
-                              tui::rename_foreground_events(current, key);
-                              discard_transient_session_state(current);
-                              set_active_chat(key);
-                              load_command_history(key, messages, history_revision);
-                              current = key;
-                          }
-                          const auto meta = update_session_meta(current, [&](SessionMeta& value) {
-                              value.display_name = title;
-                          });
-                          if (!meta) {
+                          if (!answer->value("ok", false)) {
                               std::cout << "Could not rename chat.\n";
                               return CommandResult::Continue;
                           }
-                          SessionManager::instance().set_meta(current, *meta);
-                          std::cout << tui::c(tui::kGray) << "Renamed to '" << title << "'\n" << tui::c(tui::kReset);
+                          if (unsaved) {
+                              const std::string key = answer->at("chat");
+                              tui::rename_foreground_events(current, key);
+                              tui::show_chat(key);
+                              view.load(key);
+                          }
+                          const std::string title = answer->at("display_name");
+                          tui::print_status("Chat", title, "renamed");
                           return CommandResult::Continue;
                       }});
 
-    register_command({"usage", "Show daily usage: /usage [1d..3650d] [costs]",
-                      [](json& messages, const std::string& args, [[maybe_unused]] std::string& history_revision) {
-                          return run_session_command("/usage" + (args.empty() ? "" : " " + args), messages);
-                      }});
-
     register_command(
-        {"help", "Show available commands", [](json&, const std::string&, [[maybe_unused]] std::string& history_revision) {
-             std::cout << tui::c(tui::kGray) << "Commands:" << tui::c(tui::kReset) << "\n";
-             auto print_cmd = [](const std::string& name, const Command& cmd) {
-                 std::cout << "  /" << std::left << std::setw(16) << name << tui::c(tui::kGray) << cmd.description
-                           << tui::c(tui::kReset) << "\n";
-             };
+        {"usage", "Show daily usage: /usage [1d..3650d] [costs]", [](ChatView& view, const std::string& args) {
+             const std::string line = "/usage" + (args.empty() ? "" : " " + args);
+             if (tui::runtime_connections.size() <= 1 || !nebula::platform::is_stdin_tty() || !nebula::platform::is_stdout_tty())
+                 return run_session_command(line, view);
 
-             for (const auto& name : help_order()) {
-                 auto it = registry().find(name);
-                 if (it == registry().end() || it->second.user_defined)
-                     continue;
-                 print_cmd(name, it->second);
+             const auto runtime_ids = connected_runtime_ids();
+             size_t rt_idx = 0;
+             for (size_t i = 0; i < runtime_ids.size(); ++i) {
+                 if (runtime_ids[i] == tui::active) {
+                     rt_idx = i;
+                     break;
+                 }
              }
 
+             nebula::platform::RawModeGuard raw_mode(nebula::platform::RawModeKind::Menu);
+             if (!raw_mode.active())
+                 return run_session_command(line, view);
+             struct Restore {
+                 ~Restore() {
+                     std::cout << "\033[?25h" << std::flush;
+                 }
+             } restore;
+             std::cout << "\033[?25l" << std::flush;
+
+             int printed_lines = 0;
+             auto render_current = [&] {
+                 if (printed_lines > 0)
+                     std::cout << "\033[" << printed_lines << "A\033[J";
+                 const std::string& id = runtime_ids[rt_idx];
+                 const auto& conn = tui::runtime_connections.at(id);
+                 std::ostringstream buf;
+                 auto* old_cout = std::cout.rdbuf(buf.rdbuf());
+                 try {
+                     std::cout << tui::c(tui::kGray) << "Runtime " << tui::c(tui::kWhite) << runtime_display_name(id)
+                               << tui::c(tui::kGray) << " (" << (rt_idx + 1) << "/" << runtime_ids.size() << ")" << tui::c(tui::kReset)
+                               << "\n";
+                     const std::string target_chat = id == tui::active ? open_chat() : conn.chat;
+                     const auto res = conn.client->post(route({"chat", target_chat.empty() ? "default" : target_chat, "command"}),
+                                                        {{"line", line}});
+                     if (res.contains("data") && res["data"].is_object())
+                         tui::render_usage(res.at("data"));
+                     else
+                         std::cout << tui::c(tui::kGray) << "No usage data.\n" << tui::c(tui::kReset);
+                 } catch (const std::exception& e) {
+                     std::cout << tui::c(tui::kError) << e.what() << tui::c(tui::kReset) << "\n";
+                 }
+                 std::cout << tui::c(tui::kGray) << "  ←/→ runtime · Esc to exit" << tui::c(tui::kReset) << "\n";
+                 std::cout.rdbuf(old_cout);
+                 const std::string out = buf.str();
+                 printed_lines = static_cast<int>(std::count(out.begin(), out.end(), '\n'));
+                 std::cout << out << std::flush;
+             };
+
+             render_current();
+             while (true) {
+                 char ch = 0;
+                 if (nebula::platform::read_stdin_timeout(&ch, 1, -1) != 1)
+                     break;
+                 if (ch == 3 || ch == 'q' || ch == 'Q')
+                     break;
+                 if (ch == 27) {
+                     char seq[2] = {};
+                     if (nebula::platform::read_stdin_timeout(&seq[0], 1, 25) != 1)
+                         break;
+                     if (seq[0] == '[' && nebula::platform::read_stdin_timeout(&seq[1], 1, 25) == 1) {
+                         if (seq[1] == 'D') {
+                             rt_idx = (rt_idx + runtime_ids.size() - 1) % runtime_ids.size();
+                             render_current();
+                         } else if (seq[1] == 'C') {
+                             rt_idx = (rt_idx + 1) % runtime_ids.size();
+                             render_current();
+                         }
+                     }
+                 }
+             }
              return CommandResult::Continue;
          }});
 
-    register_command(
-        {"commands", "List user commands", [](json& messages, const std::string&, [[maybe_unused]] std::string& history_revision) {
-             return run_session_command("/commands", messages);
-         }});
+    register_command({"help", "Show available commands", [](ChatView&, const std::string&) {
+                          std::cout << tui::c(tui::kGray) << "Commands:" << tui::c(tui::kReset) << "\n";
+                          auto print_cmd = [](const std::string& name, const Command& cmd) {
+                              std::cout << "  /" << std::left << std::setw(16) << name << tui::c(tui::kGray) << cmd.description
+                                        << tui::c(tui::kReset) << "\n";
+                          };
 
-    register_command({"exit", "Exit Nubols [Ctrl+C]", [](json&, const std::string&, [[maybe_unused]] std::string& history_revision) {
+                          for (const auto& name : help_order()) {
+                              auto it = registry().find(name);
+                              if (it == registry().end() || it->second.user_defined)
+                                  continue;
+                              print_cmd(name, it->second);
+                          }
+
+                          return CommandResult::Continue;
+                      }});
+
+    register_command({"commands", "List user commands", [](ChatView& view, const std::string&) {
+                          if (!nebula::platform::is_stdin_tty() || !nebula::platform::is_stdout_tty())
+                              return run_session_command("/commands", view);
+                          const auto chat = open_chat();
+                          if (chat.empty())
+                              return CommandResult::Continue;
+                          const auto res = wait_for_command(chat, "/commands", false);
+                          std::vector<tui::LiveSelectRow> rows;
+                          std::vector<std::string> names;
+                          for (const auto& item : res.value("output", json::array())) {
+                              if (item.value("kind", "") != "list")
+                                  continue;
+                              const std::string name = item.value("label", "");
+                              const auto vals = item.value("values", json::array());
+                              const std::string desc = !vals.empty() && vals[0].is_string() ? vals[0].get<std::string>() : "";
+                              tui::LiveSelectRow row;
+                              row.title = "/" + name;
+                              row.suffix = desc;
+                              rows.push_back(std::move(row));
+                              names.push_back(name);
+                          }
+                          if (rows.empty()) {
+                              std::cout << tui::c(tui::kGray) << "No user commands found." << tui::c(tui::kReset) << "\n";
+                              return CommandResult::Continue;
+                          }
+                          size_t max_w = 12;
+                          for (const auto& r : rows)
+                              max_w = std::max(max_w, r.title.size() + 2);
+                          for (auto& r : rows) {
+                              const size_t pad = max_w > r.title.size() ? max_w - r.title.size() : 2;
+                              r.suffix = std::string(pad, ' ') + r.suffix;
+                          }
+                          const int idx = tui::select_rows("Commands", rows, false, {}, nullptr, {}, "Enter run · Esc to exit");
+                          if (idx < 0)
+                              return CommandResult::Continue;
+                          return run_session_command("/" + names[static_cast<size_t>(idx)], view);
+                      }});
+
+    register_command(
+        {"connect", "Switch to this computer or a saved connection", [](ChatView&, const std::string& args) {
+             auto read_line_prompt = [](const char* prompt) -> std::optional<std::string> {
+                 char* raw = linenoise(prompt);
+                 if (!raw)
+                     return std::nullopt;
+                 std::string value(raw);
+                 linenoiseFree(raw);
+                 return value;
+             };
+             try {
+                 std::string pending_drop;
+                 std::string pending_next;
+                 std::string footer_note;
+                 bool changed_any = false;
+                 auto build_list = [&](std::vector<tui::LiveSelectRow>& rows, std::vector<std::string>& names) {
+                     rows.clear();
+                     names.clear();
+                     const std::string effective_active = pending_next.empty() ? tui::active : pending_next;
+                     auto is_online = [&](const std::string& name) {
+                         return name != pending_drop && tui::runtime_connections.count(name) > 0;
+                     };
+                     auto add = [&](std::string name, std::string title, std::string suffix) {
+                         tui::LiveSelectRow row;
+                         row.title = std::move(title);
+                         row.suffix = std::move(suffix);
+                         const bool current = name == effective_active && is_online(name);
+                         const bool is_connected = is_online(name);
+                         row.status = current ? "Current" : is_connected ? "Connected" : "Offline";
+                         row.status_color = tui::c(current ? tui::kWarn : is_connected ? tui::kSuccess : tui::kGray);
+                         rows.push_back(std::move(row));
+                         names.push_back(std::move(name));
+                     };
+                     if (args.empty() || args == "local")
+                         add("local", "Local", "");
+                     if (args.empty() || args == "cloud")
+                         add("cloud", "Nubols Cloud", "");
+                     for (const auto& entry : nebula::client::connections()) {
+                         if (!args.empty() && args != entry.name)
+                             continue;
+                         const std::string suffix = "  " + entry.address + (entry.workspace.empty() ? "" : "  " + entry.workspace);
+                         add(entry.name, entry.name, suffix);
+                     }
+                     // A live connection may no longer be in the saved list.
+                     for (const auto& [id, peer] : tui::runtime_connections) {
+                         if ((args.empty() || args == id) && std::find(names.begin(), names.end(), id) == names.end())
+                             add(id, id, "  " + peer.address);
+                     }
+                     size_t max_label = 18;
+                     for (const auto& row : rows)
+                         max_label = std::max(max_label, row.title.size() + row.suffix.size());
+                     for (auto& row : rows) {
+                         const size_t used = row.title.size() + row.suffix.size();
+                         if (used < max_label)
+                             row.suffix += std::string(max_label - used, ' ');
+                     }
+                     if (args.empty()) {
+                         tui::LiveSelectRow add_row;
+                         add_row.title = "+ Add connection";
+                         rows.push_back(std::move(add_row));
+                         names.push_back("__add__");
+                     }
+                 };
+
+                 std::vector<tui::LiveSelectRow> rows;
+                 std::vector<std::string> names;
+                 build_list(rows, names);
+                 if (names.empty()) {
+                     std::cout << "No matching connections. Add one with nubols connect user@server or nubols connect https://host.\n";
+                     return CommandResult::Continue;
+                 }
+
+                 while (true) {
+                     build_list(rows, names);
+                     char action = '\n';
+                     auto footer = [&](int) -> std::string {
+                         return footer_note;
+                     };
+                     const int index = tui::select_rows("Connections", rows, false, {}, &action, {},
+                                                        "Enter select · Ctrl+D toggle connection · Esc to exit", footer);
+                     footer_note.clear();
+                     if (index < 0)
+                         break;
+                     const std::string id = names.at(index);
+                     if (id == "__add__") {
+                         if (action == 'd')
+                             continue;
+                         std::vector<tui::LiveSelectRow> add_rows(3);
+                         add_rows[0].title = "Nubols Cloud";
+                         add_rows[0].suffix = "  Sign in with a browser device code";
+                         add_rows[1].title = "SSH";
+                         add_rows[1].suffix = "           Connect to user@server over SSH";
+                         add_rows[2].title = "HTTPS";
+                         add_rows[2].suffix = "         Connect to https://host with a runtime token";
+                         const int kind =
+                             tui::select_rows("Add connection", add_rows, false, {}, nullptr, {}, "Enter select · Esc back");
+                         if (kind < 0)
+                             continue;
+                         if (kind == 0) {
+                             tui::print_status("Runtime", "Nubols Cloud", "connecting…");
+                             tui::keep_active = true;
+                             tui::next_connection = "cloud";
+                             return CommandResult::Exit;
+                         }
+                         if (kind == 1) {
+                             const auto target = read_line_prompt("SSH target (user@server): ");
+                             if (!target || target->empty())
+                                 continue;
+                             const auto ws = read_line_prompt("Workspace path (optional): ");
+                             const auto nm = read_line_prompt("Connection name (optional): ");
+                             tui::keep_active = true;
+                             tui::next_connection = *target;
+                             tui::next_connection_workspace = ws.value_or("");
+                             tui::next_connection_name = nm.value_or("");
+                             tui::print_status("Runtime", nm && !nm->empty() ? *nm : *target, "connecting…");
+                             return CommandResult::Exit;
+                         }
+                         const auto url = read_line_prompt("HTTPS URL (https://host): ");
+                         if (!url || url->empty())
+                             continue;
+                         const auto nm = read_line_prompt("Connection name (optional): ");
+                         tui::keep_active = true;
+                         tui::next_connection = *url;
+                         tui::next_connection_name = nm.value_or("");
+                         tui::print_status("Runtime", nm && !nm->empty() ? *nm : *url, "connecting…");
+                         return CommandResult::Exit;
+                     }
+                     const bool is_online = id != pending_drop && tui::runtime_connections.count(id) > 0;
+                     if (action == 'd') {
+                         if (is_online) {
+                             // Find another online runtime if disconnecting the active one.
+                             std::string fallback;
+                             for (const auto& [other_id, _] : tui::runtime_connections) {
+                                 if (other_id != id && other_id != pending_drop) {
+                                     fallback = other_id;
+                                     break;
+                                 }
+                             }
+                             changed_any = true;
+                             if (fallback.empty()) {
+                                 pending_drop = id;
+                                 pending_next = "__none__";
+                                 footer_note = "Disconnected " + rows.at(index).title + " · press Esc to choose a runtime.";
+                             } else if (id == tui::active) {
+                                 pending_drop = id;
+                                 pending_next = fallback;
+                                 footer_note = "Disconnected " + rows.at(index).title + " · switching to " +
+                                               runtime_display_name(fallback) + " on exit.";
+                             } else {
+                                 if (tui::on_disconnect_runtime)
+                                     tui::on_disconnect_runtime(id);
+                                 else
+                                     tui::runtime_connections.erase(id);
+                                 if (pending_next == id)
+                                     pending_next = fallback;
+                                 footer_note = "Disconnected " + rows.at(index).title + ".";
+                             }
+                             continue;
+                         }
+                         // Offline -> toggle ON.
+                         if (id == pending_drop) {
+                             pending_drop.clear();
+                             pending_next.clear();
+                             footer_note = "Kept " + rows.at(index).title + " connected.";
+                             continue;
+                         }
+                         if (id == "cloud" && tui::on_reconnect_cloud && tui::on_reconnect_cloud()) {
+                             changed_any = true;
+                             footer_note = "Connected Nubols Cloud · use /new or /chats.";
+                             continue;
+                         }
+                         tui::keep_active = true;
+                         tui::next_connection = id;
+                         tui::print_status("Runtime", rows.at(index).title, "connecting…");
+                         return CommandResult::Exit;
+                     }
+                     // Enter key.
+                     if (is_online) {
+                         if (id == (pending_next.empty() ? tui::active : pending_next))
+                             footer_note = rows.at(index).title + " is already current.";
+                         else
+                             footer_note = rows.at(index).title + " is already connected · use /new or /chats.";
+                         continue;
+                     }
+                     if (id == pending_drop) {
+                         pending_drop.clear();
+                         pending_next.clear();
+                         footer_note = "Kept " + rows.at(index).title + " connected.";
+                         continue;
+                     }
+                     if (id == "cloud" && tui::on_reconnect_cloud && tui::on_reconnect_cloud()) {
+                         changed_any = true;
+                         footer_note = "Connected Nubols Cloud · use /new or /chats.";
+                         continue;
+                     }
+                     tui::print_status("Runtime", rows.at(index).title, "connecting…");
+                     tui::keep_active = true;
+                     tui::next_connection = id;
+                     return CommandResult::Exit;
+                 }
+                 if (!pending_drop.empty() && !pending_next.empty()) {
+                     tui::disconnect = pending_drop;
+                     tui::next_connection = pending_next;
+                     tui::print_status("Runtime", runtime_display_name(pending_drop),
+                                       pending_next == "__none__"
+                                           ? "disconnected"
+                                           : "disconnected · switching to " + runtime_display_name(pending_next),
+                                       tui::kWarn);
+                     return CommandResult::Exit;
+                 }
+                 if (!changed_any)
+                     tui::print_status("Runtime", "unchanged", "", tui::kGray);
+                 else
+                     tui::print_status("Runtime", "connections updated");
+             } catch (const std::exception& e) {
+                 std::cout << e.what() << "\n";
+             }
+             return CommandResult::Continue;
+         }});
+    register_command({"exit", "Exit Nubols [Ctrl+C]", [](ChatView&, const std::string&) {
                           return CommandResult::Exit;
                       }});
 
-    register_command({"safe", "Add a pattern to the safe list: /safe <pattern>",
-                      [](json& messages, const std::string& args, [[maybe_unused]] std::string& history_revision) {
-                          return run_session_command("/safe" + (args.empty() ? "" : " " + args), messages);
+    register_command({"safe", "Add a pattern to the safe list: /safe <pattern>", [](ChatView& view, const std::string& args) {
+                          return run_session_command("/safe" + (args.empty() ? "" : " " + args), view);
                       }});
 
-    register_command({"unsafe", "Add a pattern to the unsafe list: /unsafe <pattern>",
-                      [](json& messages, const std::string& args, [[maybe_unused]] std::string& history_revision) {
-                          return run_session_command("/unsafe" + (args.empty() ? "" : " " + args), messages);
+    register_command({"unsafe", "Add a pattern to the unsafe list: /unsafe <pattern>", [](ChatView& view, const std::string& args) {
+                          return run_session_command("/unsafe" + (args.empty() ? "" : " " + args), view);
                       }});
 
     register_command({"agent", "Set the session agent: /agent <name|default> (no args shows current agent)",
-                      [](json& messages, const std::string& args, [[maybe_unused]] std::string& history_revision) {
-                          return run_session_command("/agent" + (args.empty() ? "" : " " + args), messages);
+                      [](ChatView& view, const std::string& args) {
+                          return run_session_command("/agent" + (args.empty() ? "" : " " + args), view);
                       }});
 
-    register_command({"agents", "List available agents",
-                      [](json& messages, const std::string& args, [[maybe_unused]] std::string& history_revision) {
-                          return run_session_command("/agents" + (args.empty() ? "" : " " + args), messages);
+    register_command({"agents", "List available agents", [](ChatView& view, const std::string& args) {
+                          if (!args.empty() || !nebula::platform::is_stdin_tty() || !nebula::platform::is_stdout_tty())
+                              return run_session_command("/agents" + (args.empty() ? "" : " " + args), view);
+                          const auto chat = open_chat();
+                          const auto info = chat.empty() ? json::object() : tui::chat_info(chat, "session");
+                          const std::string current = info.value("agent", std::string{});
+                          const auto index = tui::runtime().get("/agents");
+                          std::vector<tui::LiveSelectRow> rows;
+                          std::vector<std::string> ids;
+                          std::vector<std::string> descs;
+                          {
+                              tui::LiveSelectRow def_row;
+                              def_row.title = "Default";
+                              if (current.empty() || current == "Default") {
+                                  def_row.status = "[Current]";
+                                  def_row.status_color = tui::c(tui::kWarn);
+                              }
+                              rows.push_back(std::move(def_row));
+                              ids.push_back("default");
+                              descs.push_back("General-purpose coding agent using your default model, tools, and security mode.");
+                          }
+                          for (const auto& entry : index.value("agents", json::array())) {
+                              const std::string name = entry.value("name", "");
+                              if (name.empty() || name == "default" || name == "Default")
+                                  continue;
+                              tui::LiveSelectRow row;
+                              row.title = name;
+                              if (name == current) {
+                                  row.status = "[Current]";
+                                  row.status_color = tui::c(tui::kWarn);
+                              }
+                              rows.push_back(std::move(row));
+                              ids.push_back(name);
+                              const std::string desc = entry.value("description", "");
+                              descs.push_back(desc.empty() ? "Custom agent defined in agents/" + name + ".md" : desc);
+                          }
+                          auto footer = [&](int idx) -> std::string {
+                              return idx >= 0 && static_cast<size_t>(idx) < descs.size() ? descs[static_cast<size_t>(idx)]
+                                                                                         : std::string{};
+                          };
+                          const int picked = tui::select_rows(scoped_title("Agents"), rows, false, {}, nullptr, {},
+                                                              "Enter select · Esc to exit", footer);
+                          if (picked < 0) {
+                              tui::print_status("Agent", "unchanged", "", tui::kGray);
+                              return CommandResult::Continue;
+                          }
+                          tui::print_status("Agent", rows[static_cast<size_t>(picked)].title);
+                          return run_session_command("/agent " + ids[static_cast<size_t>(picked)], view, false);
                       }});
 
-    register_command({"security", "Set security mode: /security default|sandbox|full",
-                      [](json&, const std::string& args, [[maybe_unused]] std::string& history_revision) {
-                          std::string chat = active_chat();
+    register_command({"security", "Set security mode: /security default|sandbox|full", [](ChatView& view, const std::string& args) {
+                          std::string chat = open_chat();
                           if (chat.empty()) {
                               std::cout << "No active session.\n";
                               return CommandResult::Continue;
@@ -1047,24 +1504,19 @@ void register_builtin_commands() {
 
                           std::string chosen = args;
                           if (chosen.empty()) {
-                              if (has_scoped_active_chat()) {
-                                  std::cout << "Usage: /security default|sandbox|full\n";
-                                  return CommandResult::Continue;
-                              }
-                              Session session = SessionManager::instance().get_or_create(chat);
+                              const auto info = tui::chat_info(chat, "session");
                               const std::vector<std::string> names = {"Default", "Sandbox", "Full access"};
                               const std::vector<std::string> descriptions = {"agent permissions, unrestricted filesystem",
                                                                              "agent permissions, writes limited to workspace",
                                                                              "no approvals, unrestricted filesystem"};
                               std::vector<tui::LiveSelectRow> rows;
-                              const int current = session.security_mode == SecurityMode::Default   ? 0
-                                                  : session.security_mode == SecurityMode::Sandbox ? 1
-                                                                                                   : 2;
+                              const std::string mode = info.at("security_mode");
+                              const int current = mode == "default" ? 0 : mode == "sandbox" ? 1 : 2;
                               for (size_t i = 0; i < names.size(); ++i) {
                                   tui::LiveSelectRow row;
                                   row.title = names[i];
                                   row.suffix = std::string(12 - names[i].size(), ' ') + descriptions[i];
-                                  if (i == 1 && !nebula::platform::sandbox_supported())
+                                  if (i == 1 && !info.at("sandbox_supported").get<bool>())
                                       row.suffix = std::string(12 - names[i].size(), ' ') + "not available on this operating system";
                                   if (int(i) == current) {
                                       row.status = "[Current]";
@@ -1072,167 +1524,267 @@ void register_builtin_commands() {
                                   }
                                   rows.push_back(std::move(row));
                               }
-                              int index = tui::select_rows("Select security mode: [Esc to exit]", rows, /*print_selection=*/true, {},
-                                                           nullptr, "Security");
-                              if (index < 0)
+                              int index = tui::select_rows(scoped_title("Security"), rows, /*print_selection=*/true, {}, nullptr,
+                                                           "Security", "Enter select · Esc to exit");
+                              if (index < 0) {
+                                  tui::print_status("Security", "unchanged", "", tui::kGray);
                                   return CommandResult::Continue;
+                              }
                               chosen = index == 0 ? "default" : index == 1 ? "sandbox" : "full";
                           }
 
                           // A picked mode is already shown by the picker; typed arguments print the result.
-                          json unused = json::array();
-                          return run_session_command("/security " + chosen, unused, !args.empty());
+                          return run_session_command("/security " + chosen, view, !args.empty());
                       }});
 
-    register_command({"terminal", "Terminals: /terminal [name [new [command] | kill]] (Esc twice returns)",
-                      [](json&, const std::string& args, [[maybe_unused]] std::string& history_revision) {
-                          tui::terminal_command(active_chat(), args);
+    register_command(
+        {"terminal", "Terminals: /terminal [name [new [command] | kill]] (Esc twice returns)", [](ChatView&, const std::string& args) {
+             tui::terminal_command(open_chat(), args);
+             return CommandResult::Continue;
+         }});
+
+    register_command({"terminals", "Alias for /terminal", [](ChatView&, const std::string& args) {
+                          tui::terminal_command(open_chat(), args);
                           return CommandResult::Continue;
                       }});
 
     register_command(
-        {"terminals", "Alias for /terminal", [](json&, const std::string& args, [[maybe_unused]] std::string& history_revision) {
-             tui::terminal_command(active_chat(), args);
+        {"cwd", "Show session files or set the project directory: /cwd [path]", [](ChatView& view, const std::string& args) {
+             return run_session_command("/cwd" + (args.empty() ? "" : " " + args), view);
+         }});
+
+    register_command(
+        {"config", "Configure global defaults", [](ChatView& view, const std::string& args) {
+             if (!args.empty()) {
+                 const auto result = run_session_command("/config " + args, view);
+                 tui::set_thinking_hidden(tui::chat_info(open_chat()).value("hide_thinking", false));
+                 return result;
+             }
+             const auto chat = open_chat();
+             if (chat.empty())
+                 return CommandResult::Continue;
+             const auto settings = wait_for_command(chat, "/config", true).at("data");
+             const auto compact_value = std::max(100000LL, settings.value("auto_compact_tokens", 250000LL) / 10000 * 10000);
+             const auto budget_value = std::clamp(settings.value("token_budget_tokens", 1000000LL), 50000LL, 5000000LL);
+             std::vector<tui::SettingRow> original(9);
+             original[0].label = "Auto-compact";
+             original[0].enabled = settings.value("auto_compact", true);
+             original[0].numeric = true;
+             original[0].value = compact_value;
+             original[0].minimum = 100000;
+             original[0].step = 10000;
+             original[1].label = "Hooks";
+             original[1].enabled = settings.value("hooks", true);
+             original[2].label = "Token budget";
+             original[2].enabled = settings.value("token_budget_enabled", false);
+             original[2].numeric = true;
+             original[2].value = budget_value;
+             original[2].minimum = 50000;
+             original[2].maximum = 5000000;
+             original[2].step = 50000;
+             original[3].label = "Scroll chat on turn end";
+             original[3].enabled = settings.value("scroll_chat_on_turn_end", false);
+             original[4].label = "Full conversation screen";
+             original[4].enabled = settings.value("conversation_screen", false);
+             original[5].label = "Security";
+             original[5].choices = {"default", "sandbox", "full"};
+             const auto security = settings.value("security_mode", "default");
+             original[5].value = security == "full" ? 2 : security == "sandbox" ? 1 : 0;
+             original[6].label = "Hide thinking";
+             original[6].enabled = settings.value("hide_thinking", false);
+             original[7].label = "Subagents";
+             original[7].enabled = settings.value("subagents", false);
+             original[8].label = "Send messages";
+             original[8].enabled = settings.value("send_message", false);
+             auto config_footer = [](const std::vector<tui::SettingRow>& current, int idx) -> std::string {
+                 switch (idx) {
+                 case 0:
+                     return current[0].enabled
+                                ? "Auto-compact triggers at " + std::to_string(current[0].value / 1000) +
+                                      "k tokens, summarizing older messages to keep context lean and responses fast."
+                                : "Off. Enable to summarize older messages automatically when the conversation gets long.";
+                 case 1:
+                     return current[1].enabled
+                                ? "Active. Configured hooks (file watchers, webhooks, cron, Telegram) can trigger turns."
+                                : "Paused. Configured hooks will not trigger turns until re-enabled.";
+                 case 2:
+                     return current[2].enabled
+                                ? "Caps total tokens spent per turn or job at " + std::to_string(current[2].value / 1000) + "k tokens."
+                                : "Off. Enable to set a maximum token cap per turn or job.";
+                 case 3:
+                     return current[3].enabled ? "Automatically jumps to the bottom of the transcript when a turn finishes."
+                                               : "Keeps your current scroll position when a turn finishes.";
+                 case 4:
+                     return current[4].enabled ? "Uses a dedicated full-screen scrollable view instead of normal terminal scrollback."
+                                               : "Uses normal terminal scrollback for the conversation.";
+                 case 5:
+                     return current[5].value == 0 ? "Default permission mode for this runtime. Asks before edits and commands."
+                            : current[5].value == 1
+                                ? "Sandbox mode for this runtime. Asks before edits and restricts writes to the workspace."
+                                : "Full access skips approvals and allows writes outside the workspace.";
+                 case 6:
+                     return current[6].enabled
+                                ? "Hides reasoning tokens for models that stream them, keeping replies and tools visible."
+                                : "Shows reasoning tokens for models that stream them.";
+                 case 7:
+                     return current[7].enabled ? "Lets the agent delegate independent tasks to parallel subagents."
+                                               : "Off. The agent handles all work in the main conversation without subagents.";
+                 case 8:
+                     return current[8].enabled ? "Lets the agent send messages to other sessions, which can reply the same way."
+                                               : "Off. Sessions cannot message each other.";
+                 default:
+                     return {};
+                 }
+             };
+             const auto selected = tui::settings_select(scoped_title("Global config"), original, config_footer,
+                                                        "Enter toggle · ←/→ adjust · Esc to exit");
+             std::string command = "/config";
+             if (selected[0].enabled != original[0].enabled)
+                 command += std::string(" auto-compact ") + (selected[0].enabled ? "on" : "off");
+             if (selected[1].enabled != original[1].enabled)
+                 command += std::string(" hooks ") + (selected[1].enabled ? "on" : "off");
+             if (selected[2].enabled != original[2].enabled)
+                 command += std::string(" token-budget ") + (selected[2].enabled ? "on" : "off");
+             if (selected[3].enabled != original[3].enabled)
+                 command += std::string(" scroll-chat-on-turn-end ") + (selected[3].enabled ? "on" : "off");
+             if (selected[4].enabled != original[4].enabled)
+                 command += std::string(" conversation-screen ") + (selected[4].enabled ? "on" : "off");
+             if (selected[5].value != original[5].value)
+                 command += " security " + selected[5].choices.at(static_cast<size_t>(selected[5].value));
+             if (selected[6].enabled != original[6].enabled)
+                 command += std::string(" hide-thinking ") + (selected[6].enabled ? "on" : "off");
+             if (selected[7].enabled != original[7].enabled)
+                 command += std::string(" subagents ") + (selected[7].enabled ? "on" : "off");
+             if (selected[8].enabled != original[8].enabled)
+                 command += std::string(" send-message ") + (selected[8].enabled ? "on" : "off");
+             if (selected[0].value != original[0].value)
+                 command += " compact-tokens " + std::to_string(selected[0].value);
+             if (selected[2].value != original[2].value)
+                 command += " budget-tokens " + std::to_string(selected[2].value);
+             if (command != "/config")
+                 run_session_command(command, view);
+             tui::set_thinking_hidden(tui::chat_info(chat).value("hide_thinking", false));
              return CommandResult::Continue;
          }});
 
-    register_command({"cwd", "Show session files or set the project directory: /cwd [path]",
-                      [](json& messages, const std::string& args, [[maybe_unused]] std::string& history_revision) {
-                          return run_session_command("/cwd" + (args.empty() ? "" : " " + args), messages, true, &history_revision);
-                      }});
-
-    register_command({"config", "Configure global defaults",
-                      [](json& messages, const std::string& args, [[maybe_unused]] std::string& history_revision) {
-                          if (!args.empty()) {
-                              const auto result = run_session_command("/config " + args, messages);
-                              tui::set_thinking_hidden(load_config().value("hide_thinking", false));
-                              return result;
-                          }
-                          const auto chat = active_chat();
-                          if (chat.empty())
-                              return CommandResult::Continue;
-                          const auto settings = nebula::runtime::dispatch_session_command(chat, "/config", messages).data;
-                          const auto compact_value =
-                              std::max(100000LL, settings.value("auto_compact_tokens", 250000LL) / 10000 * 10000);
-                          const auto budget_value = std::clamp(settings.value("token_budget_tokens", 1000000LL), 50000LL, 5000000LL);
-                          std::vector<tui::SettingRow> original(7);
-                          original[0].label = "Auto-compact";
-                          original[0].enabled = settings.value("auto_compact", true);
-                          original[0].numeric = true;
-                          original[0].value = compact_value;
-                          original[0].minimum = 100000;
-                          original[0].step = 10000;
-                          original[1].label = "Hooks";
-                          original[1].enabled = settings.value("hooks", true);
-                          original[2].label = "Token budget";
-                          original[2].enabled = settings.value("token_budget_enabled", false);
-                          original[2].numeric = true;
-                          original[2].value = budget_value;
-                          original[2].minimum = 50000;
-                          original[2].maximum = 5000000;
-                          original[2].step = 50000;
-                          original[3].label = "Scroll chat on turn end";
-                          original[3].enabled = settings.value("scroll_chat_on_turn_end", false);
-                          original[4].label = "Full conversation screen";
-                          original[4].enabled = settings.value("conversation_screen", false);
-                          original[5].label = "Security";
-                          original[5].choices = {"default", "sandbox", "full"};
-                          const auto security = settings.value("security_mode", "default");
-                          original[5].value = security == "full" ? 2 : security == "sandbox" ? 1 : 0;
-                          original[6].label = "Hide thinking";
-                          original[6].enabled = settings.value("hide_thinking", false);
-                          const auto selected =
-                              tui::settings_select("Global config (↕) [Space toggle · ←/→ adjust · Esc to exit]:", original);
-                          std::string command = "/config";
-                          if (selected[0].enabled != original[0].enabled)
-                              command += std::string(" auto-compact ") + (selected[0].enabled ? "on" : "off");
-                          if (selected[1].enabled != original[1].enabled)
-                              command += std::string(" hooks ") + (selected[1].enabled ? "on" : "off");
-                          if (selected[2].enabled != original[2].enabled)
-                              command += std::string(" token-budget ") + (selected[2].enabled ? "on" : "off");
-                          if (selected[3].enabled != original[3].enabled)
-                              command += std::string(" scroll-chat-on-turn-end ") + (selected[3].enabled ? "on" : "off");
-                          if (selected[4].enabled != original[4].enabled)
-                              command += std::string(" conversation-screen ") + (selected[4].enabled ? "on" : "off");
-                          if (selected[5].value != original[5].value)
-                              command += " security " + selected[5].choices.at(static_cast<size_t>(selected[5].value));
-                          if (selected[6].enabled != original[6].enabled)
-                              command += std::string(" hide-thinking ") + (selected[6].enabled ? "on" : "off");
-                          if (selected[0].value != original[0].value)
-                              command += " compact-tokens " + std::to_string(selected[0].value);
-                          if (selected[2].value != original[2].value)
-                              command += " budget-tokens " + std::to_string(selected[2].value);
-                          if (command != "/config")
-                              run_session_command(command, messages);
-                          tui::set_thinking_hidden(load_config().value("hide_thinking", false));
-                          return CommandResult::Continue;
-                      }});
-
-    register_command({"skills", "Select skills exposed in this session",
-                      [](json&, const std::string&, [[maybe_unused]] std::string& history_revision) {
-                          std::string chat = active_chat();
+    register_command({"skills", "Select skills exposed in this session", [](ChatView&, const std::string&) {
+                          std::string chat = open_chat();
                           if (chat.empty()) {
                               std::cout << "No active session.\n";
                               return CommandResult::Continue;
                           }
 
-                          std::vector<std::string> names;
-                          const auto current = SessionManager::instance().get(chat);
-                          for (auto& [name, _] : all_skills(current ? current->cwd : ""))
-                              names.push_back(name);
+                          const auto skills = tui::runtime().get(route({"frontend", "chats", chat, "capabilities"})).at("skills");
+                          const auto names = skills.at("names").get<std::vector<std::string>>();
                           if (names.empty()) {
                               std::cout << "No skills loaded.\n";
                               return CommandResult::Continue;
                           }
-
-                          Session sess = SessionManager::instance().get_or_create(chat);
-                          std::vector<bool> selected = tui::multi_select("Select skills (↕) [Space to toggle · Esc to exit]:", names,
-                                                                         checked_state(names, sess.selected_skills));
-
-                          sess.selected_skills = checked_names(names, selected);
-                          nebula::runtime::configure_capability_selection(chat, "skills", sess.selected_skills);
+                          std::vector<std::string> descs;
+                          if (skills.contains("descriptions") && skills["descriptions"].is_array())
+                              descs = skills["descriptions"].get<std::vector<std::string>>();
+                          const auto selected =
+                              tui::multi_select(scoped_title("Skills"), names, checked_state(names, skills.at("selected")), descs,
+                                                "Enter toggle · Esc to exit");
+                          const auto enabled = checked_names(names, selected);
+                          tui::runtime().put(route({"chat", chat, "capabilities"}), {{"skills", enabled}});
+                          tui::print_status("Skills", std::to_string(enabled.size()) + " enabled");
                           return CommandResult::Continue;
                       }});
 
-    register_command({"mcps", "Select MCP servers; /mcps auth <name> to sign in",
-                      [](json&, const std::string& args, [[maybe_unused]] std::string& history_revision) {
+    register_command({"mcps", "Select MCP servers; /mcps auth <name> to sign in", [](ChatView&, const std::string& args) {
                           if (args.rfind("auth ", 0) == 0) {
                               authenticate_mcp(args.substr(5));
                               return CommandResult::Continue;
                           }
-                          std::string chat = active_chat();
+                          std::string chat = open_chat();
                           if (chat.empty()) {
                               std::cout << "No active session.\n";
                               return CommandResult::Continue;
                           }
 
-                          std::vector<std::string> names;
-                          for (auto& [name, _] : mcp_catalog())
-                              names.push_back(name);
+                          const auto mcps = tui::runtime().get(route({"frontend", "chats", chat, "capabilities"})).at("mcps");
+                          const auto names = mcps.at("names").get<std::vector<std::string>>();
                           if (names.empty()) {
                               std::cout << "No MCP servers configured.\n";
                               return CommandResult::Continue;
                           }
-
-                          Session sess = SessionManager::instance().get_or_create(chat);
-                          std::vector<bool> selected = tui::multi_select("Select MCPs (↕) [Space to toggle · Esc to exit]:", names,
-                                                                         checked_state(names, sess.selected_mcps));
-
-                          sess.selected_mcps = checked_names(names, selected);
-                          sess.loaded_mcps = *sess.selected_mcps;
-                          for (const auto& name : sess.loaded_mcps)
-                              ensure_mcp_server(name);
-                          nebula::runtime::configure_capability_selection(chat, "mcps", sess.selected_mcps);
-                          SessionManager::instance().update(chat, [&](Session& live) {
-                              live.loaded_mcps = sess.loaded_mcps;
-                          });
-                          save_session_loaded_mcps(chat, sess.loaded_mcps);
+                          std::vector<std::string> descs;
+                          if (mcps.contains("descriptions") && mcps["descriptions"].is_array())
+                              descs = mcps["descriptions"].get<std::vector<std::string>>();
+                          const auto selected =
+                              tui::multi_select(scoped_title("MCP servers"), names, checked_state(names, mcps.at("selected")), descs,
+                                                "Enter toggle · Esc to exit");
+                          const auto enabled = checked_names(names, selected);
+                          tui::runtime().put(route({"chat", chat, "capabilities"}), {{"mcps", enabled}});
+                          tui::print_status("MCPs", std::to_string(enabled.size()) + " enabled");
                           return CommandResult::Continue;
                       }});
 
     register_command(
-        {"auth", "Sign in to a provider: /auth chatgpt|claude|opencode|openrouter|ollama|firecrawl",
-         [](json&, const std::string& args, [[maybe_unused]] std::string& history_revision) {
+        {"auth", "Sign in to a provider: /auth chatgpt|claude|antigravity|opencode|openrouter|ollama|firecrawl",
+         [](ChatView&, const std::string& raw_args) {
+             std::string args = raw_args;
+             if (args.empty() && nebula::platform::is_stdin_tty() && nebula::platform::is_stdout_tty()) {
+                 struct ProviderSpec {
+                     const char* id;
+                     const char* label;
+                     const char* path;
+                 };
+                 static const ProviderSpec specs[] = {
+                     {"chatgpt", "ChatGPT (Codex)", "/auth/chatgpt"},
+                     {"claude", "Claude Code", "/auth/claude"},
+                     {"antigravity", "Antigravity", "/auth/antigravity"},
+                     {"opencode", "OpenCode Go", "/auth/opencode"},
+                     {"openrouter", "OpenRouter", "/auth/openrouter"},
+                     {"firecrawl", "Firecrawl", "/auth/firecrawl"},
+                     {"ollama", "Ollama", "/auth/ollama"},
+                 };
+                 std::vector<std::future<json>> futures;
+                 auto client = tui::runtime_connections.at(tui::active).client;
+                 for (const auto& spec : specs) {
+                     futures.push_back(std::async(std::launch::async, [client, path = std::string(spec.path)]() -> json {
+                         try {
+                             return client->get(path);
+                         } catch (const std::exception&) {
+                             return json::object();
+                         }
+                     }));
+                 }
+                 std::vector<tui::LiveSelectRow> rows;
+                 for (size_t i = 0; i < std::size(specs); ++i) {
+                     const auto& spec = specs[i];
+                     tui::LiveSelectRow row;
+                     row.title = spec.label;
+                     row.suffix = std::string(20 > row.title.size() ? 20 - row.title.size() : 2, ' ');
+                     const auto info = futures[i].get();
+                     if (std::string(spec.id) == "chatgpt") {
+                         const bool ok = info.value("authenticated", false);
+                         row.status = ok ? "Connected" : "Signed out";
+                         row.status_color = tui::c(ok ? tui::kSuccess : tui::kGray);
+                     } else if (std::string(spec.id) == "claude" || std::string(spec.id) == "antigravity") {
+                         const std::string st = info.value("status", "");
+                         row.status = st == "connected" ? "Connected" : st == "missing" ? "Not installed" : "Signed out";
+                         row.status_color = tui::c(st == "connected" ? tui::kSuccess : tui::kGray);
+                     } else if (std::string(spec.id) == "ollama") {
+                         const bool ok = info.value("models", 0) > 0;
+                         row.status = ok ? "Connected" : "Offline";
+                         row.status_color = tui::c(ok ? tui::kSuccess : tui::kGray);
+                     } else {
+                         const bool ok = !info.value("source", std::string{}).empty();
+                         row.status = ok ? "Connected" : "Signed out";
+                         row.status_color = tui::c(ok ? tui::kSuccess : tui::kGray);
+                     }
+                     rows.push_back(std::move(row));
+                 }
+                 const int picked =
+                     tui::select_rows(scoped_title("Provider sign-in"), rows, false, {}, nullptr, {}, "Enter sign in · Esc to exit");
+                 if (picked < 0) {
+                     tui::print_status("Auth", "unchanged", "", tui::kGray);
+                     return CommandResult::Continue;
+                 }
+                 args = specs[static_cast<size_t>(picked)].id;
+             }
              // Every sign-in first reports an existing one and asks before
              // replacing it, defaulting to No. Cancelling at any later step
              // keeps the existing sign-in, exactly like answering No.
@@ -1273,36 +1825,50 @@ void register_builtin_commands() {
                  }
                  return key;
              };
-             // Names where an active key comes from, following docs/environment.md.
-             auto key_source = [](const std::string& stored, const char* env_name, const std::string& active) {
-                 if (!stored.empty())
-                     return std::string("saved with /auth");
-                 const char* env = std::getenv(env_name);
-                 if (env && *env)
-                     return std::string("from ") + env_name;
-                 return active.empty() ? std::string() : std::string("from configuration");
-             };
-
-             static std::string chatgpt_flow;
              if (args == "chatgpt") {
-                 if (chatgpt_has_credentials() && keep_existing("ChatGPT is already connected."))
+                 if (tui::runtime().get("/auth/chatgpt").value("authenticated", false) &&
+                     keep_existing("ChatGPT is already connected."))
                      return CommandResult::Continue;
-                 const auto result = chatgpt_oauth_login();
-                 if (result.authorization_url.empty()) {
-                     std::cout << result.message << "\n";
-                 } else {
-                     chatgpt_flow = result.flow_id;
-                     std::cout << "Finish sign-in in your browser. To cancel, run /auth chatgpt cancel.\n";
+                 try {
+                     const auto login = tui::runtime().post("/auth/chatgpt", {{"notify", false}});
+                     const std::string flow_id = login.at("flow_id");
+                     const std::string auth_url = login.at("authorization_url").get<std::string>();
+                     // The callback listens on the runtime machine. Never pass
+                     // a remote URL to the terminal host's shell.
+                     if (tui::remote_prompt.empty())
+                         open_browser(auth_url);
+                     tui::BrowserAuthOptions auth_opts;
+                     auth_opts.title = "ChatGPT sign-in";
+                     auth_opts.url = auth_url;
+                     auth_opts.wait_label = "Waiting for sign-in";
+                     auth_opts.poll_interval_ms = 500;
+                     const auto status = tui::wait_for_browser_auth(auth_opts, [&]() {
+                         if (interrupted())
+                             return tui::BrowserAuthPoll::Failed;
+                         try {
+                             if (tui::runtime().get("/auth/chatgpt").value("authenticated", false))
+                                 return tui::BrowserAuthPoll::Done;
+                         } catch (const RuntimeError&) {
+                         }
+                         return tui::BrowserAuthPoll::Pending;
+                     });
+                     if (status == tui::BrowserAuthStatus::Done) {
+                         std::cout << "ChatGPT connected.\n";
+                     } else {
+                         try {
+                             tui::runtime().remove(route({"auth", "chatgpt", flow_id}));
+                         } catch (const RuntimeError&) {
+                         }
+                         std::cout << (status == tui::BrowserAuthStatus::TimedOut ? "ChatGPT sign-in timed out.\n"
+                                                                                  : "ChatGPT sign-in cancelled.\n");
+                     }
+                 } catch (const RuntimeError& error) {
+                     std::cout << error.what() << "\n";
                  }
                  return CommandResult::Continue;
              }
-             if (args == "chatgpt cancel") {
-                 if (!chatgpt_flow.empty())
-                     chatgpt_browser_login_cancel(chatgpt_flow);
-                 return CommandResult::Continue;
-             }
              if (args == "claude") {
-                 const auto status = claude_cli_status().value("status", "");
+                 const auto status = tui::runtime().get("/auth/claude", {{"refresh", "1"}}).value("status", "");
                  if (status == "missing") {
                      std::cout << "Install Claude Code from https://code.claude.com/docs/en/setup, then run /auth claude again.\n";
                      return CommandResult::Continue;
@@ -1317,96 +1883,76 @@ void register_builtin_commands() {
                      std::cout << "Couldn't read Claude Code sign-in status. Run claude auth status in your terminal.\n";
                      return CommandResult::Continue;
                  }
-                 // Claude Code owns its login; run it on this terminal.
-                 const auto executable = claude_cli_executable();
+                 // Claude Code owns its login; it shows on this terminal.
                  std::cout << "Starting claude auth login…\n" << std::flush;
-                 const pid_t child = fork();
-                 if (child == 0) {
-                     signal(SIGINT, SIG_DFL);
-                     signal(SIGTERM, SIG_DFL);
-                     execl(executable.c_str(), executable.c_str(), "auth", "login", static_cast<char*>(nullptr));
-                     _exit(127);
-                 }
-                 if (child > 0) {
-                     // Ctrl+C belongs to the login while it runs.
-                     struct sigaction ignore {
-                     }, previous{};
-                     ignore.sa_handler = SIG_IGN;
-                     sigemptyset(&ignore.sa_mask);
-                     sigaction(SIGINT, &ignore, &previous);
-                     int child_status = 0;
-                     while (waitpid(child, &child_status, 0) < 0 && errno == EINTR) {
-                     }
-                     sigaction(SIGINT, &previous, nullptr);
-                 }
-                 claude_cli_forget_status();
-                 if (claude_cli_status().value("status", "") == "connected")
+                 if (!tui::show_claude_login(tui::quit))
+                     return CommandResult::Continue;
+                 if (tui::runtime().get("/auth/claude", {{"refresh", "1"}}).value("status", "") == "connected")
                      std::cout << "Claude Code connected. Use /models to choose a Claude model.\n";
                  else
                      std::cout << "Claude Code is not signed in. Run /auth claude to try again.\n";
                  return CommandResult::Continue;
              }
-             if (args == "opencode") {
-                 const auto active = config_get_api_key("opencode-go");
-                 if (!active.empty()) {
-                     auto source = key_source(opencode_api_key(), "NUBOLS_OPENCODE_GO_API_KEY", active);
-                     if (source == "from configuration" && std::getenv("NUBOLS_OPENCODE_GO_KEY_FILE"))
-                         source = "from NUBOLS_OPENCODE_GO_KEY_FILE or configuration";
-                     if (keep_existing("An OpenCode Go key is already configured (" + source + ")."))
-                         return CommandResult::Continue;
-                 }
-                 const auto key = read_key("OpenCode API key: ");
-                 if (!key)
-                     return CommandResult::Continue;
-                 if (!opencode_save_api_key(*key)) {
-                     std::cout << "Could not save the OpenCode API key.\n";
+             if (args == "antigravity" || args == "agy") {
+                 const auto status = tui::runtime().get("/auth/antigravity", {{"refresh", "1"}}).value("status", "");
+                 if (status == "missing") {
+                     std::cout << "Install the Antigravity CLI (agy), then run /auth antigravity again.\n";
                      return CommandResult::Continue;
                  }
-                 std::cout << "OpenCode API key saved. Use /models to choose an OpenCode model.\n";
+                 if (status == "connected" && keep_existing("Antigravity is already connected."))
+                     return CommandResult::Continue;
+                 if (status != "connected" && status != "signed_out") {
+                     std::cout << "Couldn't read Antigravity sign-in status. Run agy acp --login in your terminal.\n";
+                     return CommandResult::Continue;
+                 }
+                 std::cout << "Starting agy acp --login…\n" << std::flush;
+                 if (!tui::show_antigravity_login(tui::quit))
+                     return CommandResult::Continue;
+                 if (tui::runtime().get("/auth/antigravity", {{"refresh", "1"}}).value("status", "") == "connected")
+                     std::cout << "Antigravity connected. Use /models to choose an Antigravity model.\n";
+                 else
+                     std::cout << "Antigravity is not signed in. Run /auth antigravity to try again.\n";
                  return CommandResult::Continue;
              }
-             if (args == "firecrawl") {
-                 const auto active = firecrawl_api_key();
-                 if (!active.empty() &&
-                     keep_existing("A Firecrawl key is already configured (" +
-                                   key_source(firecrawl_stored_api_key(), "NUBOLS_FIRECRAWL_API_KEY", active) + ")."))
+             auto auth_api_key = [&](const char* path, const std::string& existing_prefix, const char* help_line, const char* prompt,
+                                     const char* save_error, const char* saved_msg) {
+                 const auto source = key_source(path);
+                 if (!source.empty() && keep_existing(existing_prefix + " (" + source + ")."))
                      return CommandResult::Continue;
-                 std::cout << "Web search and fetch use Firecrawl. Get a free API key at https://firecrawl.dev.\n";
-                 const auto key = read_key("Firecrawl API key: ");
+                 if (help_line && *help_line)
+                     std::cout << help_line << "\n";
+                 const auto key = read_key(prompt);
                  if (!key)
                      return CommandResult::Continue;
-                 if (!firecrawl_save_api_key(*key)) {
-                     std::cout << "Could not save the Firecrawl API key.\n";
+                 if (!save_key(path, *key)) {
+                     std::cout << save_error << "\n";
                      return CommandResult::Continue;
                  }
-                 std::cout << "Firecrawl API key saved. Web search and fetch will use it.\n";
+                 std::cout << saved_msg << "\n";
                  return CommandResult::Continue;
-             }
-             if (args == "openrouter") {
-                 const auto active = config_get_api_key("openrouter");
-                 if (!active.empty() &&
-                     keep_existing("An OpenRouter key is already configured (" +
-                                   key_source(stored_api_key("openrouter"), "NUBOLS_OPENROUTER_API_KEY", active) + ")."))
-                     return CommandResult::Continue;
-                 std::cout << "Create an API key at https://openrouter.ai/settings/keys.\n";
-                 const auto key = read_key("OpenRouter API key: ");
-                 if (!key)
-                     return CommandResult::Continue;
-                 if (!save_api_key("openrouter", *key)) {
-                     std::cout << "Could not save the OpenRouter API key.\n";
-                     return CommandResult::Continue;
-                 }
-                 std::cout << "OpenRouter API key saved. Use /models to choose an OpenRouter model.\n";
-                 return CommandResult::Continue;
-             }
+             };
+             if (args == "opencode")
+                 return auth_api_key("/auth/opencode", "An OpenCode Go key is already configured", nullptr,
+                                     "OpenCode API key: ", "Could not save the OpenCode API key.",
+                                     "OpenCode API key saved. Use /models to choose an OpenCode model.");
+             if (args == "firecrawl")
+                 return auth_api_key("/auth/firecrawl", "A Firecrawl key is already configured",
+                                     "Web search and fetch use Firecrawl. Get a free API key at https://firecrawl.dev.",
+                                     "Firecrawl API key: ", "Could not save the Firecrawl API key.",
+                                     "Firecrawl API key saved. Web search and fetch will use it.");
+             if (args == "openrouter")
+                 return auth_api_key("/auth/openrouter", "An OpenRouter key is already configured",
+                                     "Create an API key at https://openrouter.ai/settings/keys.",
+                                     "OpenRouter API key: ", "Could not save the OpenRouter API key.",
+                                     "OpenRouter API key saved. Use /models to choose an OpenRouter model.");
              if (args == "ollama") {
                  // Ollama has no sign-in: report whether the server answers.
-                 std::string problem;
-                 const auto models = discover_provider_models("ollama", &problem);
-                 const auto base = ollama_base_url();
-                 if (!models.empty())
-                     std::cout << "Ollama is running at " << base << " with " << models.size()
-                               << (models.size() == 1 ? " model" : " models") << ". Use /models to choose one.\n";
+                 const auto ollama = tui::runtime().get("/auth/ollama");
+                 const std::string base = ollama.at("base_url"), problem = ollama.value("error", "");
+                 const auto models = ollama.value("models", 0);
+                 if (models > 0)
+                     std::cout << "Ollama is running at " << base << " with " << models << (models == 1 ? " model" : " models")
+                               << ". Use /models to choose one.\n";
                  else if (!problem.empty())
                      std::cout << "Ollama at " << base << " did not list models: " << problem << "\n";
                  else
@@ -1414,122 +1960,86 @@ void register_builtin_commands() {
                                << ". Start it with ollama serve, or set NUBOLS_OLLAMA_BASE_URL.\n";
                  return CommandResult::Continue;
              }
-             std::cout << "Usage: /auth chatgpt|claude|opencode|openrouter|ollama|firecrawl\n";
+             std::cout << "Usage: /auth chatgpt|claude|antigravity|opencode|openrouter|ollama|firecrawl\n";
              return CommandResult::Continue;
          }});
 
     register_command(
-        {"models", "List and switch available models", [](json&, const std::string&, [[maybe_unused]] std::string& history_revision) {
-             json cfg = load_config();
-             std::string provider = cfg.value("provider", "");
-             if (provider == "codex")
-                 provider = "openai-chatgpt";
-             const std::string current = cfg.value("model", "");
-             std::string chat = active_chat();
-             json runtime = chat.empty() ? json::object() : load_session_runtime(chat);
-             const std::string session_model = runtime.value("model", "");
-
-             // Discovery sources are independent network/process calls; overlap them.
-             auto claude_future = std::async(std::launch::async, [] {
-                 return claude_cli_models(claude_cli_status());
-             });
-             std::string chatgpt_error;
-             auto chatgpt_future = std::async(std::launch::async, [&] {
-                 return chatgpt_has_credentials() ? chatgpt_list_models(&chatgpt_error) : std::vector<CodexModelInfo>{};
-             });
-             std::vector<std::string> catalog_warnings;
-             auto catalog_future = std::async(std::launch::async, [&] {
-                 return discover_catalog_models(&catalog_warnings);
-             });
-             std::vector<RuntimeModelInfo> built_in_models = built_in_runtime_models();
-             const auto claude = claude_future.get();
-             built_in_models.insert(built_in_models.end(), claude.begin(), claude.end());
-             for (const auto& model : chatgpt_future.get()) {
-                 if (auto route = infer_provider_model_route("openai-chatgpt", model.slug)) {
-                     route->display_name = model.display_name;
-                     built_in_models.push_back(std::move(*route));
-                 }
-             }
-             if (!chatgpt_error.empty())
-                 std::cout << "[warn] " << chatgpt_error << "\n";
-             auto catalog_models = catalog_future.get();
-             built_in_models.insert(built_in_models.end(), catalog_models.begin(), catalog_models.end());
-             if (built_in_models.empty()) {
+        {"models", "List and switch available models", [](ChatView&, const std::string&) {
+             const std::string chat = open_chat();
+             const auto listed = tui::runtime().get("/frontend/models", {{"chat", chat}});
+             for (const auto& warning : listed.at("warnings"))
+                 std::cout << "[warn] " << warning.get<std::string>() << "\n";
+             if (listed.at("models").empty()) {
                  // Nothing to choose from: no provider is set up yet.
                  std::cout << tui::c(tui::kError) << "Configure a provider with /auth" << tui::c(tui::kReset) << "\n";
                  return CommandResult::Continue;
              }
-             for (const auto& warning : catalog_warnings)
-                 std::cout << "[warn] " << warning << "\n";
-             {
-                 std::vector<std::pair<std::string, std::string>> names;
-                 for (const auto& model : built_in_models)
-                     names.emplace_back(model.slug, model.display_name);
-                 remember_model_names(names);
-             }
 
              struct ModelChoice {
-                 std::string provider;
-                 std::string url;
-                 std::string model;
-                 bool clear_override = false;
-                 std::string effort = "";
-                 std::vector<std::string> efforts = {};
+                 std::string provider, url, model;
+                 bool clear_override = false; // the default: no model of its own
+                 bool current = false;
+                 std::string effort;
+                 std::vector<std::string> efforts;
                  bool effort_changed = false;
              };
 
              std::vector<tui::LiveSelectRow> display;
              std::vector<ModelChoice> choices;
-             auto provider_name = [](const std::string& id) {
-                 if (id == "claude-agent")
-                     return std::string("Claude Code");
-                 if (auto definition = find_provider(id))
-                     return definition->display_name;
-                 return id;
+             std::string default_name;
+             std::string default_effort = listed.value("default_effort", "");
+             std::string current_effort = listed.value("current_effort", "");
+             auto summary = [&] {
+                 tui::LiveSummary line{{"Default ", tui::c(tui::kGray)},
+                                       {default_name.empty() ? "not set" : default_name, tui::c(tui::kWhite)}};
+                 if (!default_name.empty()) {
+                     line.emplace_back(" · ", tui::c(tui::kGray));
+                     line.emplace_back(default_effort, tui::c(tui::kWhite));
+                 }
+                 return line;
              };
              auto mark = [&](tui::LiveSelectRow& row, const ModelChoice& choice) {
-                 row.status.clear();
-                 row.status_color.clear();
-                 if (choice.clear_override) {
-                     row.status = "[Default]";
-                     row.status_color = tui::c(tui::kWarn);
-                 } else if (choice.model == session_model && choice.provider == runtime.value("provider", "")) {
-                     row.status = "[Current]";
-                     row.status_color = tui::c(tui::kGray);
-                 }
+                 row.status = choice.current && choice.effort == current_effort ? "[Current]" : "";
+                 row.status_color = tui::c(tui::kWarn);
              };
-             auto append = [&](std::string name, ModelChoice choice) {
+             for (const auto& model : listed.at("models")) {
+                 ModelChoice choice;
+                 choice.provider = model.at("provider");
+                 choice.url = model.at("url");
+                 choice.model = model.at("model");
+                 choice.clear_override = model.at("default");
+                 choice.current = model.at("current");
+                 choice.effort = model.at("effort");
+                 choice.efforts = model.at("efforts").get<std::vector<std::string>>();
                  tui::LiveSelectRow row;
-                 row.title = std::move(name);
-                 row.title_color = tui::c(tui::kWhite);
-                 row.suffix = provider_name(choice.provider);
-                 choice.efforts = reasoning_efforts_for(choice.model);
-                 const auto selected_session = SessionManager::instance().get(chat);
-                 choice.effort =
-                     selected_session ? selected_session->effective_reasoning_effort() : cfg.value("reasoning_effort", "medium");
-                 if (!choice.efforts.empty()) {
-                     if (std::find(choice.efforts.begin(), choice.efforts.end(), choice.effort) == choice.efforts.end())
-                         choice.effort = choice.efforts.front();
-                     row.chip = choice.effort;
+                 row.title = model.at("name");
+                 if (choice.clear_override) {
+                     default_name = row.title;
+                     if (default_effort.empty())
+                         default_effort = choice.effort;
                  }
+                 if (choice.current && current_effort.empty())
+                     current_effort = choice.effort;
+                 row.title_color = tui::c(tui::kWhite);
+                 row.suffix = model.at("provider_name");
+                 if (!choice.efforts.empty())
+                     row.chip = choice.effort;
                  mark(row, choice);
                  display.push_back(std::move(row));
                  choices.push_back(std::move(choice));
-             };
-             const auto default_slug = provider == "openai-chatgpt" && current.rfind("codex/", 0) == 0 ? current.substr(6) : current;
-             auto is_default_model = [&](const RuntimeModelInfo& model) {
-                 return model.provider == provider && (model.slug == default_slug || model.slug == provider + "/" + default_slug);
-             };
-             if (!current.empty()) {
-                 const auto model = std::find_if(built_in_models.begin(), built_in_models.end(), is_default_model);
-                 const auto name = model != built_in_models.end() && !model->display_name.empty() ? model->display_name : current;
-                 append(name, {provider, cfg.value("url", ""), current, true});
              }
-             for (const auto& model : built_in_models) {
-                 if (is_default_model(model))
-                     continue;
-                 append(model.display_name.empty() ? model.slug : model.display_name, {model.provider, model.url, model.slug, false});
-             }
+             auto current_first = [&] {
+                 const auto current = std::find_if(choices.begin(), choices.end(), [](const auto& choice) {
+                     return choice.current;
+                 });
+                 if (current == choices.end())
+                     return;
+                 const auto offset = current - choices.begin();
+                 std::rotate(choices.begin(), current, current + 1);
+                 std::rotate(display.begin(), display.begin() + offset, display.begin() + offset + 1);
+             };
+             current_first();
              size_t name_width = 0;
              for (const auto& row : display)
                  name_width = std::max(name_width, linenoiseDisplayWidth(row.title.data(), row.title.size()));
@@ -1538,10 +2048,9 @@ void register_builtin_commands() {
                  row.suffix = std::string(name_width - width + 2, ' ') + row.suffix;
              }
 
-             // Ctrl+D saves the highlighted model as the default and keeps the
-             // picker open: it moves to the top Default row and the previous
-             // default takes its place. Messages wait until the picker closes.
-             std::string saved_default;
+             // Ctrl+D updates the summary without closing the picker or
+             // changing an explicit chat selection.
+             std::string saved_default, saved_effort;
              std::string notice;
              auto set_default = [&](int index, char action) {
                  if (index < 0 || index >= int(choices.size()))
@@ -1553,59 +2062,72 @@ void register_builtin_commands() {
                      const auto offset = at == item.efforts.end() ? 0 : static_cast<int>(at - item.efforts.begin());
                      item.effort = item.efforts[static_cast<size_t>((offset + (action == '<' ? count - 1 : 1)) % count)];
                      item.effort_changed = true;
-                     display[static_cast<size_t>(index)].chip = item.effort;
+                     auto& row = display[static_cast<size_t>(index)];
+                     row.chip = item.effort;
+                     mark(row, item);
                      return;
                  }
-                 if (action != 'd' || (item.clear_override && !item.effort_changed))
+                 if (action != 'd' || (item.clear_override && item.effort == default_effort))
                      return;
                  const auto chosen = item;
+                 json saved;
                  try {
-                     update_config([&](json& config) {
-                         config["provider"] = chosen.provider;
-                         config["url"] = chosen.url;
-                         config["model"] = chosen.model;
-                         if (!chosen.efforts.empty())
-                             config["reasoning_effort"] = chosen.effort;
-                         // The discovered route supplies its own protocol.
-                         config.erase("protocol");
-                     });
-                 } catch (const std::exception&) {
+                     saved = tui::runtime().put("/frontend/models/default", {{"provider", chosen.provider},
+                                                                             {"url", chosen.url},
+                                                                             {"model", chosen.model},
+                                                                             {"effort", chosen.efforts.empty() ? "" : chosen.effort}});
+                 } catch (const RuntimeError&) {
                      notice = "Could not save the default model.";
                      return;
                  }
                  saved_default = display[size_t(index)].title;
-                 if (load_config().value("model", "") != chosen.model) {
-                     notice = "This project's configuration still takes precedence.";
+                 saved_effort = chosen.efforts.empty() ? default_effort : chosen.effort;
+                 notice = saved.at("notice");
+                 if (!saved.at("applies").get<bool>())
                      return;
+                 default_name = saved_default;
+                 if (!chosen.efforts.empty())
+                     default_effort = chosen.effort;
+                 if (listed.value("inherits_effort", false))
+                     current_effort = default_effort;
+                 for (size_t i = 0; i < choices.size(); ++i) {
+                     auto& choice = choices[i];
+                     choice.clear_override = i == static_cast<size_t>(index);
+                     if (listed.value("inherits_model", false))
+                         choice.current = choice.clear_override;
+                     if (!choice.effort_changed &&
+                         std::find(choice.efforts.begin(), choice.efforts.end(), current_effort) != choice.efforts.end()) {
+                         choice.effort = current_effort;
+                         display[i].chip = choice.effort;
+                     }
+                     mark(display[i], choice);
                  }
-                 notice.clear();
-                 if (const char* env = std::getenv("NUBOLS_MODEL"); env && *env && chosen.model != env)
-                     notice = "Saved. NUBOLS_MODEL is set in the environment and still overrides the saved default.";
-                 if (!choices.empty() && choices.front().clear_override) {
-                     choices.front().clear_override = false;
-                     std::swap(choices.front(), choices[size_t(index)]);
-                     std::swap(display.front(), display[size_t(index)]);
-                 } else {
-                     std::rotate(choices.begin(), choices.begin() + index, choices.begin() + index + 1);
-                     std::rotate(display.begin(), display.begin() + index, display.begin() + index + 1);
-                 }
-                 choices.front().clear_override = true;
-                 for (size_t i = 0; i < display.size(); ++i)
-                     mark(display[i], choices[i]);
+                 current_first();
              };
-             const auto result =
-                 tui::live_select_rows("Models (↕) [Type to search · ←/→ effort · Enter select · Ctrl+D set default · Esc to exit]:",
-                                       [&] {
-                                           return display;
-                                       },
-                                       120, 0, false, {}, set_default, {true, "", {}});
+             const auto result = tui::live_select_rows(
+                 scoped_title("Models"),
+                 [&] {
+                     return display;
+                 },
+                 120, 0, false, {}, set_default,
+                 {true, "", {}, summary, "←/→ effort · Enter select · Ctrl+D set default · Esc to exit", {}, 11});
+             auto confirm = [](const std::string& label, const std::string& model, std::string effort) {
+                 if (effort.empty())
+                     return tui::print_fields(label, {tui::field_value(model)}, 0);
+                 effort.front() = static_cast<char>(std::toupper(static_cast<unsigned char>(effort.front())));
+                 tui::print_fields(
+                     label, {tui::field_value(model), std::string(tui::c(tui::kGray)) + "Effort " + tui::field_value(effort)}, 0);
+             };
              if (!saved_default.empty())
-                 tui::print_field("Default model", saved_default);
+                 confirm("Default model", saved_default, saved_effort);
              if (!notice.empty())
                  std::cout << notice << "\n";
              const int idx = result.index;
-             if (idx < 0 || result.action != '\n')
+             if (idx < 0 || result.action != '\n') {
+                 if (saved_default.empty() && notice.empty())
+                     tui::print_status("Model", "unchanged", "", tui::kGray);
                  return CommandResult::Continue;
+             }
              const ModelChoice& choice = choices[static_cast<size_t>(idx)];
 
              if (chat.empty()) {
@@ -1613,86 +2135,63 @@ void register_builtin_commands() {
                  return CommandResult::Continue;
              }
 
-             if (choice.clear_override) {
-                 nebula::runtime::configure_model_selection(chat, "", "", "");
-             } else {
-                 nebula::runtime::configure_model_selection(chat, choice.provider, choice.url, choice.model);
-             }
-             if (choice.effort_changed)
-                 nebula::runtime::configure_session(chat, {{"reasoning_effort", choice.effort}});
-             tui::print_field("Model", display[static_cast<size_t>(idx)].title);
+             tui::runtime().put(route({"frontend", "chats", chat, "model"}),
+                                {{"provider", choice.clear_override ? "" : choice.provider},
+                                 {"url", choice.clear_override ? "" : choice.url},
+                                 {"model", choice.clear_override ? "" : choice.model},
+                                 {"effort", choice.effort_changed ? choice.effort : ""}});
+             confirm("Model", display[static_cast<size_t>(idx)].title, choice.effort_changed ? choice.effort : current_effort);
              return CommandResult::Continue;
          }});
 
     register_command({"effort", "Set reasoning effort: /effort <effort-level> (no args = list available)",
-                      [](json&, const std::string& args, [[maybe_unused]] std::string& history_revision) {
-                          std::string chat = active_chat();
+                      [](ChatView& view, const std::string& args) {
+                          std::string chat = open_chat();
                           if (chat.empty()) {
                               std::cout << "No active session.\n";
                               return CommandResult::Continue;
                           }
 
-                          json cfg = load_config();
-                          json runtime = load_session_runtime(chat);
-
                           std::string chosen = args;
                           if (chosen.empty()) {
-                              if (has_scoped_active_chat()) {
-                                  std::cout << "Usage: /effort none|minimal|low|medium|high|xhigh|max|default\n";
+                              const auto effort = tui::chat_info(chat).at("effort");
+                              const std::string current = effort.at("chosen"), inherited = effort.at("inherited");
+                              static const std::vector<std::string> values = {"low", "medium", "high", "xhigh", "max"};
+                              static const std::vector<std::string> labels = {"Low", "Medium", "High", "XHigh", "Max"};
+                              static const std::vector<std::string> descriptions = {
+                                  "Fastest replies with minimal thinking — best for quick edits and simple questions.",
+                                  "Balanced speed and reasoning quality for most tasks.",
+                                  "Deeper step-by-step reasoning for complex refactors and debugging.",
+                                  "Extended reasoning depth for hard architectural and multi-file problems.",
+                                  "Maximum reasoning budget for the toughest open-ended investigations.",
+                              };
+                              auto find_idx = [&](const std::string& val) {
+                                  const auto it = std::find(values.begin(), values.end(), val);
+                                  return it == values.end() ? 1 : static_cast<int>(it - values.begin());
+                              };
+                              const int def_idx = find_idx(inherited);
+                              const int cur_idx = current.empty() ? def_idx : find_idx(current);
+                              const auto result =
+                                  tui::effort_slider_select(scoped_title("Effort"), labels, descriptions, cur_idx, def_idx);
+                              if (result.index < 0 || result.index >= static_cast<int>(values.size())) {
+                                  tui::print_status("Effort", "unchanged", "", tui::kGray);
                                   return CommandResult::Continue;
                               }
-                              std::string current = runtime.value("reasoning_effort", "");
-                              std::string inherited = cfg.value("reasoning_effort", "medium");
-                              if (auto session = SessionManager::instance().get(chat)) {
-                                  session->reasoning_effort.clear();
-                                  inherited = session->effective_reasoning_effort();
-                              }
-                              static const std::vector<std::string> values = {"default", "none", "minimal", "low",
-                                                                              "medium",  "high", "xhigh",   "max"};
-                              std::vector<tui::LiveSelectRow> rows;
-                              for (const auto& effort : values) {
-                                  tui::LiveSelectRow row;
-                                  row.title = effort == "default" ? "Default" : effort;
-                                  if (effort == "default")
-                                      row.suffix = "  " + inherited;
-                                  if ((effort == "default" && current.empty()) || effort == current) {
-                                      row.status = "[Current]";
-                                      row.status_color = tui::c(tui::kWarn);
+                              const std::string picked_val = values[static_cast<size_t>(result.index)];
+                              const std::string picked_label = labels[static_cast<size_t>(result.index)];
+                              if (result.set_default) {
+                                  try {
+                                      tui::runtime().patch("/configuration/defaults", {{"reasoning_effort", picked_val}});
+                                      tui::print_status("Default effort", picked_label);
+                                  } catch (const RuntimeError& error) {
+                                      std::cout << error.what() << "\n";
                                   }
-                                  rows.push_back(std::move(row));
-                              }
-                              std::string saved;
-                              const auto result = tui::live_select_rows(
-                                  "Effort (↕) [Enter select · Ctrl+D set default · Esc to exit]:",
-                                  [&] {
-                                      return rows;
-                                  },
-                                  120, 0, false, {},
-                                  [&](int index, char action) {
-                                      if (action != 'd' || index <= 0 || index >= static_cast<int>(values.size()))
-                                          return;
-                                      const auto applied = nebula::runtime::configure_defaults({{"reasoning_effort", values[index]}});
-                                      if (applied.contains("error")) {
-                                          saved = applied["error"].get<std::string>();
-                                          return;
-                                      }
-                                      rows[0].suffix = "  " + values[index];
-                                      saved = "Default effort: " + values[index];
-                                  },
-                                  {true, "", {}});
-                              if (!saved.empty())
-                                  std::cout << saved << "\n";
-                              if (result.index < 0 || result.action != '\n')
                                   return CommandResult::Continue;
-                              // One line records the choice, as other pickers do.
-                              const auto& picked = rows[static_cast<size_t>(result.index)];
-                              std::cout << tui::c(tui::kGray) << "Effort  " << tui::c(tui::kReset) << tui::c(tui::kWhite)
-                                        << picked.title << tui::c(tui::kReset) << tui::c(tui::kGray) << picked.suffix
-                                        << tui::c(tui::kReset) << "\n";
-                              chosen = values[static_cast<size_t>(result.index)];
+                              }
+                              tui::print_status("Effort", picked_label);
+                              chosen = picked_val;
                           }
 
-                          json unused = json::array();
-                          return run_session_command("/effort " + chosen, unused, !args.empty());
+                          return run_session_command("/effort " + chosen, view, !args.empty());
                       }});
 }

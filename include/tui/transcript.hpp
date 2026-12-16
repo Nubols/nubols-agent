@@ -9,11 +9,9 @@
 
 using json = nlohmann::json;
 
-struct SessionEvent;
-
 namespace tui {
 
-void buffer_run_event(BufferedRunOutput& output, const SessionEvent& event);
+void buffer_run_event(BufferedRunOutput& output, const json& event);
 
 struct ToolPreview {
     std::vector<std::string> lines;
@@ -21,7 +19,6 @@ struct ToolPreview {
 };
 
 std::string compact_preview(std::string text, std::size_t max_len = 80);
-std::string format_tool_args(const json& args);
 ToolPreview format_tool_result(const json& result);
 std::string format_tool_name(const std::string& name);
 

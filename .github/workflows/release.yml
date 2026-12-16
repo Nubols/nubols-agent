@@ -12,6 +12,10 @@ on:
         description: Also build the experimental macOS archives
         type: boolean
         default: true
+      windows:
+        description: Also build the native Windows x86_64 archive
+        type: boolean
+        default: true
 
 concurrency:
   group: release
@@ -33,7 +37,7 @@ jobs:
         run: |
           version=$(cat VERSION)
           docker run --rm -v "$RUNNER_TEMP/release:/release:ro" ubuntu:24.04 sh -c "
-            apt-get update -qq && apt-get install -y -qq libcurl4t64 ca-certificates >/dev/null &&
+            apt-get update -qq && apt-get install -y -qq ca-certificates >/dev/null &&
             mkdir /x && tar -xzf /release/v$version/nubols-linux-x86_64.tar.gz -C /x && /x/nubols --version"
       - uses: actions/upload-artifact@v4
         with:
@@ -63,7 +67,7 @@ jobs:
         with: { fetch-depth: 0, persist-credentials: false }
       - run: brew install openssl@3
       - name: Build
-        run: make -j3 nubols LIBS="-lcurl $(brew --prefix openssl@3)/lib/libcrypto.a -lpthread"
+        run: make -j3 nubols LIBS="-lcurl $(brew --prefix openssl@3)/lib/libcrypto.a -lz -lpthread"
       - name: Check that only system libraries are linked
         run: |
           otool -L nubols
@@ -81,10 +85,47 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  windows:
+    if: inputs.windows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Install Zig 0.17.1 and packaging tools
+        run: |
+          sudo apt-get update && sudo apt-get install -y binutils-mingw-w64-x86-64 cmake
+          curl -fsSL https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz | tar -xJ -C /tmp
+          echo "/tmp/zig-x86_64-linux-0.17.1" >> "$GITHUB_PATH"
+      - name: Build static Windows dependencies
+        run: sh scripts/build-cross-deps.sh x86_64-windows-gnu "$RUNNER_TEMP/win-deps"
+      - name: Build nubols.exe
+        run: |
+          make -j3 nubols.exe PLATFORM=windows OBJ_DIR=obj-win \
+            CXX="zig c++ -target x86_64-windows-gnu" \
+            CC="zig cc -target x86_64-windows-gnu" \
+            CURL_PREFIX="$RUNNER_TEMP/win-deps" \
+            MBEDTLS_PREFIX="$RUNNER_TEMP/win-deps"
+          x86_64-w64-mingw32-strip nubols.exe
+      - name: Verify only built-in Windows DLLs are imported
+        run: |
+          x86_64-w64-mingw32-objdump -p nubols.exe | grep "DLL Name:"
+          if x86_64-w64-mingw32-objdump -p nubols.exe | grep "DLL Name:" | grep -Eiv '(KERNEL32|WS2_32|bcrypt|CRYPT32|ADVAPI32|SHELL32|USER32|IPHLPAPI|api-ms-win-crt-).*\.dll'; then
+            echo "::error::nubols.exe imports a non-system DLL"; exit 1
+          fi
+      - name: Package
+        run: python3 scripts/package-release.py --cross --binary nubols.exe --archive nubols-windows-x86_64.zip --output "$RUNNER_TEMP/release"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: ${{ runner.temp }}/release/v*/
+          if-no-files-found: error
+          retention-days: 3
+
   draft:
-    needs: [linux, macos]
-    # Runs when macOS was skipped, but never after a failed build.
-    if: ${{ !cancelled() && needs.linux.result == 'success' && (needs.macos.result == 'success' || needs.macos.result == 'skipped') }}
+    needs: [linux, macos, windows]
+    # Runs when macOS or Windows was skipped, but never after a failed build.
+    if: ${{ !cancelled() && needs.linux.result == 'success' && (needs.macos.result == 'success' || needs.macos.result == 'skipped') && (needs.windows.result == 'success' || needs.windows.result == 'skipped') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -97,10 +138,10 @@ jobs:
         run: |
           version=$(cat VERSION)
           mkdir dist
-          find artifacts -path "*/v$version/*.tar.gz" -exec cp {} dist/ \;
+          find artifacts -path "*/v$version/*" \( -name '*.tar.gz' -o -name '*.zip' \) -exec cp {} dist/ \;
           cat artifacts/*/v"$version"/SHA256SUMS | sort -u -k2 > dist/SHA256SUMS
           (cd dist && sha256sum --check SHA256SUMS)
-          test "$(wc -l < dist/SHA256SUMS)" = "$(ls dist/*.tar.gz | wc -l)"
+          test "$(wc -l < dist/SHA256SUMS)" = "$(ls dist/*.tar.gz dist/*.zip 2>/dev/null | wc -l)"
           printf '%s\n' "$version" > dist/latest.txt
           cp scripts/install.sh dist/install.sh
           cp scripts/install.ps1 dist/install.ps1

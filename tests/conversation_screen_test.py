@@ -3,6 +3,7 @@
 import codecs, fcntl, http.server, json, os, pty, re, select, struct, subprocess, sys, tempfile, termios, threading, time
 from pathlib import Path
 from rapid_resize_test import Screen
+from nubols_home import write_config
 class Provider(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_): pass
     def do_POST(self):
@@ -18,7 +19,7 @@ for enabled in ([False,True]*3 if profile else [True]):
         root=Path(directory); state=root/'state'; (state/'chats').mkdir(parents=True)
         server=http.server.ThreadingHTTPServer(('127.0.0.1',0),Provider)
         threading.Thread(target=server.serve_forever,daemon=True).start()
-        (state/'config.json').write_text(json.dumps({'provider':'mock','model':'mock','url':f'http://127.0.0.1:{server.server_port}/agent','conversation_screen':enabled}))
+        write_config(state / 'config.json', json.dumps({'provider':'mock','model':'mock','url':f'http://127.0.0.1:{server.server_port}/agent','conversation_screen':enabled}))
         seed=[]
         for i in range(60): seed += [{'role':'user','content':f'SEED_{i}'},{'role':'assistant','content':f'SEED_REPLY_{i}\n' + 'some representative saved conversation text\n'*12}]
         (state/'chats/profile.json').write_text(json.dumps(seed))
@@ -51,7 +52,7 @@ for enabled in ([False,True]*3 if profile else [True]):
             wait(lambda:b'\x1b[24;' in output if enabled else output.endswith(b'\x1b[2C'))
             time.sleep(.2);pump();start_rss=rss()
             if enabled:
-                assert b'\x1b[39m> ' in output and b'\x1b[38;5;244m> ' not in output, 'prompt uses the normal terminal foreground'
+                assert b'\x1b[0m> ' in output and b'\x1b[38;5;244m> ' not in output, 'prompt uses the normal terminal foreground'
                 assert output.count(b'\x1b[?1049h')==1 and b'\x1b[?1049l' not in output
                 send('idle-draft');wait(lambda:'> idle-draft' in screen.paragraphs())
                 begin=len(output);send(b'\x1b[5~'*4);wait(lambda:len(output)>begin and '> idle-draft' not in screen.paragraphs())
@@ -65,17 +66,18 @@ for enabled in ([False,True]*3 if profile else [True]):
             time.sleep(.5);pump();after_rss=rss()
             if enabled:
                 assert output.count(b'\x1b[?1049h')==1 and b'\x1b[?1049l' not in output, 'no buffer switch across turn completion'
-                handoff=b'\x1b[?2026h\x1b[?1000l\x1b[?1006l\x1b[0m\x1b[?7h\x1b[?25h'
+                handoff=b'\x1b[?2026h\x1b[?1002l\x1b[?1000l\x1b[?1006l\x1b[0m\x1b[?7h\x1b[?25h'
                 commits=[part.split(b'\x1b[?2026l',1)[0] for part in bytes(output).split(handoff)[1:]]
                 assert commits and all(b'WORK_ROW_' not in part for part in commits), 'completion preserves the frame instead of replaying/scrolling away the response'
                 send('/config\r');wait(lambda:'Full conversation screen' in screen.paragraphs())
                 send(b'\x1b')
                 wait(lambda:len(screen.rows)>23 and ''.join(screen.rows[23]).strip()=='>' and 'Full conversation screen' not in screen.paragraphs())
                 lines=[''.join(row).rstrip() for row in screen.rows[:24]]
-                previous=max(i for i,line in enumerate(lines[:23]) if line.strip())
-                assert lines[previous]=='> /config' and previous==21, ('one blank row before idle prompt',lines)
+                assert lines[20:24] == ['> /config', '', '~ · Mock · Medium', '>'], ('one blank row before the prompt header',lines)
                 begin=len(output);send('draft\x1b\rsecond');wait(lambda:b'draft\r\r\nsecond' in output[begin:] or b'second' in output[begin:])
-                fcntl.ioctl(master,termios.TIOCSWINSZ,struct.pack('HHHH',12,50,0,0));wait(lambda:b'\x1b[12;' in output[begin:]);send(b'\x15')
+                fcntl.ioctl(master,termios.TIOCSWINSZ,struct.pack('HHHH',12,50,0,0));wait(lambda:b'\x1b[12;' in output[begin:])
+                # Ctrl-U deletes one line, then the newline before it: three clear 'draft\nsecond'.
+                send(b'\x15\x15\x15')
                 fcntl.ioctl(master,termios.TIOCSWINSZ,struct.pack('HHHH',24,100,0,0))
                 previous_enters=output.count(b'\x1b[?1049h')
                 send('!printf SHELL_MODE_OK\r');wait(lambda:output.count(b'\x1b[?1049h')>previous_enters)

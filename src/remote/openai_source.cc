@@ -1,8 +1,10 @@
 #include "remote/openai_source.hpp"
 #include "config/config.hpp"
+#include "platform/tls.hpp"
 #include "remote/event_source.hpp"
 #include "remote/provider_error.hpp"
 #include "remote/provider_headers.hpp"
+#include "remote/stream_transfer.hpp"
 #include "remote/tool_protocol.hpp"
 #include "runtime/execution/run_context.hpp"
 #include "runtime/input_images.hpp"
@@ -156,7 +158,7 @@ struct BuiltOpenAIRequest {
 };
 
 static BuiltOpenAIRequest build_openai_request(const json& agent_req) {
-    json cfg = load_config();
+    json cfg = config_with_default_agent();
 
     // Apply agent-level overrides from the current session on top of base config.
     const std::string& sname = current_run_session_name();
@@ -408,6 +410,7 @@ public:
         const auto provider_headers = provider_request_headers(provider, current_run_session_name());
         worker = std::thread([this, url, payload, api_key, stop_flag, provider_headers]() {
             CURL* curl = curl_easy_init();
+            nebula::platform::configure_curl_tls(curl);
             if (!curl) {
                 std::lock_guard lock(mtx);
                 events.push(Event::error_event("curl: failed to initialize request", true));
@@ -472,7 +475,7 @@ public:
                     return len;
                 });
 
-            CURLcode res = curl_easy_perform(curl);
+            CURLcode res = remote::perform_stream(curl, stop_flag);
             long retry_after_seconds = 0;
 #if LIBCURL_VERSION_NUM >= 0x074200
             curl_easy_getinfo(curl, CURLINFO_RETRY_AFTER, &retry_after_seconds);

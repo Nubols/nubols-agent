@@ -1,14 +1,12 @@
 #include "cli/update.hpp"
 #include "platform/process.hpp"
+#include "platform/subprocess.hpp"
 
 #include "embedded_installer.hpp"
 
-#include <cerrno>
-#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <set>
-#include <unistd.h>
 
 namespace fs = std::filesystem;
 
@@ -92,14 +90,13 @@ int run_update(int argc, char** argv) {
                      "In a source checkout, run: git pull && make -j nubols\n";
         return 1;
     }
-    std::vector<std::string> command = {
-        "sh", "-c", kEmbeddedInstaller, "nubols-update", "--prefix", prefix->string(), "--non-interactive"};
+    std::vector<std::string> command = {"/bin/sh",          "-c", kEmbeddedInstaller, "nubols-update", "--prefix", prefix->string(),
+                                        "--non-interactive"};
     command.insert(command.end(), arguments.installer.begin(), arguments.installer.end());
-    std::vector<char*> raw;
-    for (auto& part : command)
-        raw.push_back(part.data());
-    raw.push_back(nullptr);
-    execv("/bin/sh", raw.data());
-    std::cerr << "nubols: cannot start the installer: " << std::strerror(errno) << "\n";
-    return 1;
+    const int status = nebula::platform::run_interactive_command(command);
+    if (status < 0) {
+        std::cerr << "nubols: cannot start the installer\n";
+        return 1;
+    }
+    return status;
 }

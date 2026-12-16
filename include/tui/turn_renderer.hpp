@@ -1,7 +1,8 @@
 #pragma once
 
-#include "agent/runner.hpp"
-#include "session/session_manager.hpp"
+#include "json.hpp"
+#include "tui/chat.hpp"
+#include "tui/live_runs.hpp"
 #include "tui/queued_input.hpp"
 #include <deque>
 #include <memory>
@@ -9,15 +10,25 @@
 
 namespace tui {
 
-TurnResult run_responsive_turn(const Session& session, json& messages, std::deque<QueuedInput>& queued, std::string& history_revision);
-// Attach to an existing runtime run without taking ownership of its lifetime.
-TurnResult watch_responsive_run(const Session& session, const std::string& run_id, json& messages, std::deque<QueuedInput>& queued,
-                                std::string& history_revision);
+struct TurnEnd {
+    enum class Status { Completed, Cancelled, Failed };
+    Status status = Status::Completed;
+    std::string error_code, error;
+    bool completed() const {
+        return status == Status::Completed;
+    }
+};
+
+// Shows a turn until it ends or the user opens another chat. `info` is the
+// chat's chat_info; `events` start with the turn's first. `view` is loaded
+// again at the end, unless the user left.
+TurnEnd watch_turn(const nlohmann::json& info, const std::string& run_id, ChatEvents& events, ChatView& view,
+                   std::deque<QueuedInput>& queued);
+// The same for a run that was already going, whoever started it.
+TurnEnd attach_to_run(const nlohmann::json& info, const std::string& run_id, ChatView& view, std::deque<QueuedInput>& queued);
 void set_conversation_screen(bool enabled);
 bool conversation_screen_enabled();
 char* read_conversation_input();
-void save_queued_input(const std::string& chat, const std::deque<QueuedInput>& queued);
-std::deque<QueuedInput> load_queued_input(const std::string& chat);
 
 class TurnStreamRenderer {
 public:

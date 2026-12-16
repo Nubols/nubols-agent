@@ -15,6 +15,9 @@ using json = nlohmann::json;
 // Streaming deltas need a kind and text, not two allocated JSON map entries.
 // Other events retain their full structured JSON, including tool identities.
 struct SessionEvent {
+    // A replay can serve both ordinary subscribers and live viewers.
+    enum class Detail { Standard, Live };
+    Detail detail;
     enum class Kind { Json, Text, Thinking };
     struct Text {
         std::string content;
@@ -26,8 +29,9 @@ struct SessionEvent {
     Kind kind() const {
         return static_cast<Kind>(payload.index());
     }
-    explicit SessionEvent(json event)
-        : payload(std::move(event)) {
+    explicit SessionEvent(json event, Detail level = Detail::Standard)
+        : detail(level)
+        , payload(std::move(event)) {
         auto& data = std::get<json>(payload);
         if (!data.is_object() || data.size() != 2 || !data.contains("content") || !data["content"].is_string())
             return;
@@ -166,11 +170,11 @@ public:
         });
     }
 
-    std::shared_ptr<const SessionEvent> push(json event) {
+    std::shared_ptr<const SessionEvent> push(json event, SessionEvent::Detail detail = SessionEvent::Detail::Standard) {
         // Account for the canonical payload plus frame overhead using the old
         // replay budget. Readers share the immutable event instead of copying it.
         const size_t size = payload_bytes(event) + 8;
-        auto payload = std::make_shared<const SessionEvent>(std::move(event));
+        auto payload = std::make_shared<const SessionEvent>(std::move(event), detail);
         std::lock_guard<std::mutex> lock(mtx);
         bytes += size;
         log.push_back(payload);

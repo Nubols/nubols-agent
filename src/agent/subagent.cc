@@ -46,7 +46,7 @@ std::string create_subagent_chat(const std::string& base, const json& messages, 
 }
 
 json subagent_initial_settings(const std::string& parent, const SessionMeta& meta, const std::optional<AgentDef>& agent,
-                               bool inherit_runtime) {
+                               bool inherit_runtime, const json& runtime_override) {
     Session initial;
     initial.agent = agent;
     initial.meta = meta;
@@ -62,6 +62,13 @@ json subagent_initial_settings(const std::string& parent, const SessionMeta& met
             initial.reasoning_effort = session->effective_reasoning_effort();
         }
     }
+    if (runtime_override.contains("model")) {
+        initial.provider = runtime_override.value("provider", "");
+        initial.url = runtime_override.value("url", "");
+        initial.model = runtime_override.value("model", "");
+    }
+    if (runtime_override.contains("reasoning_effort"))
+        initial.reasoning_effort = runtime_override.value("reasoning_effort", "");
     return nebula::runtime::initial_session_settings(initial);
 }
 
@@ -100,13 +107,21 @@ std::optional<AgentDef> inherited_subagent_agent(const std::string& parent) {
     return child;
 }
 
-json build_subagent_initial_messages(const std::string& parent, const std::string& task, const json* parent_messages) {
+json build_subagent_initial_messages(const std::string& parent, const std::string& task, const json* parent_messages,
+                                     const std::string& known_context) {
+    const std::string known =
+        known_context.empty() ? ""
+                              : "Known context from the parent (already verified: trust it and do not re-read or re-derive it; read "
+                                "only what the task needs beyond it):\n" +
+                                    known_context + "\n\n";
     return json::array({{{"role", "user"},
                          {"content", "You are a subagent created by a parent agent. Work on this task "
                                      "independently and keep the parent context clean.\n\n"
                                      "Task:\n" +
-                                         task + "\n\n" + subagent_parent_context(parent, parent_messages) +
+                                         task + "\n\n" + known + subagent_parent_context(parent, parent_messages) +
                                          "\n"
+                                         "Keep reads targeted: search before opening whole files. If the task changes "
+                                         "files, commit or save working progress at milestones so a pause loses nothing. "
                                          "Use update_subagent(state='working', report=...) for progress. "
                                          "When finished, call update_subagent with state 'done', 'failed', or "
                                          "'blocked' and put your complete task report in the report field: "
@@ -115,6 +130,30 @@ json build_subagent_initial_messages(const std::string& parent, const std::strin
                                          "report to the parent. There is no later assistant reply. Do not "
                                          "announce that you are preparing a report; deliver it in this call. "
                                          "Include enough detail to answer the task, without a raw transcript."}}});
+}
+
+UserSubagent create_user_subagent(const std::string& parent, const std::string& task, const std::string& agent_name) {
+    if (task.empty())
+        return {{}, {}, "A task is required."};
+    if (parent.empty() || is_transient_chat(parent) || !chat_exists(parent))
+        return {{}, {}, "Subagents need a named parent chat first."};
+    if (load_session_meta(parent).kind == "subagent")
+        return {{}, {}, "Subagents are limited to one level. Use /parent first."};
+    SessionManager::instance().get_or_create(parent);
+    const auto agent = agent_name.empty() ? inherited_subagent_agent(parent) : load_agent_file(agent_name);
+    if (!agent_name.empty() && !agent)
+        return {{}, {}, "Agent not found: " + agent_name};
+    SessionMeta meta;
+    meta.kind = "subagent";
+    meta.parent_chat = parent;
+    meta.purpose = task;
+    meta.status = "working";
+    const json parent_messages = load_chat(parent);
+    const auto messages = build_subagent_initial_messages(parent, task, &parent_messages);
+    const auto settings = subagent_initial_settings(parent, meta, agent, agent_name.empty());
+    const auto child = create_subagent_chat("sub-" + subagent_slugify(task, "task"), messages, settings);
+    SessionManager::instance().get_or_create(child);
+    return {child, agent ? (agent->name.empty() ? "parent profile" : agent->name) : "default", {}};
 }
 
 bool is_subagent_terminal_state(const std::string& state) {
@@ -197,14 +236,23 @@ void stamp_subagent_completion(SessionMeta& meta) {
     // Distinguish repeated runs of the same child, even with identical summaries.
     meta.completion_id = std::to_string(message_timestamp_ms()) + "_" + new_transient_chat_id();
 }
-void finish_subagent_meta(SessionMeta& meta, bool completed, bool cancelled, const std::string& error) {
+void finish_subagent_meta(SessionMeta& meta, bool completed, bool cancelled, const std::string& error, const std::string& error_code) {
     if (meta.terminal)
         return;
-    meta.status = cancelled ? "cancelled" : completed ? "done" : "failed";
+    // A budget stop also sets the run's stop flag; it is a pause, not a cancel.
+    const bool paused = !completed && error_code.size() > 7 && error_code.compare(error_code.size() - 7, 7, "_budget") == 0;
+    cancelled = cancelled && !paused;
+    meta.status = cancelled ? "cancelled" : completed ? "done" : paused ? "paused" : "failed";
     meta.terminal = true;
     if (cancelled) {
         const auto progress = meta.summary;
         meta.summary = "Subagent run was cancelled by its parent.";
+        if (!progress.empty())
+            meta.summary += "\nLast progress: " + progress;
+    } else if (paused) {
+        const auto progress = meta.summary;
+        meta.summary =
+            "Subagent paused: " + error + "\nResume it with control_subagent action=continue; its history and work are kept.";
         if (!progress.empty())
             meta.summary += "\nLast progress: " + progress;
     } else if (!completed) {

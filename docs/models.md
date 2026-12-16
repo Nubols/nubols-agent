@@ -27,7 +27,7 @@ Start `nubols` in a project and sign in, for example:
 
 Every `/auth` command first checks for an existing sign-in. If you already have one, it says so and asks whether to sign in again, with **No** as the default; Esc, an empty key or a cancelled browser sign-in keeps the current one. Keys are typed into a masked prompt and saved only on this machine.
 
-In `/models`, type to filter by name or provider (every word must match). **Enter** picks a model for this chat. **Ctrl+D** makes the highlighted model your default for new chats; the picker stays open. **←/→** changes the highlighted model's reasoning effort; Enter uses it for this chat and Ctrl+D saves it with the default. In `/effort`, **Ctrl+D** likewise makes the highlighted effort the default. Choose the **Default** row to stop overriding it in this chat. The list loads in the background when Nubols starts, so it opens instantly.
+In `/models`, type to filter by name or provider (every word must match). **Enter** picks a model for this chat. **Ctrl+D** makes the highlighted model your default for new chats (saved on the Default agent, `~/.nubols/agents/default.md`); the picker stays open. **←/→** changes the highlighted model's reasoning effort; Enter uses it for this chat and Ctrl+D saves it with the default. In `/effort`, **Ctrl+D** likewise makes the highlighted effort the default. Choose the **Default** row to stop overriding it in this chat. The list loads in the background when Nubols starts, so it opens instantly.
 
 Send a short test:
 
@@ -142,10 +142,17 @@ billing. It is independent of the local Claude Code connection.
   "provider": "anthropic",
   "url": "https://api.anthropic.com/v1/messages",
   "protocol": "anthropic_messages",
-  "model": "claude-opus-5-5",
-  "api_key": "$ANTHROPIC_API_KEY",
-  "reasoning_effort": "medium"
+  "api_key": "$ANTHROPIC_API_KEY"
 }
+```
+
+and the model on the Default agent, `~/.nubols/agents/default.md`:
+
+```markdown
+---
+model: claude-opus-5-5
+reasoning_effort: medium
+---
 ```
 
 Nubols keeps Claude Code and the Messages API as separate routes. A failed or
@@ -163,16 +170,23 @@ and gateway pricing. Missing required rates leave the estimate unknown.
 
 ## OpenAI API and other endpoints
 
-Create or edit `~/.nubols/config.json`. This example is for an OpenAI-compatible Chat Completions endpoint; replace the URL and model:
+Create or edit `~/.nubols/config.json`. This example is for an OpenAI-compatible Chat Completions endpoint; replace the URL:
 
 ```json
 {
   "provider": "openai",
   "protocol": "chat_completions",
   "url": "https://your-provider.example/v1/chat/completions",
-  "model": "your-model-id",
   "api_key": "$NUBOLS_PROVIDER_API_KEY"
 }
+```
+
+Then set the model on the Default agent, `~/.nubols/agents/default.md` (or pick it with `/models` and **Ctrl+D**):
+
+```markdown
+---
+model: your-model-id
+---
 ```
 
 Supply `NUBOLS_PROVIDER_API_KEY` in the environment that launches Nubols. This is an example user-chosen variable referenced by configuration, not an automatic provider override. Keep keys out of shared transcripts and version control.
@@ -181,7 +195,7 @@ Protocol describes the wire format; provider identity describes routing and auth
 
 ## Azure OpenAI, Vertex AI and Amazon Bedrock
 
-Set the provider and model in the runtime config, or use the matching
+Set the provider in the runtime config and the model on the Default agent, or use the matching
 provider prefix in a session model slug. Set the resource variables and
 credential in the runtime environment. You can supply the complete inference
 endpoint as `url` in a config for that provider and set `protocol` explicitly.

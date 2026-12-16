@@ -7,6 +7,7 @@
 #include "runtime/execution/run_registry.hpp"
 #include "runtime/execution/session_notices.hpp"
 #include "session/chat_title.hpp"
+#include "session/pending_input.hpp"
 #include "session/session.hpp"
 #include "session/session_explain.hpp"
 #include "session/session_manager.hpp"
@@ -385,11 +386,15 @@ int main() {
     require(sessions.get("alpha")->effective_reasoning_effort() == "low", "clearing the session effort restores agent inheritance");
 
     Session default_profile_session = sessions.get_or_create("default-profile-live");
-    require(!default_profile_session.agent, "default session starts without a profile in the isolated home");
-    AgentDef default_profile;
+    require(default_profile_session.default_profile && default_profile_session.agent &&
+                default_profile_session.agent->source_file == "bundled:default",
+            "default session starts with the built-in Default profile in the isolated home");
+    // Sessions re-read agents/default.md, so the saved file is the profile.
+    const auto default_file = std::filesystem::path(std::getenv("HOME")) / ".nubols" / "agents" / "default.md";
+    std::filesystem::create_directories(default_file.parent_path());
+    std::ofstream(default_file) << "---\nmodel: profile-model\nsecurity_mode: sandbox\n---\n";
+    AgentDef default_profile = parse_agent_md("---\nmodel: profile-model\nsecurity_mode: sandbox\n---\n");
     default_profile.name = "Default";
-    default_profile.model = "profile-model";
-    default_profile.security_mode = SecurityMode::Sandbox;
     sessions.refresh_agent_profile("Default", default_profile, true);
     auto refreshed_default = sessions.get("default-profile-live");
     require(refreshed_default && refreshed_default->default_profile && refreshed_default->effective_model() == "profile-model" &&
@@ -401,23 +406,22 @@ int main() {
 
     save_session_security_mode("default-profile-live", SecurityMode::Full);
     sessions.set_security_mode("default-profile-live", SecurityMode::Full);
+    std::ofstream(default_file) << "---\nmodel: profile-model\n---\n";
     default_profile.security_mode = SecurityMode::Default;
     sessions.refresh_agent_profile("Default", default_profile, true);
     require(sessions.get("default-profile-live")->security_mode == SecurityMode::Full,
             "profile refresh preserves an explicit session security mode");
 
-    std::filesystem::create_directories(std::filesystem::path(std::getenv("HOME")) / ".nubols");
-    const auto default_profile_path = std::filesystem::path(std::getenv("HOME")) / ".nubols" / "default-agent.md";
+    std::filesystem::create_directories(std::filesystem::path(std::getenv("HOME")) / ".nubols" / "agents");
+    const auto default_profile_path = std::filesystem::path(std::getenv("HOME")) / ".nubols" / "agents" / "default.md";
     {
         std::ofstream profile(default_profile_path);
         profile << "---\nmodel: persisted-profile-model\nsecurity_mode: sandbox\n---\n";
     }
     const SessionExplanation persisted_default = explain_session("persisted-default-profile");
-    // Default's model and security are the global /config ones; the file
-    // cannot override them.
-    require(persisted_default.model.value != "persisted-profile-model" && persisted_default.model.source != "agent" &&
-                persisted_default.security_mode != "sandbox" && !persisted_default.has_agent,
-            "an inactive default session follows the global model and security");
+    // agents/default.md is the Default agent: its model and security apply.
+    require(persisted_default.model.value == "persisted-profile-model" && persisted_default.security_mode == "sandbox",
+            "an inactive default session follows the Default agent's model and security");
     std::filesystem::remove(default_profile_path);
 
     save_session_runtime("legacy-default-model", "codex", "https://example.invalid", "default", "medium");
@@ -442,6 +446,18 @@ int main() {
     require(cwd_event.value("role", "") == "event" && cwd_event.value("passive", false) &&
                 cwd_event.value("trigger", "") == "cwd_changed" && cwd_event.value("cwd", "") == resolved_cwd,
             "session CWD notification is a passive persisted event");
+    json moves = json::array({{{"role", "user"}, {"content", "hi"}}});
+    append_session_cwd_event(moves, "/w", "/w/a");
+    append_session_cwd_event(moves, "/w/a", "/w/b");
+    require(moves.size() == 2 && moves.back().value("previous_cwd", "") == "/w" && moves.back().value("cwd", "") == "/w/b",
+            "consecutive directory changes share one notice from the first directory to the latest");
+    append_session_cwd_event(moves, "/w/b", "/w");
+    require(moves.size() == 1, "a directory change back to where it started leaves no notice");
+    moves.push_back({{"role", "assistant"}, {"content", "ok"}});
+    append_session_cwd_event(moves, "/w", "/w/a");
+    append_session_cwd_event(moves, "/w/a", "/w/c");
+    require(moves.size() == 3 && moves.back().value("previous_cwd", "") == "/w",
+            "a notice after a reply merges only with later changes");
     sessions.set_cwd("alpha", resolved_cwd);
     require(sessions.get("alpha")->cwd == resolved_cwd, "live session CWD can be updated without recreating the session");
 
@@ -493,6 +509,9 @@ int main() {
         thread.join();
     require(stable_copy.chat_name == "alpha" && stable_copy.provider == "openai", "session snapshots survive concurrent map growth");
 
+    // The bulk chats above pushed idle "alpha" out of memory (at most
+    // kMaxIdleSessions stay loaded); opening it again loads it back.
+    sessions.get_or_create("alpha");
     sessions.rename("alpha", "renamed");
     require(!sessions.get("alpha"), "rename removes the old live-session key");
     auto renamed = sessions.get("renamed");
@@ -505,9 +524,19 @@ int main() {
     json messages = json::array({{{"role", "user"}, {"content", "hello"}}});
     save_chat("stored", messages);
     require(chat_exists("stored"), "save_chat creates persisted chat state");
+    require(pending_input_snapshot("stored",
+                                   [](PendingInputSnapshot& snapshot) {
+                                       snapshot.entries.push_back("next");
+                                       return true;
+                                   })
+                .has_value(),
+            "store pending message");
     require(rename_chat("stored", "stored-renamed"), "rename_chat moves persisted chat state");
     require(!chat_exists("stored") && chat_exists("stored-renamed"), "persisted rename updates source and destination paths");
     require(load_chat("stored-renamed") == messages, "persisted rename preserves messages");
+    const auto pending_after_rename = pending_input_snapshot("stored-renamed");
+    require(pending_after_rename && pending_after_rename->entries == json::array({"next"}) && !chat_namespace_exists("stored"),
+            "pending message follows rename");
     require(delete_chat("stored-renamed"), "delete_chat removes persisted chat state");
     require(!chat_exists("stored-renamed"), "deleted chat no longer exists");
 
@@ -523,7 +552,10 @@ int main() {
     sessions.get_or_create("delegation-parent");
     sessions.get_or_create("delegation-child");
     notify_subagent_parent("delegation-child", child_meta);
-    tui::install_background_view(true);
+    set_foreground_event_sink([](const std::string& chat, const json& message) {
+        tui::show_background_event({{"type", "chat_event"}, {"chat", chat}, {"message", message}});
+        return true;
+    });
     set_active_chat("delegation-parent");
     require(offer_foreground_event("delegation-parent", {{"role", "event"}, {"content", "completion"}}),
             "completion can already be in the TUI queue");
@@ -543,12 +575,25 @@ int main() {
     child_meta.completion_id = "after-rename-completion";
     notify_subagent_parent("delegation-child", child_meta); // stale parent snapshot
     require(take_session_notices("delegation-renamed").size() == 1, "completion snapshot resolves the current parent");
+    {
+        std::vector<std::string> announced;
+        set_session_notice_settled_listener([&](const std::string& key) {
+            announced.push_back(key);
+        });
+        post_session_notice("listener-chat",
+                            {{"role", "event"}, {"event", "terminal"}, {"source", "terminal:77"}, {"content", "done"}});
+        require(take_session_notices("listener-chat").size() == 1, "the running turn takes the notice");
+        settle_session_notice("terminal:77");
+        require(announced == std::vector<std::string>{"terminal:77"},
+                "a delivered notice is announced once, so the queue drops its waiting row");
+        set_session_notice_settled_listener(nullptr);
+    }
     require(take_session_notices("delegation-parent").empty(), "a stale snapshot cannot notify the old parent");
     delete_chat("delegation-child");
     delete_chat("delegation-renamed");
     sessions.remove("delegation-child");
     sessions.remove("delegation-renamed");
-    tui::install_background_view(false);
+    set_foreground_event_sink({});
     set_active_chat("");
 
     json with_thinking = json::array({{{"role", "user"}, {"content", "question"}},
@@ -574,12 +619,31 @@ int main() {
     require(projected_command.size() == with_command.size() && projected_command[2].value("role", "") == "internal" &&
                 projected_command[3].value("role", "") == "internal" && projected_command[2].value("content", "missing").empty(),
             "command output stays model-invisible without shifting compaction indexes");
+    json with_marker = timestamped;
+    with_marker.push_back({{"role", "event"}, {"event", "compaction"}, {"content", "Context compacted"}});
+    json projected_marker = project_messages_for_model(with_marker);
+    require(projected_marker.size() == with_marker.size() && projected_marker.back().value("role", "") == "internal" &&
+                projected_marker.back().value("content", "missing").empty(),
+            "the compaction marker is UI-only and never reaches the model as an event");
     json steered = json::array({{{"role", "user"}, {"content", "also add tests"}, {"harness", "Steering note."}, {"steered", true}}});
     json projected_steer = project_messages_for_model(steered);
     require(projected_steer[0].value("content", "") == "<system-reminder>\nSteering note.\n</system-reminder>\n\nalso add tests" &&
                 !projected_steer[0].contains("harness") && !projected_steer[0].contains("steered"),
             "a harness note reaches the model as a system reminder beside the user's words");
     require(steered[0].value("content", "") == "also add tests", "the stored message keeps only what the user wrote");
+    const json change_record = {{"id", "chg_1"}, {"path", "a.txt"}, {"patch", "diff --git a/a.txt b/a.txt"}, {"after_blob", "abc"}};
+    json edits = json::array(
+        {{{"role", "tool_result"},
+          {"name", "edit_file"},
+          {"result", {{"ok", true}, {"path", "a.txt"}, {"action", "updated"}, {"replacements", 1}, {"change", change_record}}}},
+         {{"role", "tool_result"}, {"name", "workspace_changes"}, {"result", {{"ok", true}, {"change", change_record}}}}});
+    json projected_edits = project_messages_for_model(edits);
+    const json& compact_edit = projected_edits[0]["result"];
+    require(!compact_edit.contains("change") && compact_edit.value("change_id", "") == "chg_1" &&
+                compact_edit.value("action", "") == "updated" && compact_edit.value("replacements", 0) == 1,
+            "edit results reach the model with only the change id");
+    require(projected_edits[1]["result"]["change"] == change_record, "workspace_changes keeps the record the model asked for");
+    require(edits[0]["result"]["change"] == change_record, "the stored edit result keeps the full record for the UI diff");
 
     {
         auto& manager = SessionManager::instance();
@@ -672,24 +736,41 @@ int main() {
           {"id", "read-2"},
           {"result", {{"ok", true}, {"path", "src/file.cc"}, {"line_start", 1}, {"line_end", 2}, {"content", "one\ntwo\n"}}}}});
     json projected_reads = project_messages_for_model(repeated_reads);
-    require(projected_reads[1]["result"].value("deduplicated", false),
+    require(projected_reads[3]["result"].value("deduplicated", false),
             "identical repeated ReadFile content is omitted from model context");
-    require(projected_reads[1]["result"].value("superseded_by", "") == "read-2", "deduplication points at the newer tool call");
-    require(projected_reads[3]["result"].value("content", "") == "one\ntwo\n", "latest repeated ReadFile result remains complete");
+    require(projected_reads[3]["result"].value("same_as", "") == "read-1", "the repeat points at the earlier tool call");
+    require(projected_reads[1]["result"].value("content", "") == "one\ntwo\n" &&
+                !projected_reads[1]["result"].contains("deduplicated"),
+            "the earlier, already-sent ReadFile result is never rewritten");
+    // A third identical read also points at the first, full one.
+    json thrice = repeated_reads;
+    thrice.push_back(
+        {{"role", "tool_use"}, {"name", "read_file"}, {"id", "read-3"}, {"args", {{"path", "src/file.cc"}, {"line_start", 1}}}});
+    thrice.push_back(
+        {{"role", "tool_result"},
+         {"name", "read_file"},
+         {"id", "read-3"},
+         {"result", {{"ok", true}, {"path", "src/file.cc"}, {"line_start", 1}, {"line_end", 2}, {"content", "one\ntwo\n"}}}});
+    json thrice_projection = project_messages_for_model(thrice);
+    require(thrice_projection[5]["result"].value("same_as", "") == "read-1", "every repeat points at the first full read");
+    // Appending a repeat leaves every earlier projected message unchanged.
+    json first_two = project_messages_for_model(json(repeated_reads.begin(), repeated_reads.begin() + 2));
+    require(json(thrice_projection.begin(), thrice_projection.begin() + 2) == first_two,
+            "a later repeat never changes the messages already sent");
     require(repeated_reads[1]["result"].value("content", "") == "one\ntwo\n", "model projection never mutates raw persisted history");
 
     json distinct_reads = repeated_reads;
     distinct_reads[3]["result"]["line_start"] = 3;
     distinct_reads[3]["result"]["line_end"] = 4;
     json distinct_projection = project_messages_for_model(distinct_reads);
-    require(!distinct_projection[1]["result"].value("deduplicated", false), "different ReadFile ranges are retained");
+    require(!distinct_projection[3]["result"].value("deduplicated", false), "different ReadFile ranges are retained");
 
     json changed_reads = repeated_reads;
     changed_reads[3]["result"]["content"] = "changed\ncontent\n";
     json changed_projection = project_messages_for_model(changed_reads);
-    require(!changed_projection[1]["result"].value("deduplicated", false) &&
+    require(!changed_projection[3]["result"].value("deduplicated", false) &&
                 changed_projection[1]["result"].value("content", "") == "one\ntwo\n",
-            "changed file contents retain the earlier read");
+            "changed file contents retain both reads");
 
     json passive_event = {{"role", "event"},
                           {"hook", "workspace"},

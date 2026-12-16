@@ -17,7 +17,8 @@ public:
                std::shared_ptr<std::atomic<bool>> cancel = nullptr);
     RunService(const RunService&) = delete;
     RunService& operator=(const RunService&) = delete;
-    static void start_subagent(const std::string& child);
+    // A non-empty message is appended as the next user turn (control_subagent continue).
+    static void start_subagent(const std::string& child, const std::string& message = "");
     struct SubagentReport {
         TurnResult outcome;
         std::string text;
@@ -25,6 +26,9 @@ public:
     // Caller owns the child lock and decides how to persist/render the result.
     static SubagentReport report_subagent(const std::string& child, const std::string& parent, const std::string& purpose,
                                           const json& child_messages, ProviderSourceFactory source = {});
+    // The user's /report: write the child's report, add it to the parent chat
+    // and mark the child done. Caller owns the child lock.
+    static SubagentReport report_to_parent(const std::string& child, const std::string& note, const json& child_messages);
     const std::string& id() const {
         return run_.id();
     }

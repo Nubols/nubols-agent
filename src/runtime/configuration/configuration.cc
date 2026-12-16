@@ -1,13 +1,20 @@
 #include "runtime/configuration/configuration.hpp"
 #include "agent/context.hpp"
+#include "auth/api_key_store.hpp"
+#include "auth/firecrawl_auth.hpp"
+#include "auth/opencode_auth.hpp"
 #include "config/config.hpp"
+#include "config/mcp.hpp"
 #include "platform/sandbox.hpp"
 #include "remote/model_catalog.hpp"
 #include "runtime/configuration/capabilities.hpp"
+#include "runtime/configuration/configuration_documents.hpp"
 #include "runtime/documentation.hpp"
+#include "runtime/execution/session_notices.hpp"
 #include "runtime/runtime_info.hpp"
 #include "session/session.hpp"
 #include "session/session_manager.hpp"
+#include "tools/terminals.hpp"
 #include <cstdlib>
 #include <limits>
 #include <map>
@@ -17,10 +24,14 @@ namespace nebula::runtime {
 using json = nlohmann::json;
 json configuration_defaults() {
     const auto cfg = load_config();
+    // Model, effort and security are the Default agent's (agents/default.md).
+    const auto profile = capabilities()->default_agent.value_or(AgentDef{});
     return {{"model", config_get_model()},
-            {"reasoning_effort", cfg.value("reasoning_effort", "medium")},
-            {"security_mode", cfg.value("security_mode", "default")},
+            {"reasoning_effort", profile.reasoning_effort.value_or("medium")},
+            {"security_mode", security_mode_name(profile.security_mode.value_or(SecurityMode::Default))},
             {"hide_thinking", cfg.value("hide_thinking", false)},
+            {"subagents", cfg.value("subagents_enabled", false)},
+            {"send_message", cfg.value("send_message_enabled", false)},
             {"auto_compact", cfg.value("auto_summarize", true)},
             {"hooks", cfg.value("hooks_enabled", true)},
             {"conversation_screen", cfg.value("conversation_screen", false)},
@@ -32,7 +43,7 @@ json configuration_defaults() {
 
 std::string validate_configuration_setting(const std::string& key, const json& value) {
     if (key == "auto_compact" || key == "hooks" || key == "token_budget_enabled" || key == "scroll_chat_on_turn_end" ||
-        key == "conversation_screen" || key == "hide_thinking") {
+        key == "conversation_screen" || key == "hide_thinking" || key == "subagents" || key == "send_message") {
         if (!value.is_boolean())
             return key + " must be a boolean";
     } else if (key == "token_budget_tokens" || key == "auto_compact_tokens") {
@@ -60,6 +71,17 @@ std::string validate_configuration_setting(const std::string& key, const json& v
     return "";
 }
 
+std::string save_default_model_endpoint(const std::string& model) {
+    // The endpoint stays in config.json; the model belongs to the Default agent.
+    const auto route = resolve_runtime_model(model);
+    update_config([&](json& cfg) {
+        cfg["provider"] = route.provider;
+        cfg["url"] = route.url;
+        cfg.erase("protocol");
+    });
+    return route.slug;
+}
+
 json configure_defaults(const json& changes) {
     if (!changes.is_object())
         return {{"error", "changes must be an object"}};
@@ -68,8 +90,11 @@ json configure_defaults(const json& changes) {
                                                       {"token_budget_enabled", "run_token_budget_enabled"},
                                                       {"conversation_screen", "conversation_screen"},
                                                       {"scroll_chat_on_turn_end", "scroll_chat_on_turn_end"},
-                                                      {"hide_thinking", "hide_thinking"}};
+                                                      {"hide_thinking", "hide_thinking"},
+                                                      {"subagents", "subagents_enabled"},
+                                                      {"send_message", "send_message_enabled"}};
     json patch = json::object();
+    json profile = json::object();
     for (const auto& [key, value] : changes.items()) {
         if (const auto error = validate_configuration_setting(key, value); !error.empty())
             return {{"error", error}};
@@ -78,27 +103,39 @@ json configure_defaults(const json& changes) {
         } else if (key == "token_budget_tokens" || key == "auto_compact_tokens") {
             patch[key == "token_budget_tokens" ? "run_max_total_tokens" : key] = value;
         } else if (key == "reasoning_effort" || key == "security_mode") {
-            patch[key] = value;
+            profile[key] = value;
         } else if (key == "model") {
             if (value == "default")
                 return {{"error", "Select a concrete default model"}};
-            const auto route = resolve_runtime_model(value.get<std::string>());
-            patch["provider"] = route.provider;
-            patch["url"] = route.url;
-            patch["model"] = route.slug;
+            profile["model"] = value;
         } else
             return {{"error", "Unsupported global setting: " + key}};
     }
-    update_config([&](json& cfg) {
-        for (const auto& [key, value] : patch.items()) {
-            if (key == "reasoning_effort" && value == "default")
-                cfg.erase(key);
-            else
+    if (!patch.empty())
+        update_config([&](json& cfg) {
+            for (const auto& [key, value] : patch.items())
                 cfg[key] = value;
+        });
+    if (profile.contains("model"))
+        profile["model"] = save_default_model_endpoint(profile["model"].get<std::string>());
+    if (!profile.empty()) {
+        try {
+            update_default_agent([&](AgentDef& agent) {
+                if (profile.contains("model"))
+                    agent.model = profile["model"].get<std::string>();
+                if (profile.contains("reasoning_effort")) {
+                    if (profile["reasoning_effort"] == "default")
+                        agent.reasoning_effort.reset();
+                    else
+                        agent.reasoning_effort = profile["reasoning_effort"].get<std::string>();
+                }
+                if (profile.contains("security_mode"))
+                    agent.security_mode = *parse_security_mode(profile["security_mode"].get<std::string>());
+            });
+        } catch (const std::exception& error) {
+            return {{"error", error.what()}};
         }
-        if (changes.contains("model"))
-            cfg.erase("protocol");
-    });
+    }
     // A global setting applies to every chat: values chats kept for
     // themselves (older /config versions saved them per chat) are dropped.
     std::vector<std::string> per_chat;
@@ -145,6 +182,10 @@ json configuration_values(const std::string& chat, const json& messages) {
             {"auto_compact_tokens", session.auto_compact_tokens.value_or(context.value("auto_compact_threshold", 250000LL))}};
 }
 namespace {
+json default_agent_source(const Session& session) {
+    const auto profile = capabilities(session.cwd)->default_agent;
+    return {{"kind", "agent"}, {"path", profile ? profile->source_file : ""}};
+}
 json file_source(const std::string& key) {
     const auto path = config_value_source(key);
     return {{"kind", path.empty() ? "default" : "config"}, {"path", path}};
@@ -182,9 +223,9 @@ json inspect_configuration(const std::string& chat) {
                                                                               {"scroll_chat_on_turn_end", "scroll_chat_on_turn_end"},
                                                                               {"token_budget_enabled", "run_token_budget_enabled"},
                                                                               {"token_budget_tokens", "run_max_total_tokens"},
-                                                                              {"auto_compact_tokens", "auto_compact_tokens"},
-                                                                              {"reasoning_effort", "reasoning_effort"}})
+                                                                              {"auto_compact_tokens", "auto_compact_tokens"}})
         sources[entry.first] = file_source(entry.second);
+    sources["reasoning_effort"] = default_agent_source(session);
     if (session.agent && session.agent->auto_summarize)
         sources["auto_compact"] = agent_source(session);
     if (session.agent && session.agent->context_limit && config_value_source("auto_compact_tokens").empty())
@@ -208,7 +249,7 @@ json inspect_configuration(const std::string& chat) {
     sources["agent"] = session.agent ? agent_source(session) : json{{"kind", "default"}, {"path", ""}};
     sources["security_mode"] = !session.inherited_security                     ? session_source(session)
                                : session.agent && session.agent->security_mode ? agent_source(session)
-                                                                               : file_source("security_mode");
+                                                                               : default_agent_source(session);
     sources["hooks"] = load_config().value("hooks_enabled", true) && load_session_hooks_paused(chat) ? session_source(session)
                                                                                                      : file_source("hooks_enabled");
     json available = {{"agents", json::array()},
@@ -249,12 +290,13 @@ json inspect_configuration(const std::string& chat) {
     const auto definitions = session.effective_tools_json();
     for (const auto& tool : definitions)
         tools.push_back(tool["name"]);
-    const auto provider_source = !session.provider.empty()                                        ? session_source(session)
-                                 : session.model.empty() && session.agent && session.agent->model ? agent_source(session)
-                                                                                                  : file_source("provider");
+    const auto provider_source = !session.provider.empty() ? session_source(session)
+                                 : session.model.empty() && session.agent && session.agent->model && !session.default_profile
+                                     ? agent_source(session)
+                                     : file_source("provider");
     json model_source = !session.model.empty()                  ? session_source(session)
                         : session.agent && session.agent->model ? agent_source(session)
-                                                                : file_source("model");
+                                                                : default_agent_source(session);
     if (session.model.empty() && (!session.agent || !session.agent->model))
         if (const auto env = std::getenv("NUBOLS_MODEL"); env && *env)
             model_source = {{"kind", "environment"}, {"path", "NUBOLS_MODEL"}};
@@ -357,6 +399,19 @@ json configure_session(const std::string& chat, const json& changes) {
     result["applied"] = changes;
     return result;
 }
+std::string publish_transient_session(const std::string& from, const std::string& to, const json& messages) {
+    auto& sessions = SessionManager::instance();
+    if (!is_transient_chat(from) || to.empty() || is_transient_chat(to))
+        throw std::invalid_argument("invalid transient publication");
+    const auto session = sessions.get_or_create(from);
+    const auto revision = create_chat_snapshot(to, messages, initial_session_settings(session), from);
+    sessions.rename(from, to);
+    terminals::rename_chat(from, to);
+    rename_session_notices(from, to);
+    discard_transient_session_state(from);
+    return revision;
+}
+
 json initial_session_settings(const Session& session) {
     json settings = json::object();
     for (const auto& [key, value] : std::vector<std::pair<const char*, std::string>>{{"provider", session.provider},
@@ -420,6 +475,17 @@ void configure_capability_selection(const std::string& chat, const std::string& 
         else
             session.selected_mcps = selected;
     });
+    if (kind != "mcps")
+        return;
+    // Connect the chosen servers now, so the next request already has their tools.
+    const auto session = manager.get_or_create(chat);
+    const auto loaded = enabled_mcp_servers(session);
+    for (const auto& name : loaded)
+        (void)ensure_mcp_server(name, session.cwd);
+    manager.update(chat, [&](Session& live) {
+        live.loaded_mcps = loaded;
+    });
+    save_session_loaded_mcps(chat, loaded);
 }
 
 void configure_session_agent(const std::string& chat, AgentDef agent, const std::string& markdown) {
@@ -462,6 +528,24 @@ void configure_model_selection(const std::string& chat, const std::string& provi
         current.url = url;
         current.model = model;
     });
+}
+
+std::string saved_key_source(const std::string& id) {
+    const bool firecrawl = id == "firecrawl";
+    const auto active = firecrawl ? firecrawl_api_key() : config_get_api_key(id);
+    if (active.empty())
+        return {};
+    const auto stored = firecrawl ? firecrawl_stored_api_key() : id == "opencode-go" ? opencode_api_key() : stored_api_key(id);
+    if (!stored.empty())
+        return "saved with /auth";
+    const std::string variable = firecrawl             ? "NUBOLS_FIRECRAWL_API_KEY"
+                                 : id == "opencode-go" ? "NUBOLS_OPENCODE_GO_API_KEY"
+                                                       : "NUBOLS_OPENROUTER_API_KEY";
+    if (const char* value = std::getenv(variable.c_str()); value && *value)
+        return "from " + variable;
+    if (id == "opencode-go" && std::getenv("NUBOLS_OPENCODE_GO_KEY_FILE"))
+        return "from NUBOLS_OPENCODE_GO_KEY_FILE or configuration";
+    return "from configuration";
 }
 
 } // namespace nebula::runtime

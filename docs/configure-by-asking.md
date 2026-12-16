@@ -32,6 +32,8 @@ Available, selected and loaded are different states. A skill appearing in the ca
 
 Settings affect subsequent requests; active turns retain their snapshots. Definitions refresh on inspection or later access. Hook sources reconcile without restarting, but HTTP bind and port remain startup settings.
 
+The default model, reasoning effort and security mode are fields of the Default agent (`agents/default.md`), not `config.json`; Configurer changes them there.
+
 Switching profiles can remove Configurer's tools. Its handoff result includes the resulting profile. Return to `/agent configurer` to inspect again; `/agent default` restores Default.
 
 ## Boundaries

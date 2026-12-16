@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+from nubols_home import write_config
 
 requests = []
 started = threading.Event()
@@ -36,7 +37,8 @@ class Provider(http.server.BaseHTTPRequestHandler):
         requests.append(request)
         history = request['messages']
         user = next((m['content'] for m in reversed(history) if m.get('role') == 'user'), '')
-        result = history[-1].get('role') == 'tool_result'
+        # The step's status line (a silent event) follows its tool results.
+        result = [m for m in history if m.get('event') != 'status'][-1].get('role') == 'tool_result'
         if user == 'RETRY_RUN' and sum(r['messages'][-1].get('content') == 'RETRY_RUN' for r in requests) == 1:
             self.send_error(503, 'temporary failure'); return
         if user == 'FAIL_RUN':
@@ -129,6 +131,10 @@ def terminal_lines(raw, columns=100, normal=False):
                 values = [int(x or '1') for x in args.split(';')]
                 row, col = values[0] - 1, (values[1] if len(values) > 1 else 1) - 1
             elif code == 'J' and args == '2': lines = [[' '] * columns for _ in lines]
+            elif code == 'J' and args in ('', '0'):
+                # Erase from the cursor to the end of the screen.
+                if row < len(lines): lines[row][col:] = [' '] * (columns - col)
+                del lines[row + 1:]
             elif code == 'A': row = max(0, row - count)
             elif code == 'B': row += count
             elif code == 'C': col = min(columns - 1, col + count)
@@ -156,9 +162,9 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
     threading.Thread(target=provider.serve_forever, daemon=True).start()
     with socket.socket() as available:
         available.bind(('127.0.0.1', 0)); port = available.getsockname()[1]
-    (state / 'config.json').write_text(json.dumps({'port': port, 'http_bind': '0.0.0.0', 'http_allowed_origins': ['*'], 'model': 'mock-model', 'provider': 'mock',
+    write_config(state / 'config.json', json.dumps({'port': port, 'http_bind': '0.0.0.0', 'http_allowed_origins': ['*'], 'model': 'mock-model', 'provider': 'mock',
         'url': f'http://127.0.0.1:{provider.server_port}/agent'}))
-    (state / 'agents').mkdir()
+    (state / 'agents').mkdir(exist_ok=True)
     (state / 'agents' / 'test.md').write_text('---\npermission:\n  list_files: allow\n  bash: ask\n  edit_file: ask\n---\nUse tools carefully.\n')
     editor = root / 'editor.sh'; editor.write_text('#!/bin/sh\nprintf EDITED_DRAFT > "$1"\n'); editor.chmod(0o700)
     env = {k: v for k, v in os.environ.items() if not k.startswith('NUBOLS_')}
@@ -228,7 +234,8 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         lines = terminal_lines(output())
         prompt_row = next(i for i in range(len(lines) - 1, -1, -1) if lines[i] == '>' or lines[i].startswith('> '))
         assert prompt_row == 23, 'active composer remains attached to the bottom during partial output'
-        assert lines[prompt_row - 1] == '', 'one blank row above the active composer'
+        assert 'Mock-Model · Medium' in lines[prompt_row - 1], 'prompt header sits directly above the active composer'
+        assert lines[prompt_row - 2] == '', 'one blank row above the prompt header'
         user_row = lines.index('> SHORT')
         assert lines[user_row + 1].startswith('Visible'), 'the streamed answer follows the user message directly'
         send('\x1b[200~kept-draft\nsecond-draft\x1b[201~')
@@ -244,7 +251,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         for frame in output()[draft_start:].split('\x1b[?2026l')[:-1]:
             frame_output += frame + '\x1b[?2026l'
             assert '> kept-draft' in terminal_lines(frame_output) and 'second-draft' in terminal_lines(frame_output), 'every completed redraw retains the composer'
-        send(b'\x15')
+        send(b'\x15\x15\x15')
         assert 'Visible answer without newline' in lines, 'composer must not erase a streamed answer'
         assert not any(line.startswith('  During runs:') for line in lines), 'help begins at the left margin'
         # Reflow a preceding line while editing below explicit newlines.
@@ -258,7 +265,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
             draft_lines = terminal_lines(output())
             assert 'Visible answer without newline' in draft_lines, 'wrapped draft must preserve preceding response'
             assert 'second' in draft_lines and 'third' in draft_lines, 'wrapped draft keeps following logical lines'
-            send(b'\x15')
+            send(b'\x15\x0b')
             until(lambda: not visible('third'), pump)
         send('BURST\r'); until(burst_done.is_set, pump)
         until(lambda: any(line.startswith('Catch-up') for line in terminal_lines(output())), pump)
@@ -299,7 +306,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         send('LONG\r'); until(started.is_set, pump)
         until(lambda: visible('[tool] Bash(') and visible('Thinking'), pump)
         send('QUEUED\r')
-        until(lambda: visible('1. QUEUED'), pump)
+        until(lambda: visible('1 QUEUED'), pump)
         pending_files = list((state / 'pending').glob('*.json'))
         assert any('QUEUED' in json.loads(f.read_text()) for f in pending_files), 'queued input is durable during execution'
         assert not any(any(m.get('content') == 'QUEUED' for m in r['messages']) for r in requests), 'queue does not steer'
@@ -314,22 +321,22 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         assert sum(line.strip() == 'Allow Bash?' for line in terminal_lines(output())) == 1, 'approval title is printed once'
         assert 'Allow tool: Bash' not in output(), 'legacy approval title stays hidden'
         send(b'\x1b[B\x1b[B'); pump()
-        until(lambda: '\x1b[38;5;117m3. ' in output(), pump)
+        until(lambda: '\x1b[38;5;117m3 ' in output(), pump)
         assert '\x1b[38;5;117mNo' in output(), 'selected approval number and label are blue'
         assert not visible('> approval-draft'), 'composer is hidden while the picker owns focus'
         assert 'Use /approve' not in output(), 'approval has no slash command tip'
         send(b'\x1b[<0;1;1M\x1b[<65;2;1M')
         time.sleep(.15); pump()
-        assert visible('3. No'), 'in-flight mouse coordinates cannot approve a tool'
+        assert visible('3 No'), 'in-flight mouse coordinates cannot approve a tool'
         send('2')
         until(lambda: visible('> approval-draft'), pump)
         assert "printf *" not in json.loads((state / 'config.json').read_text()).get('safe_commands', []), 'turn approval does not persist safe rules'
         send(b'\x15')
-        until(lambda: 'Running · ' in output() and visible('  LIVE_START'), pump)
+        until(lambda: 'Running ' in output() and visible('  LIVE_START'), pump)
         assert 'Awaiting permission' in output(), 'tool status distinguishes approval from execution'
         until(lambda: visible('  ROW6'), pump)
         assert not visible('  ROW1') and visible('  ROW3'), 'live Bash preview retains only the latest four rows'
-        until(lambda: 'Running · 1s' in output(), pump)
+        until(lambda: visible('Running 1s'), pump)
         assert 'TURN_DONE' not in output(), 'shell output streams before command completion'
         send('draft-π')
         until(lambda: visible('QUEUE_DONE'), pump); until(idle, pump)
@@ -362,7 +369,11 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         stop_started.clear()
         send('STOP_RUN\r'); until(stop_started.is_set, pump)
         stopped = output().count('[Stopped')
+        # The provider sends no more bytes for three seconds. Cancellation
+        # must not wait for another chunk or curl's idle progress callback.
+        cancelled_at = time.monotonic()
         send(b'\x03'); until(lambda: output().count('[Stopped') > stopped, pump)
+        assert time.monotonic() - cancelled_at < .6, 'slow partial-save acknowledgement'
         until(idle, pump)
         stopped_lines = terminal_lines(output())
         marker = max(i for i, line in enumerate(stopped_lines) if line == '[Stopped - partial response saved]')
@@ -371,7 +382,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         until(idle, pump)
         stop_started.clear()
         send('STOP_RUN\r'); until(stop_started.is_set, pump)
-        send('AFTER_QUEUED_STOP\r'); until(lambda: visible('1. AFTER_QUEUED_STOP'), pump)
+        send('AFTER_QUEUED_STOP\r'); until(lambda: visible('1 AFTER_QUEUED_STOP'), pump)
         send(b'\x03'); until(lambda: visible('DONE:AFTER_QUEUED_STOP'), pump); until(idle, pump)
         lines = terminal_lines(output())
         row = lines.index('> AFTER_QUEUED_STOP')
@@ -381,7 +392,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         # Queued and steered shortcuts use the same dispatcher as idle input.
         stop_started.clear(); send('STOP_RUN\r'); until(stop_started.is_set, pump)
         calls = len(requests); begin = len(transcript)
-        send('/cwd\r'); until(lambda: visible('1. /cwd'), pump)
+        send('/cwd\r'); until(lambda: visible('1 /cwd'), pump)
         send(b'\x13'); until(idle, pump)
         # Alternate-screen exit can precede completion of the local command.
         until(lambda: f'Directory {directory}' in '\n'.join(terminal_lines(output(), normal=True)), pump)
@@ -393,16 +404,16 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         send('/help\r')
         until(lambda: 'Commands:' in transcript[begin:].decode(errors='replace'), pump)
         assert 'Commands:' in transcript[begin:].decode(errors='replace')
-        assert '1. /help' not in transcript[begin:].decode(errors='replace'), 'live help is not queued as steering input'
+        assert '1 /help' not in transcript[begin:].decode(errors='replace'), 'live help is not queued as steering input'
         assert len(requests) == calls, 'live help executes locally without another LLM call'
         until(lambda: '[press any key to return]' in transcript[begin:].decode(errors='replace'), pump)
         send(' ')
         until(idle, pump, timeout=12)
         stop_started.clear(); send('STOP_RUN\r'); until(stop_started.is_set, pump)
         calls = len(requests); begin = len(transcript)
-        send('!printf QUEUED_SHELL\r'); until(lambda: visible('1. !printf'), pump)
+        send('!printf QUEUED_SHELL\r'); until(lambda: visible('1 !printf'), pump)
         send(b'\x13'); time.sleep(.3)
-        assert visible('1. !printf'), 'Ctrl+S never hands shell input to the model; it runs after the turn'
+        assert visible('1 !printf'), 'Ctrl+S never hands shell input to the model; it runs after the turn'
         until(idle, pump, timeout=12)
         until(lambda: 'QUEUED_SHELL' in terminal_lines(output(), normal=True), pump)
         assert 'QUEUED_SHELL' in transcript[begin:].decode(errors='replace')
@@ -410,7 +421,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         header_count = '\n'.join(terminal_lines(output(), normal=True)).count('ListFiles(')
         send('LIST_RUN\r'); until(lambda: visible('LIST_DONE'), pump); until(idle, pump)
         assert '\n'.join(terminal_lines(output(), normal=True)).count('ListFiles(') == header_count + 1, 'file listing header is printed once'
-        send('DECLINE_RUN\r'); until(lambda: visible('3. No'), pump)
+        send('DECLINE_RUN\r'); until(lambda: visible('3 No'), pump)
         send('3'); until(lambda: 'What should Nubols do instead?' in output(), pump); until(idle, pump)
         assert not (root / 'declined.txt').exists(), 'No does not execute the shell command'
         send('CANCEL_APPROVAL\r'); until(lambda: visible('3. No'), pump)
@@ -423,7 +434,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         send('QUEUE_VIEW\r'); until(queue_view_started.is_set, pump)
         queued_multiline = 'VIEW_1\n' + 'π' * 70 + '末'
         send('\x1b[200~' + queued_multiline + '\x1b[201~\rVIEW_2\rVIEW_3\rVIEW_4\r')
-        until(lambda: visible('4. VIEW_4'), pump)
+        until(lambda: visible('4 VIEW_4'), pump)
         assert any(queued_multiline in json.loads(f.read_text()) for f in (state / 'pending').glob('*.json')), 'preview retains the complete multiline message'
         pending_file = next(f for f in (state / 'pending').glob('*.json') if queued_multiline in json.loads(f.read_text()))
         original_queue = json.loads(pending_file.read_text())
@@ -455,10 +466,10 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         until(lambda: '↓ 3 more' in output(), pump)
         fcntl.ioctl(master, __import__('termios').TIOCSWINSZ, struct.pack('HHHH', 24, 100, 0, 0))
         os.kill(process.pid, signal.SIGWINCH)
-        until(lambda: visible('4. VIEW_4') and visible('> resize-draft'), pump)
+        until(lambda: visible('4 VIEW_4') and visible('> resize-draft'), pump)
         queue_view_finish.set()
         until(lambda: visible('VIEW_4_DONE'), pump); until(idle, pump)
-        assert not any('[Ctrl + S] to steer' in line or '1. VIEW_1' in line for line in terminal_lines(output())), 'completed queue rows are erased'
+        assert not any('[Ctrl + S] to steer' in line or '1 VIEW_1' in line for line in terminal_lines(output())), 'completed queue rows are erased'
         assert visible('> resize-draft'), 'queue resize and completion preserve the draft'
         send(b'\x15')
         fcntl.ioctl(master, __import__('termios').TIOCSWINSZ, struct.pack('HHHH', 12, 60, 0, 0))
@@ -470,7 +481,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         send('1'); until(crash_ready.is_set, pump)
         assert (root / 'crash.txt').read_text() == 'checkpoint survives'
         saved = [json.loads(f.read_text()) for f in (state / 'chats').glob('*.json')]
-        assert any(h[-1].get('role') == 'tool_result' for h in saved), 'completed edit is saved before the blocked provider request'
+        assert any([m for m in h if m.get('event') != 'status'][-1].get('role') == 'tool_result' for h in saved), 'completed edit is saved before the blocked provider request'
         send('RECOVERED_FOLLOWUP\r')
         until(lambda: any('RECOVERED_FOLLOWUP' in json.loads(f.read_text()) for f in (state / 'pending').glob('*.json')), pump)
         (state / 'chats' / 'another.json').write_text(json.dumps([{'role': 'user', 'content': 'UniqueTopicXY'}, {'role': 'assistant', 'content': 'Other resume summary'}]))
@@ -486,7 +497,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
         until(lambda: 'Where we left off' in output(), pump)
         until(lambda: visible('DONE:RECOVERED_FOLLOWUP'), pump)
         until(idle, pump)
-        send('/chats UniqueTopicXY\r'); until(lambda: 'Sessions - All chats' in output(), pump)
+        send('/chats UniqueTopicXY\r'); until(lambda: visible('Sessions All chats · Runtime Local'), pump)
         send('\r'); until(lambda: 'Other resume summary' in output(), pump)
         send('/exit\r'); until(lambda: process.poll() is not None, pump)
         assert process.returncode == 0

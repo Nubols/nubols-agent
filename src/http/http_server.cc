@@ -1,29 +1,21 @@
 #include "http/http_server.hpp"
-#include "agent/callbacks.hpp"
-#include "agent/context.hpp"
-#include "agent/runner.hpp"
-#include "auth/api_key_store.hpp"
+#include "agent/subagent.hpp"
 #include "auth/codex_auth.hpp"
-#include "auth/firecrawl_auth.hpp"
-#include "auth/opencode_auth.hpp"
 #include "config/config.hpp"
 #include "hooks/hooks_runner.hpp"
-#include "http/admission.hpp"
 #include "http/agent_request.hpp"
-#include "http/command_view.hpp"
 #include "http/configuration_routes.hpp"
 #include "http/message_view.hpp"
 #include "http/response.hpp"
+#include "http/route_groups.hpp"
 #include "http/session_json.hpp"
 #include "http/sse_encoder.hpp"
+#include "remote/antigravity_source.hpp"
 #include "remote/claude_cli_source.hpp"
-#include "remote/model_catalog.hpp"
 #include "remote/provider_discovery.hpp"
 #include "runtime/configuration/commands.hpp"
 #include "runtime/configuration/configuration.hpp"
-#include "runtime/execution/event_callbacks.hpp"
 #include "runtime/execution/hook_order.hpp"
-#include "runtime/execution/run_registry.hpp"
 #include "runtime/execution/run_service.hpp"
 #include "runtime/execution/run_status_bus.hpp"
 #include "runtime/execution/session_notices.hpp"
@@ -35,584 +27,122 @@
 #include "session/chat_registry.hpp"
 #include "session/chat_search.hpp"
 #include "session/chat_title.hpp"
-#include "session/session.hpp"
+#include "session/pending_input.hpp"
 #include "session/session_manager.hpp"
 #include "tools/changes.hpp"
-#include "tools/registry.hpp"
 #include "tools/terminals.hpp"
 #include "util/allocator.hpp"
+#include "util/json_io.hpp"
 
-#include <atomic>
-#include <cctype>
 #include <charconv>
-#include <condition_variable>
-#include <dirent.h>
-#include <fcntl.h>
-#include <filesystem>
 #include <future>
-#include <iostream>
-#include <mutex>
-#include <set>
-#include <sstream>
-#include <sys/stat.h>
-#include <thread>
-#include <unistd.h>
-
-namespace fs = std::filesystem;
-
-// HTTP turns are ordinary RunRegistry runs (source "http"); cancellation and
-// input go through the registry like every other run.
-static bool cancel_http_turn(const std::string& chat) {
-    bool cancelled = false;
-    for (const auto& run : RunRegistry::instance().snapshot())
-        if (run.chat_name == chat && run.source == "http")
-            cancelled = RunRegistry::instance().cancel(run.run_id) || cancelled;
-    return cancelled;
-}
-
-static bool cancel_registered_runs(const std::string& chat) {
-    bool changed = false;
-    for (const auto& run : RunRegistry::instance().snapshot()) {
-        if (run.chat_name != chat)
-            continue;
-
-        if (run.cancellable)
-            changed = RunRegistry::instance().cancel(run.run_id) || changed;
-        else if (run.status == "needs_input" || !run.input_prompt.empty() || !run.input_options.empty())
-            changed = RunRegistry::instance().respond_input(run.run_id, -1) || changed;
-    }
-    return changed;
-}
-
-static void start_http_title_task(const std::string& chat_name, const Session& session, const json& messages) {
-    if (session.meta.kind == "subagent" || load_session_meta(chat_name).kind == "subagent")
-        return;
-    Session snapshot = session;
-    TaskSupervisor::instance().start("title:" + chat_name, [chat_name, snapshot = std::move(snapshot), messages]() mutable {
-        TitleResult title = generate_chat_title(snapshot, messages, &g_stop);
-        if (title.status == "error" || title.name.empty())
-            return;
-
-        // The active turn owns chat_mutex for its full tool loop. Publish
-        // the title before waiting to persist it so the sidebar can update
-        // between tool calls and even when the user stops the response.
-        // A title the user gave the chat meanwhile (Rename) wins.
-        if (!load_session_meta(chat_name).display_name.empty())
-            return;
-        RunStatusBus::instance().publish({{"type", "chat_title"}, {"chat", chat_name}, {"display_name", title.name}});
-
-        ChatLock guard(chat_name, [] {
-            return g_stop.load();
-        });
-        if (!guard.owns_lock())
-            return;
-        if (!chat_exists(chat_name))
-            return;
-
-        const auto meta = update_session_meta(chat_name, [&](SessionMeta& current) {
-            if (current.display_name.empty())
-                current.display_name = title.name;
-        });
-        if (!meta)
-            return;
-        SessionManager::instance().set_meta(chat_name, *meta);
-        if (!title.request_identity.empty())
-            record_llm_request(chat_name, "title", title.status, title.usage.is_object() ? title.usage : json::object(), false,
-                               messages.size(), title.error, title.request_identity);
-    });
-}
-
-// Runtime channels retain events; the HTTP adapter encodes them with sse().
-
-// ── Per-IP event stream tracker ───────────────────────────────────────────────
-// Each /events connection has its own cursor. Heartbeats make disconnects
-// observable so the httplib worker can be released without closing another
-// client’s stream.
-
-static std::mutex g_streams_mtx;
-static std::unordered_map<std::string, std::shared_ptr<EventChannel>> g_active_streams;
-
-static void stream_register(const std::string& ip, std::shared_ptr<EventChannel> bus) {
-    std::lock_guard lock(g_streams_mtx);
-    auto it = g_active_streams.find(ip);
-    if (it != g_active_streams.end())
-        it->second->finish(); // unblocks old pop() → frees its thread
-    g_active_streams[ip] = std::move(bus);
-}
-
-static void stream_unregister(const std::string& ip, const std::shared_ptr<EventChannel>& bus) {
-    std::lock_guard lock(g_streams_mtx);
-    auto it = g_active_streams.find(ip);
-    if (it != g_active_streams.end() && it->second == bus)
-        g_active_streams.erase(it);
-}
-
-// ── Per-chat active turn pipe ─────────────────────────────────────────────────
-// Tracks the EventChannel for any in-flight POST /chat/:name turn so that
-// GET /chat/:name/stream can replay its event log to reconnecting clients.
-// Registration / unregistration happen inside chat_mutex so at most one
-// pipe per chat name is live at any time.
-
-static std::mutex g_chat_pipes_mtx;
-static std::unordered_map<std::string, std::shared_ptr<EventChannel>> g_chat_pipes;
-
-static void chat_pipe_register(const std::string& name, std::shared_ptr<EventChannel> pipe) {
-    std::lock_guard lock(g_chat_pipes_mtx);
-    g_chat_pipes[name] = std::move(pipe);
-}
-static void chat_pipe_unregister(const std::string& name, const std::shared_ptr<EventChannel>& pipe) {
-    std::lock_guard lock(g_chat_pipes_mtx);
-    auto it = g_chat_pipes.find(name);
-    if (it != g_chat_pipes.end() && it->second == pipe)
-        g_chat_pipes.erase(it);
-}
-static std::shared_ptr<EventChannel> chat_pipe_get(const std::string& name) {
-    std::lock_guard lock(g_chat_pipes_mtx);
-    auto it = g_chat_pipes.find(name);
-    return it != g_chat_pipes.end() ? it->second : nullptr;
-}
 
 // ── CORS ──────────────────────────────────────────────────────────────────────
 
+using nebula::http::cancel_chat_turn;
+using nebula::http::cancel_registered_runs;
 using nebula::http::set_cors;
+
+namespace {
+json pending_preview(const json& entry) {
+    if (entry.is_string())
+        return {{"kind", "message"}, {"text", entry}};
+    if (entry.is_object() && entry.contains("event") && entry.at("event").is_object()) {
+        const auto& event = entry.at("event");
+        const auto name = event.value("hook", "");
+        const auto content = event.value("content", "");
+        return {{"kind", "hook"}, {"text", "[hook] " + (name.empty() ? content.substr(0, content.find('\n')) : name)}};
+    }
+    if (entry.is_object() && entry.contains("text") && entry.at("text").is_string())
+        return {{"kind", "message"}, {"text", entry.at("text")}};
+    throw std::runtime_error("Invalid pending input");
+}
+
+void pending_input_route(const httplib::Request& req, httplib::Response& res) {
+    set_cors(res);
+    auto fail = [&](int code, const std::string& reason) {
+        res.status = code;
+        res.set_content(json{{"error", reason}}.dump(), "application/json");
+    };
+    std::string action, revision, message;
+    if (req.method == "POST") {
+        const auto body = json::parse(req.body, nullptr, false);
+        if (!body.is_object() || !body.contains("action") || !body.at("action").is_string() || !body.contains("revision") ||
+            !body.at("revision").is_string())
+            return fail(400, "action and revision required");
+        action = body.at("action");
+        revision = body.at("revision");
+        if (action == "append" && body.size() == 3 && body.contains("message") && body.at("message").is_string()) {
+            message = body.at("message");
+            // Do not allow a network writer to plant a future shell or slash command.
+            if (message.empty() || message.front() == '!' || message.front() == '/' || message.find('\0') != std::string::npos)
+                return fail(400, "expected plain message");
+        } else if ((action != "restore" && action != "take") || body.size() != 2)
+            return fail(400, "invalid pending action");
+    }
+    json items = json::array();
+    json result = json::object();
+    try {
+        const auto snapshot = pending_input_snapshot(req.matches[1], [&](PendingInputSnapshot& state) {
+            for (const auto& entry : state.entries)
+                items.push_back(pending_preview(entry));
+            if (action.empty())
+                return false;
+            if (state.revision != revision) {
+                fail(409, "pending_conflict");
+                return false;
+            }
+            if (action == "append") {
+                state.entries.push_back(message);
+                items.push_back(pending_preview(message));
+                return true;
+            }
+            // Ctrl+Y restores the newest user message, skipping hooks. FIFO
+            // consumption must never skip or remove a runtime event.
+            size_t end = items.size();
+            if (action == "restore")
+                while (end && items[end - 1].at("kind") == "hook")
+                    --end;
+            const size_t index = action == "take" || !end ? 0 : end - 1;
+            if (!end || items[index].at("kind") == "hook") {
+                fail(409, "no_pending_message");
+                return false;
+            }
+            result["message"] = items[index].at("text");
+            state.entries.erase(index);
+            items.erase(index);
+            return true;
+        });
+        if (!snapshot)
+            return fail(404, "chat_not_found");
+        if (res.status == 409)
+            return;
+        result["items"] = std::move(items);
+        result["revision"] = snapshot->revision;
+        res.set_content(result.dump(), "application/json");
+    } catch (const std::exception&) {
+        fail(500, "pending_storage_error");
+    }
+}
+} // namespace
 
 // ── setup_http_api ────────────────────────────────────────────────────────────
 
-static std::mutex attachment_mutex;
-// Walk directory descriptors rather than following symlinks or trusting a client path.
-static int attachment_folder(const std::string& cwd, fs::path& folder, bool create) {
-    const auto root = fs::absolute(nebula_workspace_root()).lexically_normal();
-    const auto project = (cwd.empty() ? root : (root / fs::path(cwd))).lexically_normal();
-    const auto relative = project.lexically_relative(root);
-    if (relative.empty() || relative.is_absolute())
-        return -1;
-    for (const auto& part : relative)
-        if (part == "..")
-            return -1;
-    int dir = open(root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-    for (const auto& part : relative) {
-        if (dir < 0)
-            return -1;
-        if (part == "." || part.empty())
-            continue;
-        int next = openat(dir, part.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-        close(dir);
-        dir = next;
-    }
-    if (dir < 0)
-        return -1;
-    if (create)
-        mkdirat(dir, "attachments", 0700);
-    int next = openat(dir, "attachments", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-    close(dir);
-    folder = project / "attachments";
-    return next;
-}
-
-static bool valid_workspace_text(const std::string& text);
-
-static bool workspace_relative_path(const std::string& input, fs::path& relative) {
-    if (input.empty() || input == ".") {
-        relative.clear();
-        return true;
-    }
-    if (input.front() == '/' || input.find('\\') != std::string::npos || input.find('\0') != std::string::npos ||
-        !valid_workspace_text(input))
-        return false;
-    const fs::path requested(input);
-    if (requested.is_absolute())
-        return false;
-    relative.clear();
-    for (const auto& part : requested) {
-        if (part == "..")
-            return false;
-        if (part == "." || part.empty())
-            continue;
-        relative /= part;
-    }
-    return true;
-}
-
-static int open_workspace_directory(const fs::path& relative) {
-    const fs::path root = fs::absolute(nebula_workspace_root()).lexically_normal();
-    int directory = open(root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    for (const auto& part : relative) {
-        if (directory < 0)
-            return -1;
-        const int next = openat(directory, part.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-        close(directory);
-        directory = next;
-    }
-    return directory;
-}
-
-static bool valid_workspace_text(const std::string& text) {
-    for (std::size_t i = 0; i < text.size();) {
-        const unsigned char lead = static_cast<unsigned char>(text[i]);
-        std::size_t count = 0;
-        unsigned int codepoint = 0;
-        if (lead <= 0x7f) {
-            count = 1;
-            codepoint = lead;
-        } else if (lead >= 0xc2 && lead <= 0xdf) {
-            count = 2;
-            codepoint = lead & 0x1f;
-        } else if (lead >= 0xe0 && lead <= 0xef) {
-            count = 3;
-            codepoint = lead & 0x0f;
-        } else if (lead >= 0xf0 && lead <= 0xf4) {
-            count = 4;
-            codepoint = lead & 0x07;
-        } else
-            return false;
-        if (i + count > text.size())
-            return false;
-        for (std::size_t j = 1; j < count; ++j) {
-            const unsigned char next = static_cast<unsigned char>(text[i + j]);
-            if ((next & 0xc0) != 0x80)
-                return false;
-            codepoint = (codepoint << 6) | (next & 0x3f);
-        }
-        if ((count == 2 && codepoint < 0x80) || (count == 3 && codepoint < 0x800) || (count == 4 && codepoint < 0x10000) ||
-            codepoint > 0x10ffff || (codepoint >= 0xd800 && codepoint <= 0xdfff))
-            return false;
-        i += count;
-    }
-    return true;
-}
-
 void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     install_http_security(svr, security);
-    nebula::http::install_admission(svr);
+    // Start with 4 idle worker threads and scale dynamically up to the pool
+    // maximum under concurrency, shrinking back after 3s idle.
+    nebula::http::install_admission(svr, 4);
     const size_t http_maximum = CPPHTTPLIB_THREAD_POOL_MAX_COUNT;
     const size_t stream_capacity = http_maximum > 4 ? http_maximum - 4 : 1;
     auto stream_slots = std::make_shared<nebula::http::StreamSlots>(stream_capacity);
     svr.set_payload_max_length(10 * 1024 * 1024);
-    svr.Post("/files/upload", [](const httplib::Request& req, httplib::Response& res) {
-        set_cors(res);
-        std::lock_guard<std::mutex> lock(attachment_mutex);
-        auto fail = [&](int status, const char* message) {
-            res.status = status;
-            res.set_content(json{{"error", message}}.dump(), "application/json");
-        };
-        const auto name = req.get_param_value("name");
-        if (name.empty() || name.size() > 180 || name == "." || name == ".." || name.find_first_of("/\\") != std::string::npos ||
-            std::any_of(name.begin(), name.end(), [](unsigned char c) {
-                return c < 32 || c == 127;
-            })) {
-            fail(400, "Invalid filename");
-            return;
-        }
-        if (req.body.empty() || req.body.size() > 10 * 1024 * 1024) {
-            fail(413, "Files must be between 1 byte and 10 MiB");
-            return;
-        }
-        fs::path folder;
-        int dir = attachment_folder(req.get_param_value("cwd"), folder, true);
-        if (dir < 0) {
-            fail(409, "Unsafe attachment directory");
-            return;
-        }
-        size_t used = 0;
-        DIR* listing = fdopendir(dup(dir));
-        if (!listing) {
-            close(dir);
-            fail(500, "Cannot inspect attachment storage");
-            return;
-        }
-        while (auto* entry = readdir(listing)) {
-            struct stat st {};
-            if (fstatat(dir, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(st.st_mode))
-                used += st.st_size;
-        }
-        closedir(listing);
-        if (used + req.body.size() > 25 * 1024 * 1024) {
-            close(dir);
-            fail(413, "Attachment folder storage limit is 25 MiB; remove old attachments first");
-            return;
-        }
-        const auto stored = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + name;
-        int file = openat(dir, stored.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
-        if (file < 0) {
-            close(dir);
-            fail(500, "Cannot create attachment");
-            return;
-        }
-        size_t written = 0;
-        while (written < req.body.size()) {
-            auto n = write(file, req.body.data() + written, req.body.size() - written);
-            if (n <= 0)
-                break;
-            written += n;
-        }
-        const bool ok = written == req.body.size() && fsync(file) == 0;
-        close(file);
-        if (!ok)
-            unlinkat(dir, stored.c_str(), 0);
-        close(dir);
-        if (!ok) {
-            fail(507, "Cannot store attachment");
-            return;
-        }
-        res.set_content(json{{"path", (folder / stored).string()}, {"size", written}}.dump(), "application/json");
-    });
-    svr.Delete("/files/attachment", [](const httplib::Request& req, httplib::Response& res) {
-        set_cors(res);
-        std::lock_guard<std::mutex> lock(attachment_mutex);
-        const fs::path path(req.get_param_value("path"));
-        const auto name = path.filename().string();
-        const auto dash = name.find('-');
-        if (!path.is_absolute() || path != path.lexically_normal() || path.parent_path().filename() != "attachments" ||
-            dash == std::string::npos || dash == 0 || !std::all_of(name.begin(), name.begin() + dash, [](unsigned char c) {
-                return std::isdigit(c);
-            })) {
-            res.status = 400;
-            res.set_content("Invalid attachment path", "text/plain");
-            return;
-        }
-        fs::path folder;
-        int dir = attachment_folder(path.parent_path().parent_path().string(), folder, false);
-        if (dir < 0) {
-            res.status = 409;
-            res.set_content("Unsafe attachment directory", "text/plain");
-            return;
-        }
-        struct stat st {};
-        const int found = fstatat(dir, name.c_str(), &st, AT_SYMLINK_NOFOLLOW);
-        if (found != 0 || !S_ISREG(st.st_mode)) {
-            close(dir);
-            res.status = 404;
-            res.set_content("Attachment not found", "text/plain");
-            return;
-        }
-        const int removed = unlinkat(dir, name.c_str(), 0);
-        close(dir);
-        res.status = removed == 0 ? 204 : 500;
-    });
+    nebula::http::setup_workspace_routes(svr);
+    nebula::http::setup_auth_routes(svr);
+    nebula::http::setup_chat_turn_routes(svr, stream_slots);
 
-    svr.Get("/workspace/files", [](const httplib::Request& req, httplib::Response& res) {
-        set_cors(res);
-        fs::path relative;
-        if (!workspace_relative_path(req.get_param_value("path"), relative)) {
-            res.status = 400;
-            res.set_content(json{{"error", "Invalid workspace path"}}.dump(), "application/json");
-            return;
-        }
-        const int directory = open_workspace_directory(relative);
-        if (directory < 0) {
-            res.status = 404;
-            res.set_content(json{{"error", "Workspace directory not found"}}.dump(), "application/json");
-            return;
-        }
-        DIR* listing = fdopendir(dup(directory));
-        if (!listing) {
-            close(directory);
-            res.status = 500;
-            res.set_content(json{{"error", "Cannot inspect workspace directory"}}.dump(), "application/json");
-            return;
-        }
-        json entries = json::array();
-        bool truncated = false;
-        while (auto* entry = readdir(listing)) {
-            const std::string name = entry->d_name;
-            if (name == "." || name == ".." || !valid_workspace_text(name))
-                continue;
-            struct stat info {};
-            if (fstatat(directory, name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0)
-                continue;
-            const bool is_directory = S_ISDIR(info.st_mode);
-            if (!is_directory && !S_ISREG(info.st_mode))
-                continue;
-            if (entries.size() >= 2000) {
-                truncated = true;
-                break;
-            }
-            const fs::path child = relative / name;
-            entries.push_back({{"name", name},
-                               {"path", child.empty() ? "." : child.generic_string()},
-                               {"type", is_directory ? "directory" : "file"},
-                               {"size", is_directory ? 0 : static_cast<std::uint64_t>(std::max<off_t>(0, info.st_size))}});
-        }
-        closedir(listing);
-        close(directory);
-        std::sort(entries.begin(), entries.end(), [](const json& a, const json& b) {
-            const bool a_directory = a.value("type", "") == "directory";
-            const bool b_directory = b.value("type", "") == "directory";
-            if (a_directory != b_directory)
-                return a_directory;
-            return a.value("name", "") < b.value("name", "");
-        });
-        res.set_content(json{{"path", relative.empty() ? "." : relative.generic_string()},
-                             {"entries", std::move(entries)},
-                             {"truncated", truncated}}
-                            .dump(),
-                        "application/json");
-    });
-
-    svr.Get("/workspace/file", [](const httplib::Request& req, httplib::Response& res) {
-        set_cors(res);
-        fs::path relative;
-        const std::string requested = req.get_param_value("path");
-        if (requested.empty() || !workspace_relative_path(requested, relative) || relative.empty()) {
-            res.status = 400;
-            res.set_content(json{{"error", "Invalid workspace file path"}}.dump(), "application/json");
-            return;
-        }
-        const std::string filename = relative.filename().string();
-        const fs::path parent = relative.parent_path();
-        const int directory = open_workspace_directory(parent);
-        if (directory < 0) {
-            res.status = 404;
-            res.set_content(json{{"error", "Workspace file not found"}}.dump(), "application/json");
-            return;
-        }
-        const int file = openat(directory, filename.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-        close(directory);
-        if (file < 0) {
-            res.status = 404;
-            res.set_content(json{{"error", "Workspace file not found"}}.dump(), "application/json");
-            return;
-        }
-        struct stat info {};
-        if (fstat(file, &info) != 0 || !S_ISREG(info.st_mode)) {
-            close(file);
-            res.status = 400;
-            res.set_content(json{{"error", "Path is not a regular file"}}.dump(), "application/json");
-            return;
-        }
-        constexpr std::size_t max_preview_bytes = 2 * 1024 * 1024;
-        const std::size_t size = static_cast<std::size_t>(std::max<off_t>(0, info.st_size));
-        if (size > max_preview_bytes) {
-            close(file);
-            res.status = 413;
-            res.set_content(json{{"error", "File is larger than the 2 MiB preview limit"}, {"too_large", true}, {"size", size}}.dump(),
-                            "application/json");
-            return;
-        }
-        std::string content(size, '\0');
-        std::size_t read_bytes = 0;
-        while (read_bytes < size) {
-            const ssize_t count = read(file, content.data() + read_bytes, size - read_bytes);
-            if (count <= 0)
-                break;
-            read_bytes += static_cast<std::size_t>(count);
-        }
-        close(file);
-        if (read_bytes != size) {
-            res.status = 500;
-            res.set_content(json{{"error", "Cannot read workspace file"}}.dump(), "application/json");
-            return;
-        }
-        const bool binary = content.find('\0') != std::string::npos || !valid_workspace_text(content);
-        res.set_content(
-            json{{"path", relative.generic_string()}, {"content", binary ? "" : content}, {"size", size}, {"binary", binary}}.dump(),
-            "application/json");
-    });
-
-    svr.Put("/workspace/file", [](const httplib::Request& req, httplib::Response& res) {
-        set_cors(res);
-        const json body = json::parse(req.body, nullptr, false);
-        fs::path relative;
-        if (!body.is_object() || !body.contains("path") || !body["path"].is_string() || !body.contains("content") ||
-            !body["content"].is_string() || !body.contains("expected_content") || !body["expected_content"].is_string() ||
-            !workspace_relative_path(body["path"].get<std::string>(), relative) || relative.empty()) {
-            res.status = 400;
-            res.set_content(json{{"error", "path, content and expected_content are required"}}.dump(), "application/json");
-            return;
-        }
-        const std::string content = body["content"].get<std::string>();
-        const std::string expected = body["expected_content"].get<std::string>();
-        constexpr std::size_t limit = 2 * 1024 * 1024;
-        if (content.size() > limit || expected.size() > limit) {
-            res.status = 413;
-            res.set_content(R"({"error":"File exceeds the 2 MiB editing limit"})", "application/json");
-            return;
-        }
-        if (!valid_workspace_text(content) || content.find('\0') != std::string::npos || !valid_workspace_text(expected) ||
-            expected.find('\0') != std::string::npos) {
-            res.status = 400;
-            res.set_content(R"({"error":"Only UTF-8 text files can be edited"})", "application/json");
-            return;
-        }
-        const int directory = open_workspace_directory(relative.parent_path());
-        const std::string name = relative.filename().string();
-        const int file = directory < 0 ? -1 : openat(directory, name.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-        struct stat info {};
-        if (file < 0 || fstat(file, &info) != 0 || !S_ISREG(info.st_mode)) {
-            if (file >= 0)
-                close(file);
-            if (directory >= 0)
-                close(directory);
-            res.status = 404;
-            res.set_content(R"({"error":"Workspace file not found"})", "application/json");
-            return;
-        }
-        if (info.st_size < 0 || static_cast<std::uint64_t>(info.st_size) > limit) {
-            close(file);
-            close(directory);
-            res.status = 413;
-            res.set_content(R"({"error":"File exceeds the 2 MiB editing limit"})", "application/json");
-            return;
-        }
-        std::string current(static_cast<std::size_t>(info.st_size), '\0');
-        std::size_t offset = 0;
-        while (offset < current.size()) {
-            const ssize_t count = read(file, current.data() + offset, current.size() - offset);
-            if (count <= 0)
-                break;
-            offset += static_cast<std::size_t>(count);
-        }
-        close(file);
-        if (offset != current.size()) {
-            close(directory);
-            res.status = 500;
-            res.set_content(R"({"error":"Cannot read workspace file"})", "application/json");
-            return;
-        }
-        if (current != expected) {
-            close(directory);
-            res.status = 409;
-            res.set_content(R"({"error":"File changed on disk; reload before saving"})", "application/json");
-            return;
-        }
-        static std::atomic<unsigned long> write_sequence{0};
-        const std::string temporary = ".nubols-write-" + std::to_string(getpid()) + "-" + std::to_string(++write_sequence);
-        const int output = openat(directory, temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-        if (output < 0) {
-            close(directory);
-            res.status = 500;
-            res.set_content(R"({"error":"Cannot create temporary workspace file"})", "application/json");
-            return;
-        }
-        offset = 0;
-        while (offset < content.size()) {
-            const ssize_t count = write(output, content.data() + offset, content.size() - offset);
-            if (count <= 0)
-                break;
-            offset += static_cast<std::size_t>(count);
-        }
-        const bool written = offset == content.size() && fchmod(output, info.st_mode & 0777) == 0 && fsync(output) == 0;
-        close(output);
-        struct stat latest {};
-        const bool unchanged = fstatat(directory, name.c_str(), &latest, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(latest.st_mode) &&
-                               latest.st_dev == info.st_dev && latest.st_ino == info.st_ino && latest.st_size == info.st_size &&
-                               latest.st_mtim.tv_sec == info.st_mtim.tv_sec && latest.st_mtim.tv_nsec == info.st_mtim.tv_nsec &&
-                               latest.st_ctim.tv_sec == info.st_ctim.tv_sec && latest.st_ctim.tv_nsec == info.st_ctim.tv_nsec;
-        const bool saved = written && unchanged && renameat(directory, temporary.c_str(), directory, name.c_str()) == 0;
-        if (!saved)
-            unlinkat(directory, temporary.c_str(), 0);
-        close(directory);
-        if (!saved) {
-            res.status = unchanged ? 500 : 409;
-            res.set_content(unchanged ? R"({"error":"Cannot save workspace file"})"
-                                      : R"({"error":"File changed on disk; reload before saving"})",
-                            "application/json");
-            return;
-        }
-        res.set_content(
-            json{{"path", relative.generic_string()}, {"content", content}, {"size", content.size()}, {"binary", false}}.dump(),
-            "application/json");
-    });
+    nebula::http::setup_terminal_routes(svr, stream_slots);
+    nebula::http::setup_frontend_routes(svr, stream_slots);
 
     // ── Health check ──────────────────────────────────────────────────────────
     svr.Get("/", [](const httplib::Request&, httplib::Response& res) {
@@ -639,7 +169,10 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     });
     svr.Get("/runtime/capabilities", [](const httplib::Request&, httplib::Response& res) {
         set_cors(res);
-        res.set_content(nebula::runtime::capabilities_json().dump(), "application/json");
+        json capabilities = nebula::runtime::capabilities_json();
+        // The folder new chats start in, for hosts that pass no metadata.
+        capabilities["workspace_root"] = nebula_workspace_root();
+        res.set_content(capabilities.dump(), "application/json");
     });
     svr.Get("/diagnostics/resources", [](const httplib::Request&, httplib::Response& res) {
         set_cors(res);
@@ -652,168 +185,6 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         resources["completed_replay_byte_limit"] = EventChannel::completed_byte_limit;
         resources["completed_replay_event_limit"] = EventChannel::completed_event_limit;
         res.set_content(resources.dump(), "application/json");
-    });
-
-    // The local runtime listens for the browser callback and keeps credentials here.
-    svr.Get("/auth/chatgpt", [](const httplib::Request&, httplib::Response& res) {
-        set_cors(res);
-        res.set_header("Cache-Control", "no-store");
-        res.set_content(json{{"authenticated", chatgpt_has_credentials()}}.dump(), "application/json");
-    });
-    svr.Post("/auth/chatgpt", [](const httplib::Request&, httplib::Response& res) {
-        set_cors(res);
-        res.set_header("Cache-Control", "no-store");
-        const auto flow = chatgpt_browser_login_start();
-        if (flow.authorization_url.empty()) {
-            res.status = 409;
-            res.set_content(json{{"error", flow.message}}.dump(), "application/json");
-            return;
-        }
-        res.set_content(
-            json{{"flow_id", flow.flow_id}, {"authorization_url", flow.authorization_url}, {"callback_supported", true}}.dump(),
-            "application/json");
-    });
-    svr.Post(R"(/auth/chatgpt/([^/]+)/callback)", [](const httplib::Request& req, httplib::Response& res) {
-        set_cors(res);
-        res.set_header("Cache-Control", "no-store");
-        const auto body = json::parse(req.body, nullptr, false);
-        if (!body.is_object() || !body.contains("callback_url") || !body["callback_url"].is_string()) {
-            res.status = 400;
-            res.set_content(R"({"error":"A callback URL is required"})", "application/json");
-            return;
-        }
-        const auto result = chatgpt_browser_login_callback(req.matches[1], body["callback_url"].get<std::string>());
-        res.status = result.ok ? 202 : 400;
-        res.set_content(json{{result.ok ? "message" : "error", result.message}}.dump(), "application/json");
-    });
-    svr.Delete("/auth/chatgpt", [](const httplib::Request&, httplib::Response& res) {
-        set_cors(res);
-        if (!chatgpt_sign_out()) {
-            res.status = 500;
-            res.set_content(R"({"error":"Could not remove the stored ChatGPT sign-in"})", "application/json");
-            return;
-        }
-        res.status = 204;
-    });
-    svr.Get(R"(/auth/chatgpt/([^/]+))", [](const httplib::Request& req, httplib::Response& res) {
-        set_cors(res);
-        res.set_header("Cache-Control", "no-store");
-        const auto status = chatgpt_browser_login_status(req.matches[1]);
-        res.set_content(json{{"status", status.status}, {"message", status.message}}.dump(), "application/json");
-    });
-    svr.Delete(R"(/auth/chatgpt/([^/]+))", [](const httplib::Request& req, httplib::Response& res) {
-        set_cors(res);
-        chatgpt_browser_login_cancel(req.matches[1]);
-        res.status = 204;
-    });
-
-    svr.Get("/auth/claude", [](const httplib::Request& req, httplib::Response& res) {
-        set_cors(res);
-        if (req.has_param("refresh") && req.get_param_value("refresh") == "1")
-            claude_cli_forget_status();
-        res.set_header("Cache-Control", "no-store");
-        res.set_content(claude_cli_status().dump(), "application/json");
-    });
-
-    // The OpenCode Go key is persisted by the runtime beneath NUBOLS_DIR/oauth.
-    svr.Get("/auth/opencode", [](const httplib::Request&, httplib::Response& res) {
-        set_cors(res);
-        res.set_content(json{{"authenticated", opencode_has_credentials()}}.dump(), "application/json");
-    });
-    svr.Post("/auth/opencode", [](const httplib::Request& req, httplib::Response& res) {
-        set_cors(res);
-        json body;
-        try {
-            body = json::parse(req.body);
-        } catch (...) {
-            res.status = 400;
-            res.set_content("bad json", "text/plain");
-            return;
-        }
-        const std::string api_key = body.value("api_key", "");
-        if (api_key.empty()) {
-            res.status = 400;
-            res.set_content("api_key is required", "text/plain");
-            return;
-        }
-        if (!opencode_save_api_key(api_key)) {
-            res.status = 500;
-            res.set_content(json{{"error", "could not save the OpenCode Go API key"}}.dump(), "application/json");
-            return;
-        }
-        res.set_content(json{{"authenticated", true}}.dump(), "application/json");
-    });
-    svr.Delete("/auth/opencode", [](const httplib::Request&, httplib::Response& res) {
-        set_cors(res);
-        opencode_clear_credentials();
-        res.status = 204;
-    });
-
-    // The Firecrawl key for web tools is persisted like the OpenCode Go key.
-    svr.Get("/auth/firecrawl", [](const httplib::Request&, httplib::Response& res) {
-        set_cors(res);
-        res.set_content(json{{"authenticated", !firecrawl_api_key().empty()}, {"stored", !firecrawl_stored_api_key().empty()}}.dump(),
-                        "application/json");
-    });
-    svr.Post("/auth/firecrawl", [](const httplib::Request& req, httplib::Response& res) {
-        set_cors(res);
-        const json body = json::parse(req.body, nullptr, false);
-        const std::string api_key = body.is_object() ? body.value("api_key", "") : "";
-        if (api_key.empty()) {
-            res.status = 400;
-            res.set_content("api_key is required", "text/plain");
-            return;
-        }
-        if (!firecrawl_save_api_key(api_key)) {
-            res.status = 500;
-            res.set_content(json{{"error", "could not save the Firecrawl API key"}}.dump(), "application/json");
-            return;
-        }
-        res.set_content(json{{"authenticated", true}, {"stored", true}}.dump(), "application/json");
-    });
-    svr.Delete("/auth/firecrawl", [](const httplib::Request&, httplib::Response& res) {
-        set_cors(res);
-        firecrawl_clear_credentials();
-        res.status = 204;
-    });
-
-    // OpenRouter keys use the shared store; Ollama has no sign-in, only reachability.
-    svr.Get("/auth/openrouter", [](const httplib::Request&, httplib::Response& res) {
-        set_cors(res);
-        res.set_content(
-            json{{"authenticated", !config_get_api_key("openrouter").empty()}, {"stored", !stored_api_key("openrouter").empty()}}
-                .dump(),
-            "application/json");
-    });
-    svr.Post("/auth/openrouter", [](const httplib::Request& req, httplib::Response& res) {
-        set_cors(res);
-        const json body = json::parse(req.body, nullptr, false);
-        const std::string api_key = body.is_object() ? body.value("api_key", "") : "";
-        if (api_key.empty()) {
-            res.status = 400;
-            res.set_content("api_key is required", "text/plain");
-            return;
-        }
-        if (!save_api_key("openrouter", api_key)) {
-            res.status = 500;
-            res.set_content(json{{"error", "could not save the OpenRouter API key"}}.dump(), "application/json");
-            return;
-        }
-        res.set_content(json{{"authenticated", true}, {"stored", true}}.dump(), "application/json");
-    });
-    svr.Delete("/auth/openrouter", [](const httplib::Request&, httplib::Response& res) {
-        set_cors(res);
-        clear_api_key("openrouter");
-        res.status = 204;
-    });
-    svr.Get("/auth/ollama", [](const httplib::Request&, httplib::Response& res) {
-        set_cors(res);
-        std::string problem;
-        const auto models = discover_provider_models("ollama", &problem);
-        json out = {{"available", !models.empty()}, {"base_url", ollama_base_url()}, {"models", models.size()}};
-        if (!problem.empty())
-            out["error"] = problem;
-        res.set_content(out.dump(), "application/json");
     });
 
     // ── List sessions ─────────────────────────────────────────────────────────
@@ -879,11 +250,13 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     });
 
     // POST /chat/:name/cancel
-    // Gracefully stops the current turn after its provider response drains.
+    // Gracefully stops the chat's current turn after its provider response
+    // drains, whatever started it (a send, a queued message, a hook, a notice).
+    // The queue stays: the next queued item runs after it.
     svr.Post(R"(/chat/([^/]+)/cancel)", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
         std::string chat_name = req.matches[1];
-        if (!cancel_http_turn(chat_name)) {
+        if (!cancel_chat_turn(chat_name)) {
             res.status = 404;
             res.set_content(R"({"ok":false,"error":"no active turn"})", "application/json");
             return;
@@ -891,6 +264,10 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         res.status = 202;
         res.set_content(R"({"ok":true,"status":"cancelling"})", "application/json");
     });
+
+    // A composer's pending input is durable but never schedules a turn.
+    svr.Get(R"(/chat/([^/]+)/pending)", pending_input_route);
+    svr.Post(R"(/chat/([^/]+)/pending)", pending_input_route);
 
     // The chat's queue: the user's messages sent while it was busy and hooks
     // waiting for it, in the order they will run. Changes also stream on
@@ -937,6 +314,69 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         }
         res.status = 202;
         res.set_content(R"({"ok":true})", "application/json");
+    });
+
+    // The user's own subagent: a child chat with the parent's recent context.
+    svr.Post(R"(/chat/([^/]+)/subagents)", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        auto fail = [&](int code, const std::string& error) {
+            res.status = code;
+            res.set_content(json{{"error", error}}.dump(), "application/json");
+        };
+        const std::string parent = req.matches[1];
+        const auto body = json::parse(req.body, nullptr, false);
+        if (!body.is_object() || !body.contains("task") || !body["task"].is_string() || body["task"].get<std::string>().empty() ||
+            (body.contains("agent") && !body["agent"].is_string()) || (body.contains("start") && !body["start"].is_boolean()))
+            return fail(400, "task must be a nonempty string");
+        if (!chat_exists(parent))
+            return fail(404, "chat not found");
+        try {
+            const auto created = create_user_subagent(parent, body["task"], body.value("agent", ""));
+            if (!created.error.empty())
+                return fail(400, created.error);
+            if (body.value("start", true))
+                RunService::start_subagent(created.chat);
+            res.status = 201;
+            res.set_content(json{{"chat", created.chat}, {"parent", parent}, {"agent", created.agent}}.dump(), "application/json");
+        } catch (const std::exception& error) {
+            fail(500, error.what());
+        }
+    });
+
+    // Writes a subagent's report into its parent chat. Waits for the model;
+    // cancel it like any other run of this chat.
+    svr.Post(R"(/chat/([^/]+)/report)", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        auto fail = [&](int code, const std::string& error) {
+            res.status = code;
+            res.set_content(json{{"error", error}}.dump(), "application/json");
+        };
+        const std::string child = req.matches[1];
+        const auto body = req.body.empty() ? json::object() : json::parse(req.body, nullptr, false);
+        if (!body.is_object() || (body.contains("note") && !body["note"].is_string()))
+            return fail(400, "note must be a string");
+        if (!chat_exists(child))
+            return fail(404, "chat not found");
+        const auto parent = load_session_meta(child).parent_chat;
+        for (const auto& run : RunRegistry::instance().snapshot())
+            if (run.chat_name == child)
+                return fail(409, "the subagent is still running");
+        ChatLock guard(child, [] {
+            return g_stop.load();
+        });
+        if (!guard.owns_lock())
+            return fail(503, "the runtime is stopping");
+        try {
+            SessionManager::instance().get_or_create(child);
+            const auto report = RunService::report_to_parent(child, body.value("note", ""), load_chat(child));
+            if (report.outcome.error_code == "not_a_subagent")
+                return fail(400, report.outcome.error);
+            if (!report.outcome.completed() || report.text.empty())
+                return fail(502, "Could not create subagent report.");
+            res.set_content(json{{"chat", child}, {"parent", parent}, {"report", report.text}}.dump(), "application/json");
+        } catch (const std::exception& error) {
+            fail(500, error.what());
+        }
     });
 
     // Workspace change history is backed by Nubols' private shadow Git
@@ -1027,11 +467,37 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         res.set_content(json{{"ok", true}, {"paused", paused}}.dump(), "application/json");
     });
 
+    // A client owns its selection. Creating a draft does not switch the
+    // runtime's active chat or write a transcript.
+    svr.Post("/chats/transient", [](const httplib::Request&, httplib::Response& res) {
+        set_cors(res);
+        const auto key = new_transient_chat_id();
+        SessionManager::instance().get_or_create(key);
+        res.status = 201;
+        res.set_content(json{{"chat", key}, {"transient", true}, {"history_revision", "transient"}}.dump(), "application/json");
+    });
+
+    svr.Delete(R"(/chat/([^/]+)/transient)", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        const std::string key = req.matches[1];
+        if (!is_transient_chat(key)) {
+            res.status = 400;
+            return;
+        }
+        ChatLock guard(key);
+        auto& sessions = SessionManager::instance();
+        if (!sessions.get(key)) {
+            res.status = 404;
+            return;
+        }
+        res.status = sessions.release_unused_transient(key) ? 204 : 409;
+    });
+
     // PUT /chat/:name/title  Body: {"title": "..."}
     // The user's title for the chat. Its key (and URL) stays the same.
     svr.Put(R"(/chat/([^/]+)/title)", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
-        const std::string chat_name = req.matches[1];
+        std::string chat_name = req.matches[1];
         const json body = json::parse(req.body, nullptr, false);
         if (!body.is_object() || !body.contains("title") || !body["title"].is_string()) {
             res.status = 400;
@@ -1044,6 +510,40 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
             res.set_content("the title is empty", "text/plain");
             return;
         }
+        if (body.contains("publish_transient") && !body["publish_transient"].is_boolean()) {
+            res.status = 400;
+            return;
+        }
+        const bool publish = body.value("publish_transient", false);
+        if (publish) {
+            if (!is_transient_chat(chat_name)) {
+                res.status = 400;
+                return;
+            }
+            ChatLock guard(chat_name, [&] {
+                return g_stop.load() || req.is_connection_closed();
+            });
+            if (!guard.owns_lock()) {
+                res.status = 503;
+                return;
+            }
+            if (!SessionManager::instance().get(chat_name)) {
+                res.status = 404;
+                return;
+            }
+            // Two chats may share a title, but not a key.
+            const std::string base = sanitize_chat_title(title);
+            std::string key = base;
+            for (int i = 2; key.empty() || chat_namespace_exists(key); ++i)
+                key = (base.empty() ? std::string("chat") : base) + "_" + std::to_string(i);
+            try {
+                nebula::runtime::publish_transient_session(chat_name, key, load_chat(chat_name));
+            } catch (const ChatHistoryConflict&) {
+                res.status = 409;
+                return;
+            }
+            chat_name = key;
+        }
         const auto meta = update_session_meta(chat_name, [&](SessionMeta& current) {
             current.display_name = title;
         });
@@ -1054,7 +554,10 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         }
         SessionManager::instance().set_meta(chat_name, *meta);
         RunStatusBus::instance().publish({{"type", "chat_title"}, {"chat", chat_name}, {"display_name", title}});
-        res.set_content(json{{"ok", true}, {"display_name", title}}.dump(), "application/json");
+        json result = {{"ok", true}, {"display_name", title}};
+        if (publish)
+            result["chat"] = chat_name;
+        res.set_content(result.dump(), "application/json");
     });
 
     // PUT /chat/:name/pin  Body: {"pinned": true|false}
@@ -1133,10 +636,10 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
             res.set_content(json{{"ok", false}, {"error", change.error}}.dump(), "application/json");
             return;
         }
-        if (change.previous != change.resolved) {
+        if (!is_transient_chat(chat_name) && change.previous != change.resolved) {
             update_chat(chat_name, [&](json& messages) {
                 if (!messages.empty())
-                    messages.push_back(passive_session_cwd_event(change.previous, change.resolved));
+                    append_session_cwd_event(messages, change.previous, change.resolved);
             });
         }
         json state = session_state_json(chat_name);
@@ -1249,12 +752,18 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
             auto found = claude_cli_models(status);
             return std::make_pair(std::move(status), std::move(found));
         });
+        auto antigravity_future = std::async(std::launch::async, [] {
+            auto status = antigravity_status();
+            auto found = antigravity_models(status);
+            return std::make_pair(std::move(status), std::move(found));
+        });
         auto catalog_models = catalog_future.get();
         std::set<std::string> discovered;
         for (const auto& model : catalog_models)
             discovered.insert(model.provider);
         auto account_models = chatgpt_future.get();
         auto [claude, claude_models] = claude_future.get();
+        auto [antigravity, antigravity_models_list] = antigravity_future.get();
         json models = json::array();
         for (const auto& model : built_in_runtime_models()) {
             if (config_get_api_key(model.provider).empty())
@@ -1281,6 +790,13 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         for (const auto& model : claude_models) {
             models.push_back({{"slug", model.slug}, {"display_name", model.display_name}, {"provider", model.provider}});
         }
+        for (const auto& model : antigravity_models_list) {
+            models.push_back({{"slug", model.slug},
+                              {"display_name", model.display_name},
+                              {"description", model.description},
+                              {"provider", model.provider},
+                              {"reasoning_efforts", model.reasoning_efforts}});
+        }
         json providers = json::array();
         for (const auto& provider : built_in_providers()) {
             providers.push_back({{"id", provider.id},
@@ -1292,6 +808,9 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         }
         if (claude.value("status", "") != "unavailable")
             providers.push_back({{"id", "claude-agent"}, {"display_name", "Claude Code"}, {"configured", claude["authenticated"]}});
+        if (antigravity.value("status", "") != "unavailable")
+            providers.push_back(
+                {{"id", "antigravity"}, {"display_name", "Antigravity"}, {"configured", antigravity["authenticated"]}});
         json warnings = json::array();
         for (const auto& warning : catalog_warnings)
             warnings.push_back(warning);
@@ -1384,9 +903,88 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         }
     });
 
-    svr.Get("/chats", [](const httplib::Request&, httplib::Response& res) {
+    svr.Get("/chats", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
-        res.set_content(chat_registry_json().dump(), "application/json");
+        if (req.get_param_value("view") != "selection") {
+            res.set_content(chat_registry_json().dump(), "application/json");
+            return;
+        }
+        const auto scope = req.get_param_value("scope");
+        const auto order = req.get_param_value("order");
+        const auto saved = req.get_param_value("saved");
+        const auto details = req.get_param_value("details");
+        if ((!scope.empty() && scope != "all" && scope != "project") || (!order.empty() && order != "recent") ||
+            (!saved.empty() && saved != "true" && saved != "false") || (!details.empty() && details != "true" && details != "false")) {
+            res.status = 400;
+            res.set_content("invalid chat selection", "text/plain");
+            return;
+        }
+        const auto project = discover_project_root(nebula_workspace_root());
+        const ChatSelection options{req.get_param_value("current"), scope == "project" ? project : std::string{}, saved == "true",
+                                    order == "recent"};
+        auto selection = chat_selection_json(options, details != "false");
+        selection["runtime_project"] = project;
+        res.set_content(selection.dump(), "application/json");
+    });
+
+    // A user explicitly opening a legacy chat adopts this runtime's workspace.
+    // Listing a chat must never make that choice.
+    svr.Post(R"(/chat/([^/]+)/resume)", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        const std::string name = req.matches[1];
+        if (!chat_exists(name)) {
+            res.status = 404;
+            res.set_content("chat not found", "text/plain");
+            return;
+        }
+        const auto location = session_location(name);
+        if (location.known && !location.available) {
+            res.status = 409;
+            res.set_content(json{{"error", "directory_missing"}, {"cwd", location.cwd}}.dump(), "application/json");
+            return;
+        }
+        ensure_session_location(name);
+        res.set_content(json{{"chat", name}, {"cwd", load_session_cwd(name)}, {"legacy", !location.known}}.dump(), "application/json");
+    });
+
+    // The user's sidebar order: session names and project keys, first to last.
+    // Names it doesn't list keep the client's default place. Stored per
+    // runtime, so every device shows the same order.
+    svr.Get("/sidebar/order", [](const httplib::Request&, httplib::Response& res) {
+        set_cors(res);
+        json stored = nebula::json_io::load_object(nebula_dir() + "/sidebar-order.json");
+        json out = {{"chats", json::array()}, {"projects", json::array()}};
+        for (const char* key : {"chats", "projects"})
+            if (stored.contains(key) && stored[key].is_array())
+                out[key] = stored[key];
+        res.set_content(out.dump(), "application/json");
+    });
+
+    // PUT /sidebar/order  Body: {"chats": [name...], "projects": [key...]}
+    svr.Put("/sidebar/order", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        const json body = json::parse(req.body, nullptr, false);
+        const auto valid = [&](const char* key) {
+            if (!body.is_object() || !body.contains(key) || !body[key].is_array() || body[key].size() > 10000)
+                return false;
+            for (const auto& item : body[key])
+                if (!item.is_string() || item.get_ref<const std::string&>().empty() ||
+                    item.get_ref<const std::string&>().size() > 4096)
+                    return false;
+            return true;
+        };
+        if (!valid("chats") || !valid("projects")) {
+            res.status = 400;
+            res.set_content("expected string arrays 'chats' and 'projects'", "text/plain");
+            return;
+        }
+        const json order = {{"chats", body["chats"]}, {"projects", body["projects"]}};
+        if (!nebula::json_io::atomic_write_json(nebula_dir() + "/sidebar-order.json", order)) {
+            res.status = 500;
+            res.set_content("cannot save sidebar order", "text/plain");
+            return;
+        }
+        res.set_content(order.dump(), "application/json");
     });
 
     svr.Get("/commands", [](const httplib::Request&, httplib::Response& res) {
@@ -1398,12 +996,57 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     svr.Get(R"(/chat/([^/]+))", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
         std::string name = req.matches[1];
+        // ?limit=N[&before=<history index>] returns one page, newest first
+        // loaded; without limit, the whole history (older clients).
+        size_t limit = 0;
+        long long before = -1;
+        try {
+            if (req.has_param("limit")) {
+                const std::string text = req.get_param_value("limit");
+                if (text.empty() || text.find_first_not_of("0123456789") != std::string::npos)
+                    throw std::invalid_argument("limit");
+                limit = std::stoul(text);
+                if (limit < 1 || limit > 1000)
+                    throw std::out_of_range("limit");
+            }
+            if (req.has_param("before")) {
+                const std::string text = req.get_param_value("before");
+                if (!limit || text.empty() || text.find_first_not_of("0123456789") != std::string::npos)
+                    throw std::invalid_argument("before");
+                before = std::stoll(text);
+            }
+        } catch (const std::exception&) {
+            res.status = 400;
+            res.set_content(json{{"error", "limit must be 1 to 1000; before needs limit and a history index"}}.dump(),
+                            "application/json");
+            return;
+        }
         const auto snapshot = load_chat_snapshot(name);
-        json messages = collapse_messages_for_api(snapshot.messages, load_config().value("hide_thinking", false));
+        const bool hide_thinking = load_config().value("hide_thinking", false);
+        if (req.get_param_value("view") == "transcript") {
+            if (limit) {
+                res.status = 400;
+                res.set_content("transcript view requires a complete history", "text/plain");
+                return;
+            }
+            json body = {{"chat", name},
+                         {"history_revision", snapshot.revision},
+                         {"messages", transcript_for_api(snapshot.messages, hide_thinking)}};
+            res.set_content(body.dump(), "application/json");
+            return;
+        }
+        json messages = collapse_messages_for_api(snapshot.messages, hide_thinking);
+        json body = {{"chat", name}, {"history_revision", snapshot.revision}};
+        if (limit) {
+            json page = page_of_api_messages(messages, limit, before);
+            messages = std::move(page["messages"]);
+            body["has_more"] = page["has_more"];
+            body["first_index"] = page["first_index"];
+        }
         for (auto& message : messages)
             message["history_revision"] = snapshot.revision;
-        res.set_content(json{{"chat", name}, {"messages", messages}, {"history_revision", snapshot.revision}}.dump(),
-                        "application/json");
+        body["messages"] = std::move(messages);
+        res.set_content(body.dump(), "application/json");
     });
 
     svr.Post(R"(/chat/([^/]+)/fork)", [](const httplib::Request& req, httplib::Response& res) {
@@ -1411,9 +1054,20 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         try {
             const std::string source = req.matches[1];
             const auto body = json::parse(req.body);
-            if (!body.contains("through_message") || !body["through_message"].is_number_unsigned())
-                throw std::invalid_argument("through_message must be a durable history index");
-            const auto target = fork_chat(source, body["through_message"].get<size_t>(), body.value("history_revision", ""));
+            std::string target;
+            if (body.contains("through_message") && body["through_message"] == "latest") {
+                ChatLock guard(source, [&] {
+                    return g_stop.load() || req.is_connection_closed();
+                });
+                if (!guard.owns_lock()) {
+                    res.status = 503;
+                    return;
+                }
+                target = fork_latest_chat(source);
+            } else if (!body.contains("through_message") || !body["through_message"].is_number_unsigned())
+                throw std::invalid_argument("through_message must be a durable history index or \"latest\"");
+            else
+                target = fork_chat(source, body["through_message"].get<size_t>(), body.value("history_revision", ""));
             res.status = 201;
             res.set_content(json{{"chat", target}, {"source", source}}.dump(), "application/json");
         } catch (const ChatHistoryConflict& error) {
@@ -1457,6 +1111,11 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     svr.Delete(R"(/chat/([^/]+))", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
         std::string name = req.matches[1];
+        if (req.get_param_value("strict") == "true" && !chat_exists(name)) {
+            res.status = 404;
+            res.set_content(R"({"error":"chat not found"})", "application/json");
+            return;
+        }
         cancel_registered_runs(name);
         // Acquire the per-chat mutex before deleting: this blocks until any
         // active agent turn for this chat has finished (and saved its output),
@@ -1498,57 +1157,6 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     // Body: {"id": "1", "choice": 0}
     // Unblocks a pending HTTP input channel or RunRegistry input request.
     // choice is the 0-based index of the selected option, or -1 to cancel.
-    // ── Hook event stream ─────────────────────────────────────────────────────
-    //
-    // GET /chat/:name/events
-    // Long-lived SSE connection. The server pushes hook-triggered turn events
-    // here so the frontend can display them without polling.
-    //
-    // Event types:
-    //   {"type":"hook_start","hook":"<name>","trigger":"<source>"}
-    //   {"type":"text","content":"..."}
-    //   {"type":"thinking","content":"..."}
-    //   {"type":"tool_call","name":"...","args":{...}}
-    //   {"type":"tool_result","name":"...","result":{...}}
-    //   {"type":"hook_end","hook":"<name>"}
-    svr.Get(R"(/chat/([^/]+)/events)", [stream_slots](const httplib::Request& req, httplib::Response& res) {
-        set_cors(res);
-        auto slot = stream_slots->acquire(res);
-        if (!slot)
-            return;
-        std::string chat_name = req.matches[1];
-        std::string client_ip = req.remote_addr;
-        auto bus = SessionManager::instance().event_bus(chat_name);
-        const bool replay_tail = req.get_param_value("replay") == "tail";
-        static std::atomic<unsigned long long> stream_seq{0};
-        std::string stream_key = client_ip + ":" + std::to_string(++stream_seq);
-
-        // Track each connection independently; multiple clients may subscribe
-        // to the same chat event bus concurrently.
-        stream_register(stream_key, bus);
-
-        res.set_header("Cache-Control", "no-cache");
-        res.set_header("X-Accel-Buffering", "no");
-        res.set_header("X-Nubols-Replay-Policy", replay_tail ? "completed-tail" : "active-turn");
-        res.set_chunked_content_provider(
-            "text/event-stream",
-            [bus, stream_key, slot, reader = bus->subscribe(!replay_tail)](size_t, httplib::DataSink& sink) mutable -> bool {
-                std::string event = sse(bus->pop(*reader, std::chrono::seconds(2)));
-                if (event.empty()) {
-                    stream_unregister(stream_key, bus);
-                    sink.done();
-                    return true; // bus finished or replaced by newer stream
-                }
-                if (!sink.write(event.data(), event.size())) {
-                    stream_unregister(stream_key, bus);
-                    return false; // client disconnected
-                }
-                return true;
-            },
-            [bus, stream_key](bool) {
-                stream_unregister(stream_key, bus);
-            });
-    });
 
     svr.Post(R"(/chat/([^/]+)/input)", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
@@ -1624,338 +1232,6 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         // Persist so GET /chats and later processes reflect the updated agent.
         nebula::runtime::configure_session_agent(chat_name, std::move(*maybe));
         res.set_content(R"({"ok":true})", "application/json");
-    });
-
-    // ── Send message — SSE streaming response ─────────────────────────────────
-    //
-    // POST /chat/:name
-    // Body: {
-    //   "message":  "user input",
-    //   "agent":    "build",          // optional: name of .nubols/agents/<name>.md
-    //   "agent_md": "---\n...\n---\n" // optional: inline agent definition
-    // }
-    // On first use, agent / agent_md sets the session config.
-    // On subsequent messages the session already exists; agent fields are ignored.
-    svr.Post(R"(/chat/([^/]+))", [stream_slots](const httplib::Request& req, httplib::Response& res) {
-        set_cors(res);
-
-        std::string chat_name = req.matches[1];
-
-        json body;
-        try {
-            body = json::parse(req.body);
-        } catch (...) {
-            res.status = 400;
-            res.set_content("bad json", "text/plain");
-            return;
-        }
-
-        std::string message = body.value("message", "");
-        if (message.empty()) {
-            res.status = 400;
-            res.set_content("missing 'message'", "text/plain");
-            return;
-        }
-
-        auto slot = stream_slots->acquire(res);
-        if (!slot)
-            return;
-
-        // A session may already exist before its first turn because metadata-only
-        // endpoints (for example PUT /cwd) intentionally create it. The message
-        // history, rather than the in-memory SessionManager entry, is therefore
-        // the source of truth for whether this is the first user turn.
-        // Validate the complete settings batch before creating or updating a session.
-        const bool is_first_turn = load_chat(chat_name).empty();
-        json settings = json::object();
-        if (is_first_turn)
-            for (const auto* key : {"security_mode", "reasoning_effort", "model"})
-                if (body.contains(key)) {
-                    if (const auto error = nebula::runtime::validate_configuration_setting(key, body[key]); !error.empty()) {
-                        res.status = 400;
-                        res.set_content(json{{"error", error}}.dump(), "application/json");
-                        return;
-                    }
-                    settings[key] = body[key];
-                }
-        const auto selected = settings.contains("model") && settings["model"] != "default"
-                                  ? resolve_runtime_model(settings["model"].get<std::string>())
-                                  : RuntimeModelInfo{};
-        auto maybe_agent = resolve_agent_from_request(body, load_session_cwd(chat_name));
-        SessionManager::instance().get_or_create(chat_name, maybe_agent);
-        if (is_first_turn && maybe_agent)
-            nebula::runtime::configure_session_agent(chat_name, *maybe_agent);
-        if (settings.contains("model")) {
-            nebula::runtime::configure_model_selection(chat_name, selected.provider, selected.url, selected.slug);
-            settings.erase("model");
-        }
-        if (!settings.empty()) {
-            const auto configured = nebula::runtime::configure_session(chat_name, settings);
-            if (configured.contains("error")) {
-                res.status = 400;
-                res.set_content(configured.dump(), "application/json");
-                return;
-            }
-        }
-
-        auto pipe = std::make_shared<EventChannel>();
-        auto stream_reader = pipe->subscribe();
-        auto chat_mtx = chat_mutex(chat_name);
-
-        if (body.contains("replace_last_user") && !body["replace_last_user"].is_string()) {
-            res.status = 400;
-            res.set_content("replace_last_user must contain the original user message", "text/plain");
-            return;
-        }
-        const std::string replacement_original = body.value("replace_last_user", "");
-        json replacement_identity = json::object();
-        if (!replacement_original.empty()) {
-            if (!body.contains("replace_last_user_index") || !body["replace_last_user_index"].is_number_unsigned() ||
-                !body.contains("replace_last_user_created_at_ms") ||
-                (!body["replace_last_user_created_at_ms"].is_null() && !body["replace_last_user_created_at_ms"].is_number_integer()) ||
-                !body.contains("replace_last_user_request_id") ||
-                (!body["replace_last_user_request_id"].is_null() && !body["replace_last_user_request_id"].is_string())) {
-                res.status = 400;
-                res.set_content("The original user message index and timestamp are required", "text/plain");
-                return;
-            }
-            replacement_identity = {{"index", body["replace_last_user_index"]},
-                                    {"created_at_ms", body["replace_last_user_created_at_ms"]},
-                                    {"request_id", body["replace_last_user_request_id"]}};
-            cancel_registered_runs(chat_name);
-        }
-
-        auto cancel = std::make_shared<std::atomic<bool>>(false);
-        bool started = TaskSupervisor::instance().start("http:" + chat_name, [pipe, chat_mtx, chat_name, message, cancel,
-                                                                              is_first_turn, replacement_original,
-                                                                              replacement_identity]() {
-            try {
-                RunService run(chat_name, "http", "User message", "", cancel);
-                if (!run.acquire_lock_until(
-                        [&] {
-                            return cancel->load() || g_stop.load();
-                        },
-                        chat_mtx)) {
-                    cancel->store(true);
-                    pipe->push({{"type", "status"}, {"status", "stopped"}});
-                    pipe->push({{"type", "stream_end"}});
-                    pipe->finish();
-                    return;
-                }
-                if (!is_first_turn && !chat_exists(chat_name))
-                    throw ChatHistoryConflict();
-                chat_pipe_register(chat_name, pipe); // expose pipe while turn is running
-
-                Session session = run.session();
-
-                json messages = run.load_history();
-                if (!replacement_original.empty()) {
-                    auto popped = pop_last_user_turn(chat_name, replacement_original, replacement_identity);
-                    run.expect_history_revision(popped.revision);
-                    messages = std::move(popped.messages);
-                }
-                bool command_runs_agent = false;
-                auto publish_user_checkpoint = [&] {
-                    for (size_t index = messages.size(); index > 0; --index) {
-                        auto& user = messages[index - 1];
-                        if (user.value("role", "") == "user") {
-                            if (!user.contains("created_at_ms"))
-                                user["created_at_ms"] = message_timestamp_ms();
-                            user["request_id"] = run.id();
-                            run.save(messages);
-                            if (!replacement_original.empty()) {
-                                // The summary may cover the replaced turn; cleared
-                                // outputs before it stay cleared (same cached prefix).
-                                const json previous = load_session_compaction(chat_name);
-                                json kept = json::object();
-                                if (previous.value("pruned_through", -1) >= 0 &&
-                                    previous.value("pruned_through", -1) < static_cast<int>(index) - 1)
-                                    kept["pruned_through"] = previous["pruned_through"];
-                                save_session_compaction(chat_name, kept);
-                            }
-                            pipe->push({{"type", "user_accepted"},
-                                        {"message_index", index - 1},
-                                        {"created_at_ms", user["created_at_ms"]},
-                                        {"request_id", user["request_id"]}});
-                            return;
-                        }
-                    }
-                };
-                if (nebula::runtime::is_command_line(message)) {
-                    std::istringstream command_input(message.substr(1));
-                    std::string command_name;
-                    command_input >> command_name;
-                    const bool manual_compact = command_name == "compact";
-                    if (manual_compact)
-                        pipe->push({{"type", "compaction_start"}});
-                    const json compact_before = load_session_compaction(chat_name);
-                    auto result = nebula::runtime::dispatch_session_command(chat_name, message, messages, cancel.get());
-                    if (!result.run_agent) {
-                        messages.push_back({{"role", "user"},
-                                            {"content", message},
-                                            {"command_input", true},
-                                            {"created_at_ms", message_timestamp_ms()}});
-                        const json compact_after = load_session_compaction(chat_name);
-                        if (compaction_summary_changed(compact_before, compact_after)) {
-                            messages.push_back({{"role", "event"},
-                                                {"event", "compaction"},
-                                                {"content", "Context compacted"},
-                                                {"created_at_ms", message_timestamp_ms()}});
-                            pipe->push({{"type", "compaction"}, {"content", "Context compacted"}});
-                        } else {
-                            if (manual_compact)
-                                pipe->push({{"type", "compaction_end"}});
-                            std::string text = http_command_text(result, chat_name);
-                            if (text.empty())
-                                text = "Command completed.";
-                            const std::string format = command_name == "context"                                          ? "context"
-                                                       : command_name == "help"                                           ? "help"
-                                                       : command_name == "usage" && result.data.contains("daily")         ? "usage"
-                                                       : command_name == "config" && result.data.contains("auto_compact") ? "config"
-                                                                                                                          : "text";
-                            const json data = result.data;
-                            if (format == "context")
-                                text = "Context snapshot";
-                            if (format == "help")
-                                text = "Command catalog";
-                            if (format == "usage")
-                                text = "Usage snapshot";
-                            if (format == "config")
-                                text = "Configuration snapshot";
-                            json entry = {{"role", "command"}, {"command", command_name},
-                                          {"format", format},  {"content", text},
-                                          {"data", data},      {"created_at_ms", message_timestamp_ms()}};
-                            messages.push_back(entry);
-                            pipe->push({{"type", "command_result"},
-                                        {"command", command_name},
-                                        {"format", format},
-                                        {"content", text},
-                                        {"data", data}});
-                        }
-                        publish_user_checkpoint();
-                        pipe->push({{"type", "stream_end"}});
-                        pipe->finish();
-                        chat_pipe_unregister(chat_name, pipe);
-                        run.finish("done");
-                        return;
-                    }
-                    if (result.data.contains("execution"))
-                        pipe->push({{"type", "command_result"},
-                                    {"command", command_name},
-                                    {"format", "text"},
-                                    {"content", http_command_text(result, chat_name)},
-                                    {"data", result.data}});
-                    command_runs_agent = result.run_agent;
-                    if (result.run_agent)
-                        messages.push_back({{"role", "user"}, {"content", result.user_message}});
-                }
-                if (!command_runs_agent) {
-                    messages.push_back({{"role", "user"}, {"content", message}, {"created_at_ms", message_timestamp_ms()}});
-                }
-                publish_user_checkpoint(); // atomic replacement before inference starts
-                if (is_first_turn)
-                    start_http_title_task(chat_name, session, messages);
-
-                RunCallbacks cbs = make_event_run_callbacks(pipe);
-                cbs.on_user_input = [&](const std::string& prompt, const std::vector<std::string>& options) -> int {
-                    // The run id lets POST /chat/:name/input address this
-                    // prompt. Input requests intentionally have no timeout.
-                    const int chosen = RunRegistry::instance().request_input(run.id(), prompt, options, cancel.get(), [&] {
-                        pipe->push({{"type", "user_input"}, {"id", run.id()}, {"prompt", prompt}, {"options", options}});
-                    });
-                    RunRegistry::instance().clear_input(run.id());
-                    RunRegistry::instance().set_status(run.id(), "thinking");
-                    return chosen;
-                };
-
-                const json compact_before_turn = load_session_compaction(chat_name);
-                TurnRequest request = run.prepare(messages, session, cancel.get(), std::move(cbs));
-                bool auto_compaction_started = false;
-                request.on_compaction_start = [&] {
-                    auto_compaction_started = true;
-                    pipe->push({{"type", "compaction_start"}});
-                };
-                const TurnResult outcome = run.execute(std::move(request));
-
-                const json compact_after_turn = load_session_compaction(chat_name);
-                if (compaction_summary_changed(compact_before_turn, compact_after_turn)) {
-                    messages.push_back({{"role", "event"},
-                                        {"event", "compaction"},
-                                        {"content", "Context compacted"},
-                                        {"created_at_ms", message_timestamp_ms()}});
-                    pipe->push({{"type", "compaction"}, {"content", "Context compacted"}});
-                } else if (auto_compaction_started) {
-                    pipe->push({{"type", "compaction_end"}});
-                }
-
-                run.save(messages);
-                if (outcome.status == TurnStatus::Failed)
-                    pipe->push(
-                        {{"type", "status"}, {"status", "failed"}, {"error_code", outcome.error_code}, {"message", outcome.error}});
-                else if (cancel->load())
-                    pipe->push({{"type", "status"}, {"status", "stopped"}});
-                pipe->push({{"type", "stream_end"}});
-                pipe->finish();
-                chat_pipe_unregister(chat_name, pipe); // remove before releasing mutex
-                run.finish(outcome);
-            } catch (const std::exception& error) {
-                const std::string code = dynamic_cast<const ChatHistoryConflict*>(&error) ? "history_conflict" : "runtime_exception";
-                pipe->push({{"type", "error"}, {"error_code", code}, {"message", error.what()}});
-                pipe->push({{"type", "status"}, {"status", "failed"}, {"error_code", code}});
-                pipe->push({{"type", "stream_end"}});
-                pipe->finish();
-                chat_pipe_unregister(chat_name, pipe);
-            }
-        });
-        if (!started) {
-            pipe->push({{"type", "error"}, {"message", "server is shutting down"}});
-            pipe->push({{"type", "stream_end"}});
-            pipe->finish();
-        }
-
-        res.set_header("Cache-Control", "no-cache");
-        res.set_header("X-Accel-Buffering", "no");
-
-        res.set_chunked_content_provider("text/event-stream",
-                                         [pipe, slot, reader = stream_reader](size_t, httplib::DataSink& sink) mutable -> bool {
-                                             std::string event = sse(pipe->pop(*reader, std::chrono::seconds(2)));
-                                             if (event.empty()) {
-                                                 sink.done();
-                                                 return true;
-                                             }
-                                             return sink.write(event.data(), event.size());
-                                         });
-    });
-
-    // ── Reconnect to active turn stream ───────────────────────────────────────
-    //
-    // GET /chat/:name/stream
-    // If a POST /chat/:name turn is in progress, returns an SSE stream that
-    // replays every event from the start of that turn (cursor = 0) so a
-    // client that switched away can rebuild the assistant message on return.
-    // Returns 204 if no active turn exists for this chat.
-    svr.Get(R"(/chat/([^/]+)/stream)", [stream_slots](const httplib::Request& req, httplib::Response& res) {
-        set_cors(res);
-        std::string chat_name = req.matches[1];
-        auto pipe = chat_pipe_get(chat_name);
-        if (!pipe) {
-            res.status = 204;
-            return;
-        }
-        auto slot = stream_slots->acquire(res);
-        if (!slot)
-            return;
-        res.set_header("Cache-Control", "no-cache");
-        res.set_header("X-Accel-Buffering", "no");
-        res.set_chunked_content_provider("text/event-stream",
-                                         [pipe, slot, reader = pipe->subscribe()](size_t, httplib::DataSink& sink) mutable -> bool {
-                                             std::string event = sse(pipe->pop(*reader, std::chrono::seconds(2)));
-                                             if (event.empty()) {
-                                                 sink.done();
-                                                 return true;
-                                             }
-                                             return sink.write(event.data(), event.size());
-                                         });
     });
 
     // ── CORS preflight ────────────────────────────────────────────────────────

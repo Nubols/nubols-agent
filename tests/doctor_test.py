@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from nubols_home import write_config
 
 
 class Models(http.server.BaseHTTPRequestHandler):
@@ -41,7 +42,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-doctor-") as directory:
                NUBOLS_OPENCODE_GO_BASE_URL="http://127.0.0.1:1")
 
     def doctor(config, extra=None, output="json"):
-        (state / "config.json").write_text(json.dumps(config))
+        write_config(state / 'config.json', json.dumps(config))
         args = [binary, "doctor", "--nubols-dir", state, "--workspace", workspace]
         if output:
             args += ["--output", output]

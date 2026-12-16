@@ -12,6 +12,7 @@ import time
 import urllib.request
 import urllib.parse
 import urllib.error
+from nubols_home import write_config
 
 
 def event(item):
@@ -88,7 +89,7 @@ def main():
                 if provider == "anthropic":
                     config.update(temperature=0.6, reasoning_effort="high")
                     (workspace / "fixture.txt").write_text("fixture file")
-                (state / "config.json").write_text(json.dumps(config))
+                write_config(state / 'config.json', json.dumps(config))
                 proc = subprocess.run([binary, "--nubols-dir", state, "--workspace", workspace, "--batch",
                                        "Say hello", "--output", "json"], cwd=workspace,
                                       env={**env, **(credentials or {})}, text=True, capture_output=True, timeout=20)
@@ -148,6 +149,8 @@ def main():
             })
             assert tooled["status"] == "completed" and tooled["text"].strip().endswith("tool-ok"), tooled
             assert tooled["usage"]["input"] == 302 and tooled["usage"]["cached"] == 200, tooled["usage"]
+            # Two calls from one response are one request, not two.
+            assert tooled["usage"]["requests"] == 2, tooled["usage"]
 
             # Claude calls Nubols' tools natively: text before the call streams,
             # Nubols runs the call and answers it in the same Claude process.
@@ -178,7 +181,7 @@ def main():
                     sock.bind(("127.0.0.1", 0))
                     port = sock.getsockname()[1]
                 state.mkdir()
-                (state / "config.json").write_text(json.dumps({
+                write_config(state / 'config.json', json.dumps({
                     "provider": "claude-agent", "model": "sonnet", "auto_summarize": False,
                 }))
                 process = subprocess.Popen([binary, "--serve", "--workspace", root, "--nubols-dir", state],

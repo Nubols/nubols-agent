@@ -24,6 +24,15 @@ static std::string subagent_agent_name(const std::string& chat) {
     return "";
 }
 
+static int subagent_tool_calls(const std::string& chat) {
+    const json messages = load_chat(chat);
+    if (!messages.is_array())
+        return 0;
+    return static_cast<int>(std::count_if(messages.begin(), messages.end(), [](const json& message) {
+        return message.is_object() && message.value("role", "") == "tool_use";
+    }));
+}
+
 static json subagent_entry(const std::string& chat, const SessionMeta& meta) {
     std::string state = meta.status.empty() ? "working" : meta.status;
     json run_info = nullptr;
@@ -49,6 +58,8 @@ static json subagent_entry(const std::string& chat, const SessionMeta& meta) {
                   {"report", meta.summary},
                   {"terminal", meta.terminal},
                   {"completion_id", meta.completion_id},
+                  // Cost at a glance: each tool call is one model request.
+                  {"tool_calls", subagent_tool_calls(chat)},
                   {"run", run_info}};
     std::string agent = subagent_agent_name(chat);
     if (!agent.empty())

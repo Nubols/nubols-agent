@@ -131,9 +131,19 @@ int main() {
                    }});
     sessions.get_or_create("long-turn", loop_agent);
     json loop_history = json::array({{{"role", "user"}, {"content", "Perform twenty steps."}}});
-    int normal_requests = 0, compactions = 0;
+    int normal_requests = 0, compactions = 0, started = 0, ended = 0;
     TurnRequest loop(loop_history);
     loop.session_name = "long-turn";
+    loop.on_compaction_start = [&] {
+        ++started;
+    };
+    loop.on_compaction_end = [&](bool compacted) {
+        require(compacted, "the compaction succeeded");
+        ++ended;
+        // The marker is saved at once, where the context was compacted.
+        const json saved = load_chat("long-turn");
+        require(!saved.empty() && saved.back().value("event", "") == "compaction", "the marker reaches disk before the next request");
+    };
     std::string loop_revision = load_chat_snapshot("long-turn").revision;
     loop.checkpoint = [&](const json& history) {
         loop_revision = save_chat_snapshot("long-turn", history, loop_revision);
@@ -147,9 +157,15 @@ int main() {
                     static_cast<size_t>(input_context_limit("long-turn")),
                 "each normal request fits after compaction");
         ++normal_requests;
-        if (normal_requests > 1)
-            require(load_chat("long-turn").back().value("role", "") == "tool_result",
+        if (normal_requests > 1) {
+            // The step's status line (a silent event) follows its tool results.
+            const json saved = load_chat("long-turn");
+            auto last = saved.rbegin();
+            while (last != saved.rend() && (last->value("event", "") == "status" || last->value("event", "") == "compaction"))
+                ++last;
+            require(last != saved.rend() && last->value("role", "") == "tool_result",
                     "completed effects reach disk before the next request");
+        }
         if (normal_requests <= 20)
             return std::make_unique<Source>(
                 Event::tool_event("context_probe", {{"iteration", normal_requests}}, "step-" + std::to_string(normal_requests)));
@@ -161,6 +177,16 @@ int main() {
                   << " compact=" << compactions << "\n";
     require(loop_result.completed() && compactions >= 2 && normal_requests == 21,
             "auto-compaction is checked repeatedly during a single long turn");
+    require(started == compactions && ended == compactions, "each compaction reports its start and its end");
+    size_t markers = 0;
+    for (size_t i = 0; i < loop_history.size(); ++i) {
+        if (loop_history[i].value("event", "") != "compaction")
+            continue;
+        ++markers;
+        require(i > 0 && i + 1 < loop_history.size(), "a marker sits inside the turn, not after its reply");
+    }
+    require(markers == static_cast<size_t>(compactions) && loop_history.back().value("role", "") == "assistant",
+            "the transcript marks every compaction and ends with the reply");
 
     // The summary ends before a recent tail of tokens, even inside one long
     // turn, and the user's latest request stays word for word.

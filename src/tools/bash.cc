@@ -12,6 +12,7 @@
 #include "tools/registry.hpp"
 #include "tools/terminals.hpp"
 
+#include "util/glob.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -20,14 +21,9 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <fcntl.h>
 #include <filesystem>
-#include <fnmatch.h>
 #include <mutex>
-#include <poll.h>
-#include <sys/wait.h>
 #include <thread>
-#include <unistd.h>
 
 // ---- Safety config ----
 
@@ -66,7 +62,7 @@ static std::string trim_command(std::string cmd) {
 
 static bool matches_glob(const std::string& cmd, const std::vector<std::string>& patterns) {
     return std::any_of(patterns.begin(), patterns.end(), [&](const std::string& pattern) {
-        return fnmatch(pattern.c_str(), cmd.c_str(), 0) == 0;
+        return nebula::util::glob_match(pattern, cmd, false);
     });
 }
 
@@ -161,6 +157,7 @@ struct ExecOptions {
     int timeout_seconds = kDefaultTimeoutSeconds;
     bool background = false;    // start in a background terminal right away
     bool may_background = true; // false: stop at the time limit (user shell commands)
+    std::string description;    // shown with its terminal if it moves to the background
 };
 
 json finished_json(Terminal& terminal, const std::string& note = "", int exit_code = -2) {
@@ -181,6 +178,7 @@ json exec_cmd(const std::string& cmd, const ToolContext& context, const ExecOpti
     TerminalSpec spec;
     spec.chat = context.session_name;
     spec.command = cmd;
+    spec.description = options.description;
     spec.working_directory = context.working_directory;
     spec.workspace_root = context.workspace_root;
     spec.security_mode = context.security_mode;
@@ -349,6 +347,8 @@ static json run(const json& args, const ToolContext& context) {
     if (args.contains("timeout") && args["timeout"].is_number())
         options.timeout_seconds = std::clamp(static_cast<int>(args["timeout"].get<double>()), 1, kMaximumTimeoutSeconds);
     options.background = args.value("background", false);
+    if (args.contains("description") && args["description"].is_string())
+        options.description = args["description"].get<std::string>();
     options.may_background = !context.session_name.empty();
 
     // Explicit command denials apply in every mode. Full skips approval
@@ -448,7 +448,9 @@ static const char* const kBashDescription =
     "Do not wait for a background command. It keeps running on its own, and when it ends you get one notice with "
     "its exit code and last lines: before your next step if you are still working, or as a new turn if you have "
     "ended yours. So tell the user what is running and end your turn, or carry on with other work. Never wait with "
-    "sleep or a terminal read timeout. Look at its progress with terminal read (only output you have not seen) when "
+    "sleep or a terminal read timeout. To wait for outside work (CI, a deploy), start a command that blocks until it "
+    "ends, such as `gh run watch`, with `background: true` instead of polling. Look at its progress with terminal read (only output "
+    "you have not seen) when "
     "useful; stop it with terminal close.";
 
 void register_bash_tool() {
@@ -457,12 +459,18 @@ void register_bash_tool() {
                    {{"type", "object"},
                     {"properties",
                      {{"cmd", {{"type", "string"}, {"description", "The command line."}}},
+                      {"description",
+                       {{"type", "string"},
+                        {"description", "What the command does, in a few plain words in the user's language, active voice (about 5-10 "
+                                        "words; more only for pipelines or obscure flags). The user often reads this instead of the "
+                                        "command, so do not repeat its text, flags or paths. Examples: 'Show working tree status', "
+                                        "'Run the unit tests', 'Find and delete temporary files'."}}},
                       {"timeout",
                        {{"type", "integer"},
                         {"minimum", 1},
                         {"maximum", 1800},
                         {"description", "Seconds to wait before moving it to a background terminal. Default 120."}}},
                       {"background", {{"type", "boolean"}, {"description", "Start in a background terminal and return at once."}}}}},
-                    {"required", {"cmd"}}},
+                    {"required", {"cmd", "description"}}},
                    run});
 }

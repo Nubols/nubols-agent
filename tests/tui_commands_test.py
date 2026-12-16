@@ -16,8 +16,9 @@ import tempfile
 import termios
 import threading
 import time
+from nubols_home import write_config
 
-ORDER = 'auth chats new context usage compact models effort security config cwd terminal skills mcps commands rules agent subagent report rename delete safe unsafe exit'.split()
+ORDER = 'auth chats new context usage compact models effort security config cwd terminal skills mcps commands rules agent subagent report rename delete safe unsafe connect exit'.split()
 ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 binary = str(Path(sys.argv[1]).resolve())
 class ModelCatalog(http.server.BaseHTTPRequestHandler):
@@ -40,7 +41,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
     root = Path(directory); state = root / 'state'
     (state / 'chats').mkdir(parents=True)
     (state / 'chats' / 'profile.json').write_text('[]')
-    (state / 'config.json').write_text(json.dumps({'provider': 'mock', 'model': 'mock-model', 'url': 'http://127.0.0.1:1/agent', 'context_limit': 272000}))
+    write_config(state / 'config.json', json.dumps({'provider': 'mock', 'model': 'mock-model', 'url': 'http://127.0.0.1:1/agent', 'context_limit': 272000}))
     (state / 'chats' / 'profile.session').write_text(json.dumps({'context_usage': {
         'usage': {'input_tokens': 160000, 'output_tokens': 3200, 'total_tokens': 163200}, 'message_count': 0},
         'cumulative_usage': {'requests': 2, 'prompt_tokens': 6416, 'completion_tokens': 516,
@@ -52,7 +53,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
     (root / '.codex' / 'models_cache.json').write_text(json.dumps({'models': [
         {'slug': 'gpt-5.6-luna', 'display_name': 'GPT-5.6-Luna', 'description': 'Hidden test description'},
         {'slug': 'second-model', 'display_name': 'Second Model', 'description': 'Hidden second description'}]}))
-    (state / 'agents').mkdir()
+    (state / 'agents').mkdir(exist_ok=True)
     (state / 'agents' / 'list-test.md').write_text('A test agent.\n')
     noisy_mcp = root / 'noisy-mcp.py'
     noisy_mcp.write_text("import sys\nprint('MCP_CURSOR_NOISE\\033[9B', file=sys.stderr, flush=True)\n" +
@@ -122,7 +123,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         command('/cwd')
         assert global_config()['auto_summarize'] is False
         start = len(output); send('/config\r'); wait(lambda: b'Auto-compact' in output[start:])
-        send(' '); send('\x1b[B'); send(' '); send('\r')
+        send('\r'); send('\x1b[B'); send('\r'); send('\x1b')
         wait(lambda: global_config().get('auto_summarize') is True and
                          global_config().get('hooks_enabled') is True)
         start = len(output); send('/config\r')
@@ -134,7 +135,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         send('\x1b[B\x1b[B '); send('\x1b')
         wait(lambda: global_config().get('run_token_budget_enabled') is False)
         start = len(output); send('/mcps\r')
-        wait(lambda: b'Select MCPs' in output[start:] and b'noisy' in output[start:])
+        wait(lambda: b'MCP servers' in output[start:] and b'noisy' in output[start:])
         send('\x1b')
         wait(lambda: 'noisy' in json.loads(location_path.read_text()).get('loaded_mcps', []))
         command('/cwd')
@@ -191,15 +192,22 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         assert narrow_grid.count('Mon') == 2
         assert all(len(line) <= 30 for line in narrow_grid.splitlines() if line.startswith(('Mon','Tue','Wed','Thu','Fri','Sat','Sun')))
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 130, 0, 0))
-        user_text = command('/commands')
-        assert re.findall(r'^  /(\w+)\s+', user_text, re.M) == ['alpha', 'zebra']
+        def open_commands_picker():
+            b = len(output); send('/commands\r')
+            wait(lambda: b'Enter run' in output[b:])
+            text = ANSI.sub('', output[b:].decode(errors='replace')).replace('\r', '')
+            send('\x1b'); wait(lambda: output.endswith(b'\x1b[2C'))
+            return text
+        user_text = open_commands_picker()
+        assert '/alpha' in user_text and '/zebra' in user_text, user_text
+        assert user_text.index('/alpha') < user_text.index('/zebra'), user_text
         late = state / 'commands' / 'late.md'
         late.write_text('!`true`\n')  # Expands to nothing, so no agent turn starts.
-        assert '/late' in command('/commands'), 'new custom command discovered without restart'
+        assert '/late' in open_commands_picker(), 'new custom command discovered without restart'
         late_text = command('/late')
         assert 'Unknown command' not in late_text and 'expanded to an empty prompt' in late_text, 'new custom command dispatched without TUI registration'
         late.unlink()
-        assert '/late' not in command('/commands'), 'deleted command removed without restart'
+        assert '/late' not in open_commands_picker(), 'deleted command removed without restart'
         slow = state / 'commands' / 'slow.md'
         slow.write_text('Waiting: !`printf started > slow-started; sleep 30`\n')
         begin = len(output); send('/slow\r')
@@ -210,12 +218,12 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         slow.unlink()
 
 
-        begin = len(output); agents_text = command('/agents')
-        assert 'list-test' in agents_text
-        assert 'Agent     Default' in agents_text and 'Model     mock-model · mock' in agents_text
-        assert 'Effort    ' in agents_text and 'Tools     ' in agents_text
-        assert '(config)' not in agents_text and 'agent:' not in agents_text and 'model:' not in agents_text
-        assert b'\x1b[38;5;244mAgent\x1b[0m     \x1b[97mDefault' in output[begin:]
+        begin = len(output); send('/agents\r')
+        wait(lambda: b'list-test' in output[begin:] and b'Enter select' in output[begin:])
+        send('\x1b'); wait(lambda: output.endswith(b'\x1b[2C'))
+        begin = len(output); agents_text = command('/agent')
+        assert 'Agent Default' in agents_text, agents_text
+        assert b'\x1b[38;5;244mAgent\x1b[0m \x1b[97mDefault' in output[begin:]
         cwd_text = command('/cwd')
         assert f'Directory {directory}' in cwd_text
         assert '!pwd' not in cwd_text
@@ -240,7 +248,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         assert b'\x1b[38;5;114mON' in context_raw and '(config)' not in context_text
         config = json.loads((state / 'config.json').read_text())
         config['auto_summarize'] = False
-        (state / 'config.json').write_text(json.dumps(config))
+        write_config(state / 'config.json', json.dumps(config))
         assert 'Auto-compact disabled' in command('/context'), 'chats follow the global /config value'
         command('/config auto-compact off')
         begin = len(output)
@@ -253,46 +261,51 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         assert len(next(line for line in narrow.splitlines() if '░' in line)) == 30
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 130, 0, 0))
         model_config = dict(config, provider='codex', model='gpt-5.6-luna')
-        (state / 'config.json').write_text(json.dumps(model_config))
+        write_config(state / 'config.json', json.dumps(model_config))
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 100, 130, 0, 0))
         begin = len(output); send('/models\r')
         wait(lambda: b'Configure a provider with /auth' in output[begin:] and output.endswith(b'\x1b[2C'))
         assert b'Second Model' not in output[begin:], 'unconfigured provider must not expose cached models'
-        (state / 'config.json').write_text(json.dumps(config))
-        for cmd, prompt, description in (
-            ('/effort', b'Ctrl+D set default', b'medium'),
-            ('/security', b'Select security mode:', b'agent permissions')):
-            begin = len(output); send(cmd + '\r')
-            wait(lambda: prompt in output[begin:] and b'[Current]' in output[begin:])
-            picker = output[begin:]
-            assert b'\x1b[38;5;117mDefault' in picker and description in picker
-            assert b'\x1b[38;5;214m  [Current]' in picker
-            assert b'(current session)' not in picker and b'Default -' not in picker
-            send('\x03'); wait(lambda: output.endswith(b'\x1b[2C'))
+        write_config(state / 'config.json', json.dumps(config))
+        # /effort uses the horizontal slider; /security uses a list picker.
+        begin = len(output); send('/effort\r')
+        wait(lambda: b'Ctrl+D set default' in output[begin:] and b'Faster' in output[begin:])
+        picker = output[begin:]
+        assert b'Low' in picker and b'Medium' in picker and b'High' in picker and b'Smarter' in picker
+        send('\x03'); wait(lambda: output.endswith(b'\x1b[2C'))
+        begin = len(output); send('/security\r')
+        wait(lambda: b'Security' in output[begin:] and b'[Current]' in output[begin:])
+        picker = output[begin:]
+        assert b'\x1b[38;5;117mDefault' in picker and b'agent permissions' in picker
+        assert b'\x1b[38;5;214m  [Current]' in picker
+        assert b'(current session)' not in picker and b'Default -' not in picker
+        send('\x03'); wait(lambda: output.endswith(b'\x1b[2C'))
         # Picking a value leaves one summary line: a short label and the chosen row.
-        for cmd, label, echoed in (('/effort', b'Effort', b'Effort    '), ('/security', b'Security', b'Security  default')):
+        for cmd, marker, prefix, echoed in (
+            ('/effort', b'Faster', b'\x1b[J\x1b[38;5;244mEffort\x1b[0m \x1b[97mMedium', b'Effort    '),
+            ('/security', b'[Current]', b'\x1b[J\x1b[38;5;244mSecurity  \x1b[0m\x1b[97mDefault', b'Security  default')):
             begin = len(output); send(cmd + '\r')
-            wait(lambda: b'[Current]' in output[begin:])
+            wait(lambda: marker in output[begin:])
             send('\r'); wait(lambda: output.endswith(b'\x1b[2C'))
             # Everything after the picker clears itself is what stays on screen.
             chosen = output[begin:]
             # Live pickers restore line wrap and the cursor once they clear.
             summary = chosen[chosen.rfind(b'\x1b[J'):].replace(b'\x1b[?7h\x1b[?25h', b'')
-            assert summary.startswith(b'\x1b[J\x1b[38;5;244m' + label + b'  \x1b[0m\x1b[97mDefault'), summary
+            assert summary.startswith(prefix), summary
             assert b'Select ' not in summary and b'[Current]' not in summary, summary
             assert echoed not in chosen, 'the runtime result is not printed a second time'
         # Ctrl+D in /effort saves the global default, like /models.
-        begin = len(output); send('/effort\r'); wait(lambda: b'[Current]' in output[begin:])
-        send('\x1b[B' * 5 + '\x04')  # default, none, minimal, low, medium, high
-        wait(lambda: json.loads((state / 'config.json').read_text()).get('reasoning_effort') == 'high')
-        send('\x1b'); wait(lambda: output.endswith(b'\x1b[2C'))
+        begin = len(output); send('/effort\r'); wait(lambda: b'Faster' in output[begin:])
+        send('\x1b[C\x04')  # Medium -> High, then Ctrl+D
+        default_agent = lambda: (state / 'agents' / 'default.md').read_text()
+        wait(lambda: 'reasoning_effort: high' in default_agent() and output.endswith(b'\x1b[2C'))
         # /config sets the global security mode and hides thinking.
         command('/config security full hide-thinking on')
         saved = json.loads((state / 'config.json').read_text())
-        assert saved['security_mode'] == 'full' and saved['hide_thinking'] is True, saved
+        assert 'security_mode: full' in default_agent() and saved['hide_thinking'] is True, saved
         command('/config security default hide-thinking off')
-        (state / 'config.json').write_text(json.dumps(config))
-        assert 'Usage: /auth chatgpt|claude|opencode|openrouter|ollama|firecrawl' in command('/auth unknown')
+        write_config(state / 'config.json', json.dumps(config))
+        assert 'Usage: /auth chatgpt|claude|antigravity|opencode|openrouter|ollama|firecrawl' in command('/auth unknown')
         assert 'Unknown command' in command('/oauth codex')
         assert 'Install Claude Code' in command('/auth claude')
         send('/auth opencode\r')
@@ -329,37 +342,71 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         assert stat.S_IMODE(firecrawl_token.stat().st_mode) == 0o600
         assert firecrawl_key.encode() not in output, 'Firecrawl key is masked'
         assert firecrawl_key not in (state / 'history').read_text(), 'Firecrawl key does not enter command history'
-        model_header = 'Models (↕) [Type to search · ←/→ effort · Enter select · Ctrl+D set default · Esc to exit]:'.encode()
+        model_header = '←/→ effort · Enter select · Ctrl+D set default · Esc to exit'.encode()
         def open_model_picker():
             begin = len(output)
             send('/models\r')
             wait(lambda: model_header in output[begin:] and b'Second Test Model' in output[begin:])
             return begin
 
-        open_model_picker()
+        default_before = (state / 'agents' / 'default.md').read_text()
+        begin = open_model_picker()
+        frame = ANSI.sub('', output[begin:].decode()).replace('\r', '')
+        assert 'Default gpt-5.6-luna · high\nSearch: ' in frame and '[Default]' not in frame, frame
+        assert b'\x1b[97mgpt-5.6-luna\x1b[0m' in output[begin:]
+        assert '\x1b[38;5;244m · \x1b[0m\x1b[97mhigh'.encode() in output[begin:]
+        assert re.search(r'❯ gpt-5.6-luna .*\[Current\]', frame), frame
         send('\x1b[B\r')
         wait(lambda: json.loads(location_path.read_text()).get('model') == 'opencode-go/kimi-first'
              and output.endswith(b'\x1b[2C'))
-        assert json.loads((state / 'config.json').read_text())['model'] == 'mock-model'
+        assert (state / 'agents' / 'default.md').read_text() == default_before, 'a chat pick keeps the default model'
+
+        # Changing only effort must confirm the new value after the picker closes.
+        for keys, expected in [('\x1b[D', 'low'), ('\x1b[C', 'medium')]:
+            open_model_picker()
+            begin = len(output)
+            send(keys + '\r')
+            wait(lambda: json.loads(location_path.read_text()).get('reasoning_effort') == expected
+                 and output.endswith(b'\x1b[2C'))
+            saved = json.loads(location_path.read_text())
+            assert saved['model'] == 'opencode-go/kimi-first'
+            result = output[begin:]
+            summary = result[result.rfind(b'\x1b[J'):]
+            plain = ANSI.sub('', summary.decode()).replace('\r', '')
+            assert f'Model First Test Model · Effort {expected.capitalize()}\n' in plain, plain
+            assert b'\x1b[38;5;244mEffort \x1b[97m' in summary, summary
+        assert (state / 'agents' / 'default.md').read_text() == default_before
 
         # Ctrl+D saves the default and keeps the picker open with the cursor on it.
-        open_model_picker()
+        begin = open_model_picker()
+        picker = ANSI.sub('', output[begin:].decode()).replace('\r', '')
+        assert re.search(r'❯ ?First Test Model .*\[Current\]', picker), picker
+        assert picker.index('❯ First Test Model') < picker.index('  gpt-5.6-luna'), picker
+        assert b'\x1b[38;5;214m  [Current]' in output[begin:]
+        # Previewing a different effort hides Current. Cycling back restores it.
+        for key, current in [('\x1b[C', False), ('\x1b[D', True)]:
+            begin = len(output); send(key)
+            wait(lambda: b'Second Test Model' in output[begin:])
+            frame = ANSI.sub('', output[begin:].decode()).replace('\r', '')
+            assert ('[Current]' in frame) == current, frame
         begin = len(output); send('\x1b[B\x1b[B\x04')
-        wait(lambda: json.loads((state / 'config.json').read_text()).get('model') == 'opencode-go/kimi-second')
+        wait(lambda: 'model: opencode-go/kimi-second' in (state / 'agents' / 'default.md').read_text())
         def default_repainted():
             frames = ANSI.sub('', output[begin:].decode(errors='replace')).replace('\r', '')
-            return re.search(r'❯ ?Second Test Model .*\[Default\]', frames) is not None
+            return 'Default Second Test Model · ' in frames and '❯ Second Test Model' in frames
         wait(default_repainted)
         assert not output.endswith(b'\x1b[2C'), 'Ctrl+D keeps the model picker open'
         send('\x1b')
         wait(lambda: output.endswith(b'\x1b[2C') and b'Default model' in output[begin:])
+        assert 'Default model Second Test Model · Effort Medium' in ANSI.sub('', output[begin:].decode())
         saved = json.loads((state / 'config.json').read_text())
         assert saved['provider'] == 'opencode-go' and saved['url'].endswith('/chat/completions')
         assert saved['context_limit'] == 272000
         assert json.loads(location_path.read_text())['model'] == 'opencode-go/kimi-first'
         begin = open_model_picker()
         picker = ANSI.sub('', output[begin:].decode()).replace('\r', '')
-        assert re.search(r'Second Test Model .*\[Default\]', picker), picker
+        assert 'Default Second Test Model · ' in picker and '[Default]' not in picker, picker
+        assert re.search(r'❯ First Test Model .*\[Current\]', picker), picker
         send('\x1b')
         wait(lambda: output.endswith(b'\x1b[2C'))
         assert json.loads(location_path.read_text())['model'] == 'opencode-go/kimi-first'
@@ -379,7 +426,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
         wait(lambda: b'Search: SECOND test' in output[begin:] and b'(1/' in output[begin:])
         send('\r')
         wait(lambda: 'model' not in json.loads(location_path.read_text()) and output.endswith(b'\x1b[2C'))
-        (state / 'config.json').write_text(json.dumps(config))
+        write_config(state / 'config.json', json.dumps(config))
         project = root / 'menu-project'
         command('/cwd ' + str(root))
         project.mkdir()

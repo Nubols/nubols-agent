@@ -12,12 +12,13 @@ import sys
 import tempfile
 import termios
 import time
+from nubols_home import write_config
 
 binary = str(Path(sys.argv[1]).resolve())
 with tempfile.TemporaryDirectory(prefix='nubols-startup-') as directory:
     state = Path(directory) / 'state'
     state.mkdir()
-    (state / 'config.json').write_text(json.dumps({
+    write_config(state / 'config.json', json.dumps({
         'provider': 'mock', 'model': 'mock-model', 'url': 'http://127.0.0.1:1/agent'}))
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(('NUBOLS_', 'LINENOISE_'))}
@@ -45,6 +46,8 @@ with tempfile.TemporaryDirectory(prefix='nubols-startup-') as directory:
             # Do not answer terminal queries or send a key before this assertion.
             wait(lambda: b'\x1b[0K> ' in output)
             assert b'\x1b[6n' not in output
+            header = '\x1b[38;5;244m · \x1b[38;5;244mMock-Model\x1b[38;5;244m · \x1b[38;5;244mMedium\x1b[0m'
+            assert header.encode() in output, output[:1500]
             wait(lambda: b'cannot watch' in output and b'webhook hooks are inactive' in output)
             wait(lambda: output.endswith(b'\x1b[2C'))
             assert b'\x1b[0K> ' in output[output.rfind(b'cannot watch'):], 'startup diagnostics restore the composer'
@@ -56,7 +59,8 @@ with tempfile.TemporaryDirectory(prefix='nubols-startup-') as directory:
                 {'event': 'file', 'path': changed, 'prompt': 'Missing file'}]}))
             wait(lambda: changed.encode() in output[begin:])
             wait(lambda: b'draft\nsecond' in output[output.rfind(changed.encode()):].replace(b'\r', b''))
-            os.write(master, b'\x15')
+            # Ctrl-U deletes one line, then the newline before it: three clear 'draft\nsecond'.
+            os.write(master, b'\x15\x15\x15')
 
             # Recover the real size and check that the first input is preserved.
             fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 100, 0, 0))

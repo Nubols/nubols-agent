@@ -3,13 +3,13 @@
 #include "config/frontmatter.hpp"
 #include "runtime/execution/run_context.hpp"
 #include "runtime/paths.hpp"
+#include "util/crypto.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
-#include <openssl/sha.h>
 #include <sstream>
 
 namespace nebula::runtime {
@@ -19,7 +19,7 @@ struct File {
     std::string kind, name, path, scope;
     fs::file_time_type modified;
     uintmax_t size;
-    std::array<unsigned char, SHA256_DIGEST_LENGTH> fingerprint;
+    std::array<unsigned char, nebula::util::kSha256DigestLength> fingerprint;
     std::string content;
     bool operator==(const File& other) const {
         return kind == other.kind && name == other.name && path == other.path && modified == other.modified && size == other.size &&
@@ -197,13 +197,13 @@ std::shared_ptr<const CapabilitySnapshot> capabilities(const std::string& cwd) {
             errors.push_back({path.string(), ec.message(), 0});
             return;
         }
-        std::array<unsigned char, SHA256_DIGEST_LENGTH> fingerprint{};
+        std::array<unsigned char, nebula::util::kSha256DigestLength> fingerprint{};
         std::string content;
         // Filesystems can coalesce timestamps for rapid same-size edits. Hash
         // definitions only, never sibling skill assets.
         try {
             content = read(path.string());
-            SHA256(reinterpret_cast<const unsigned char*>(content.data()), content.size(), fingerprint.data());
+            nebula::util::sha256(content.data(), content.size(), fingerprint.data());
         } catch (const std::exception& error) {
             errors.push_back({path.string(), error.what(), 0});
             return;
@@ -247,7 +247,7 @@ std::shared_ptr<const CapabilitySnapshot> capabilities(const std::string& cwd) {
                     add(path, kind, path.stem().string(), scope);
             }
         }
-        for (const auto& name : {"hooks.json", "mcp.json", "default-agent.md"})
+        for (const auto& name : {"hooks.json", "mcp.json"})
             add(fs::path(dir) / name, "config", name, scope);
     }
     std::vector<fs::path> ancestors;
@@ -305,8 +305,8 @@ std::shared_ptr<const CapabilitySnapshot> capabilities(const std::string& cwd) {
                             auto hook = parse_hook_definition(item);
                             const auto identity = hook.name.empty() ? file.path + "#" + std::to_string(index) : hook.name;
                             const auto definition = item.dump();
-                            std::array<unsigned char, SHA256_DIGEST_LENGTH> revision{};
-                            SHA256(reinterpret_cast<const unsigned char*>(definition.data()), definition.size(), revision.data());
+                            std::array<unsigned char, nebula::util::kSha256DigestLength> revision{};
+                            nebula::util::sha256(definition.data(), definition.size(), revision.data());
                             hook.source_file = file.path;
                             hook.source_id = file.path + "#" + identity +
                                              std::string(reinterpret_cast<const char*>(revision.data()), revision.size());
@@ -379,18 +379,6 @@ std::shared_ptr<const CapabilitySnapshot> capabilities(const std::string& cwd) {
                         source.scope = file.scope;
                     }
                 }
-            } else if (file.kind == "config" && file.name == "default-agent.md") {
-                auto def = parse_agent_md(file.content);
-                // The Default agent's model, effort and security are the
-                // global /config ones; the file never overrides them.
-                def.model.reset();
-                def.reasoning_effort.reset();
-                def.thinking.reset();
-                def.security_mode.reset();
-                def.name = "Default";
-                def.source_file = file.path;
-                def.source_revision.assign(reinterpret_cast<const char*>(file.fingerprint.data()), file.fingerprint.size());
-                snapshot->default_agent = std::move(def);
             } else if (file.kind == "project") {
                 snapshot->rules.push_back(
                     {{file.kind, "AGENTS.md", file.path, file.scope, {}},
@@ -423,6 +411,17 @@ std::shared_ptr<const CapabilitySnapshot> capabilities(const std::string& cwd) {
         auto winner = sources.find({file.kind, file.name});
         if (winner != sources.end() && winner->second.path == file.path)
             snapshot->rules.push_back({winner->second, snapshot->rule_texts.at(file.name)});
+    }
+    // Default is an ordinary profile file (agents/default.md, innermost wins as
+    // a whole) with a built-in fallback. It stays out of the named-agent map:
+    // omitted selectors keep the ordinary catalog instead of meaning "none".
+    if (const auto found = snapshot->agents.find("default"); found != snapshot->agents.end()) {
+        snapshot->default_agent = std::move(found->second);
+        snapshot->default_agent->name = "Default";
+        snapshot->agents.erase(found);
+    } else {
+        snapshot->default_agent = bundled_default();
+        sources[{"agents", "default"}] = {"agents", "default", "bundled:default", "bundled", {}};
     }
     if (!snapshot->agents.count("configurer")) {
         snapshot->agents.emplace("configurer", bundled_configurer());

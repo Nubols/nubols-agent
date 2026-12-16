@@ -4,6 +4,7 @@ still running is moved to a background terminal (not stopped), and the tool
 result names it; an answer still streaming is cut and its partial text kept."""
 import http.server, json, os, socket, subprocess, sys, tempfile, threading, time, urllib.request
 from pathlib import Path
+from nubols_home import write_config
 
 asked = []  # (chat, last message) of each model request
 
@@ -20,7 +21,9 @@ class Provider(http.server.BaseHTTPRequestHandler):
         if 'You generate descriptive conversation titles.' in request.get('system', ''):
             self.send({'type': 'text', 'content': 'Steer Test'})
         else:
-            last = request['messages'][-1]
+            # The step's status line (a silent event) follows its tool results.
+            history = [m for m in request['messages'] if m.get('event') != 'status']
+            last = history[-1]
             asked.append(last)
             content = str(last.get('content', ''))
             try:
@@ -28,7 +31,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
                     self.send({'type': 'tool', 'name': 'bash', 'args': {'cmd': 'touch started; sleep 4; echo LONG_DONE'}})
                 elif last.get('role') == 'user' and content == 'watch it':
                     self.send({'type': 'tool', 'name': 'bash', 'args': {'cmd': 'sleep 3; echo LAST_LINE; sleep 0.15', 'background': True}})
-                elif last.get('role') == 'tool_result' and last.get('name') == 'bash' and 'LAST_LINE' in json.dumps(request['messages'][-2:]):
+                elif last.get('role') == 'tool_result' and last.get('name') == 'bash' and 'LAST_LINE' in json.dumps(history[-2:]):
                     self.send({'type': 'tool', 'name': 'terminal', 'args': {'action': 'read', 'name': last['result']['terminal'],
                                                                            'timeout': 10, 'until': 'LAST_LINE'}})
                 elif last.get('role') == 'user' and content == 'talk long':
@@ -51,7 +54,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-steer-') as directory:
     threading.Thread(target=provider.serve_forever, daemon=True).start()
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0)); port = sock.getsockname()[1]
-    (state / 'config.json').write_text(json.dumps({'model': 'mock-model', 'provider': 'mock', 'auto_summarize': False,
+    write_config(state / 'config.json', json.dumps({'model': 'mock-model', 'provider': 'mock', 'auto_summarize': False,
         'url': f'http://127.0.0.1:{provider.server_port}/agent'}))
     env = {k: v for k, v in os.environ.items() if not k.startswith('NUBOLS_')}
     env.update(HOME=directory, NUBOLS_MODELS_FETCH='0', NUBOLS_HTTP_TOKEN='steer-test', NUBOLS_HTTP_PORT=str(port))

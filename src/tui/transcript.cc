@@ -1,12 +1,12 @@
 #include "tui/transcript.hpp"
 #include "linenoise.h"
-#include "runtime/execution/event_channel.hpp"
 
-#include "runtime/input_images.hpp"
-#include "tools/presentation.hpp"
 #include "tui/colors.hpp"
 #include "tui/markdown.hpp"
+#include "util/attached_files.hpp"
+#include "util/tool_display.hpp"
 
+#include "platform/terminal.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -15,8 +15,6 @@
 #include <iomanip>
 #include <iostream>
 #include <sstream>
-#include <sys/ioctl.h>
-#include <unistd.h>
 #include <utility>
 
 namespace tui {
@@ -45,19 +43,6 @@ std::string compact_preview(std::string text, std::size_t max_len) {
     return text;
 }
 
-std::string format_tool_args(const json& args) {
-    if (!args.is_object() || args.empty())
-        return "";
-    std::string out;
-    for (const auto& [key, value] : args.items()) {
-        if (!out.empty())
-            out += "  ";
-        out += key + "=";
-        out += value.is_string() ? compact_preview(value.get<std::string>(), 48) : compact_preview(value.dump(), 48);
-    }
-    return out;
-}
-
 std::string format_tool_name(const std::string& name) {
     return tool_display_label(name);
 }
@@ -71,11 +56,7 @@ static std::string clip_cells(const std::string& text, std::size_t budget) {
             std::size_t size = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
             if (end + size > text.size())
                 break;
-            unsigned int glyph = lead & (size == 1 ? 0x7f : size == 2 ? 0x1f : size == 3 ? 0x0f : 0x07);
-            for (std::size_t i = 1; i < size; ++i)
-                glyph = (glyph << 6) | (static_cast<unsigned char>(text[end + i]) & 0x3f);
-            const int measured = wcwidth(static_cast<wchar_t>(glyph));
-            const auto width = static_cast<std::size_t>(measured < 0 ? 1 : measured);
+            const auto width = linenoiseDisplayWidth(text.data() + end, size);
             if (cells + width > limit)
                 break;
             cells += width;
@@ -96,9 +77,7 @@ static void render_tool_header(const std::string& name, const json& args, std::s
         primary = args.value("cmd", args.value("command", ""));
     if (name == "search_files")
         primary = args.value("pattern", "") + " in " + args.value("path", ".");
-    winsize size{};
-    ioctl(STDOUT_FILENO, TIOCGWINSZ, &size);
-    const std::size_t width = size.ws_col ? size.ws_col : 100;
+    const std::size_t width = static_cast<std::size_t>(nebula::platform::terminal_size().cols);
     const auto overhead = label.size() + 10 + reserved;
     const auto budget = width > overhead ? width - overhead : 1;
     // Commands remain a compact overview; the approval shows the full command.
@@ -450,8 +429,8 @@ static void render_list_files(const json& args, const json& result) {
 }
 
 void render_user_message(const std::string& text) {
-    std::cout << c(kPrompt) << "> " << c(kReset) << c(kUser) << compact_preview(nebula::runtime::visible_input(text), 220) << c(kReset)
-              << "\n";
+    std::cout << c(kPrompt) << "> " << c(kReset) << c(kUser) << compact_preview(nebula::util::without_attached_files(text), 220)
+              << c(kReset) << "\n";
 }
 
 void render_assistant_message(const std::string& text) {
@@ -508,9 +487,7 @@ void render_event_message(const std::string& hook, const std::string& source, co
         headline = label;
         input = text;
     }
-    winsize size{};
-    ioctl(STDOUT_FILENO, TIOCGWINSZ, &size);
-    const std::size_t width = size.ws_col ? size.ws_col : 100;
+    const std::size_t width = static_cast<std::size_t>(nebula::platform::terminal_size().cols);
     // Reserve the prefix and one terminal cell to prevent automatic wrapping.
     const auto budget = width > 8 ? width - 8 : 1;
     std::cout << (blank_row ? "\r\n" : "\r\033[2K") << c(kCyan) << "[hook]" << c(kReset) << " " << c(kWhite)
@@ -535,9 +512,7 @@ void render_event(const json& message, bool blank_row) {
 void render_event_output(const std::string& text) {
     if (text.empty())
         return;
-    winsize size{};
-    ioctl(STDOUT_FILENO, TIOCGWINSZ, &size);
-    const std::size_t width = size.ws_col ? size.ws_col : 100;
+    const std::size_t width = static_cast<std::size_t>(nebula::platform::terminal_size().cols);
     const auto preview = make_preview(text, 5, width > 3 ? width - 3 : 1);
     for (const auto& line : preview.lines)
         std::cout << c(kGray) << "  " << line << c(kReset) << "\r\n";
@@ -547,8 +522,10 @@ void render_event_output(const std::string& text) {
 
 void render_tool_call_pending(const std::string& name, const json& args, const std::string& status) {
     render_tool_header(name, args, status.empty() ? 0 : linenoiseDisplayWidth(status.data(), status.size()) + 3);
-    if (!status.empty())
-        std::cout << c(kGray) << " · " << status << c(kReset);
+    if (!status.empty()) {
+        const char* status_color = status == "Awaiting permission" ? kWarn : status == "Cancelling" ? kStop : kBlue;
+        std::cout << c(kGray) << " · " << c(status_color) << status << c(kReset);
+    }
     std::cout << std::flush;
 }
 
@@ -586,8 +563,14 @@ void render_tool_call_result(const std::string& name, const json& args, const js
                                                      : "Exit " + std::to_string(exit_code_of(result, -1));
     }
     render_tool_header(name, args, summary.empty() ? 0 : linenoiseDisplayWidth(summary.data(), summary.size()) + 3);
-    if (!summary.empty())
-        std::cout << c(kGray) << " · " << summary << c(kReset);
+    if (!summary.empty()) {
+        const bool non_zero_exit = name == "bash" && result.contains("exit_code") && exit_code_of(result, 0) != 0;
+        const char* summary_color = (!success || result.value("timed_out", false) || non_zero_exit) ? kOff
+                                    : result.value("cancelled", false)                              ? kStop
+                                    : (name == "bash" && result.value("running", false))            ? kBlue
+                                                                                                    : kSuccess;
+        std::cout << c(kGray) << " · " << c(summary_color) << summary << c(kReset);
+    }
     std::cout << "\n" << approval_context;
     if (!compact) {
         // Exit status is already on the header, so the preview needs no extra row.
@@ -683,6 +666,8 @@ void render_recent_messages(const json& messages, std::size_t count, bool full_u
             render_thinking_message(msg.value("content", ""));
         } else if (role == "event" && (msg.value("event", "") == "terminal" || msg.value("event", "") == "subagent")) {
             render_notice_message(msg);
+        } else if (role == "event" && msg.value("event", "") == "run_error") {
+            std::cout << c(kRed) << "[error] " << msg.value("content", "") << c(kReset) << "\n";
         } else if (role == "event") {
             if (!msg.value("silent", false) &&
                 !(msg.value("hook", "") == "workspace" && msg.value("passive", false) && !msg.value("change_id", "").empty()))
@@ -719,16 +704,7 @@ void render_recent_messages(const json& messages, std::size_t count, bool full_u
 
 namespace tui {
 
-void buffer_run_event(BufferedRunOutput& output, const SessionEvent& record) {
-    if (record.kind() == SessionEvent::Kind::Text) {
-        output.text += record.text();
-        return;
-    }
-    if (record.kind() == SessionEvent::Kind::Thinking) {
-        output.thinking += record.text();
-        return;
-    }
-    const auto& event = record.data();
+void buffer_run_event(BufferedRunOutput& output, const json& event) {
     const auto type = event.value("type", "");
     if (type == "text")
         output.text += event.value("content", "");

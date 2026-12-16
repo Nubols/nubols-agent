@@ -17,6 +17,10 @@ then, it is **not stopped**. It moves to a background terminal, named `bash-1`,
 terminal's name. The agent can also start a
 command there at once (`background: true`), for servers and watchers.
 
+Commands run this way cannot read your keyboard: their input is empty, and one
+that needs a terminal to ask something (a `sudo` password) fails at once. The
+agent uses an [interactive terminal](#interactive-programs) for those.
+
 When a background terminal finishes, the agent is told once, with the exit
 code and last lines. Subagents report their completion the same way.
 

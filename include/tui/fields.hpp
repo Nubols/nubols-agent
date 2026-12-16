@@ -1,20 +1,21 @@
 #pragma once
 #include "linenoise.h"
+#include "platform/terminal.hpp"
 #include "tui/colors.hpp"
 #include <algorithm>
 #include <iostream>
 #include <string>
-#include <sys/ioctl.h>
-#include <unistd.h>
 #include <vector>
 
 namespace tui {
 inline size_t field_columns() {
-    winsize size{};
-    return ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) == 0 && size.ws_col ? size.ws_col : 80;
+    return static_cast<size_t>(nebula::platform::terminal_size().cols);
 }
 inline std::string field_value(const std::string& text) {
     return std::string(c(kWhite)) + text + c(kReset);
+}
+inline std::string colored_field(const std::string& text, const char* color) {
+    return std::string(c(color)) + text + c(kReset);
 }
 inline size_t field_width(const std::string& text) {
     size_t width = 0;
@@ -60,5 +61,26 @@ inline void print_fields(const std::string& name, const std::vector<std::string>
 }
 inline void print_field(const std::string& name, const std::string& value) {
     print_fields(name, {field_value(value)});
+}
+inline void print_status(const std::string& label, const std::string& value, const std::string& detail = "",
+                         const char* color = kWhite) {
+    std::vector<std::string> fields = {colored_field(value, color)};
+    if (!detail.empty())
+        fields.push_back(colored_field(detail, kGray));
+    print_fields(label, fields, 0);
+}
+inline std::string format_duration(long long total_seconds) {
+    if (total_seconds < 0)
+        total_seconds = 0;
+    const long long hours = total_seconds / 3600;
+    const long long minutes = (total_seconds % 3600) / 60;
+    const long long secs = total_seconds % 60;
+    std::string out;
+    if (hours > 0)
+        out += std::to_string(hours) + "h ";
+    if (hours > 0 || minutes > 0)
+        out += std::to_string(minutes) + "m ";
+    out += std::to_string(secs) + "s";
+    return out;
 }
 } // namespace tui

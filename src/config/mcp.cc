@@ -1,6 +1,8 @@
 #include "config/mcp.hpp"
 #include "config/env.hpp"
-#include "platform/process.hpp"
+#include "platform/subprocess.hpp"
+#include "platform/terminal.hpp"
+#include "platform/tls.hpp"
 #include "runtime/configuration/capabilities.hpp"
 #include "runtime/configuration/mcp_auth.hpp"
 #include "runtime/execution/background_events.hpp"
@@ -22,11 +24,7 @@
 #include <vector>
 
 #include <curl/curl.h>
-#include <fcntl.h>
-#include <poll.h>
-#include <sys/wait.h>
 #include <thread>
-#include <unistd.h>
 #include <unordered_set>
 
 // ── Abstract MCP session ──────────────────────────────────────────────────────
@@ -135,9 +133,7 @@ static std::string default_mcp_description(const json& cfg) {
 // ── Transport 1: stdio ────────────────────────────────────────────────────────
 
 struct MCPProcess : MCPSession {
-    pid_t pid = -1;
-    int in_fd = -1;
-    int out_fd = -1;
+    std::unique_ptr<nebula::platform::Subprocess> proc;
     std::string read_buf;
 
     MCPProcess() = default;
@@ -145,62 +141,29 @@ struct MCPProcess : MCPSession {
     MCPProcess& operator=(const MCPProcess&) = delete;
 
     ~MCPProcess() override {
-        if (in_fd != -1)
-            close(in_fd);
-        if (out_fd != -1)
-            close(out_fd);
-        if (pid != -1) {
-            kill(-pid, SIGTERM);
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
-            siginfo_t status{};
-            while (waitid(P_PID, pid, &status, WEXITED | WNOHANG | WNOWAIT) == 0 && !status.si_pid &&
-                   std::chrono::steady_clock::now() < deadline)
-                usleep(1000);
-            kill(-pid, SIGKILL);
-            while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {
-            }
+        if (proc) {
+            proc->close_stdin();
+            proc->terminate(150);
         }
     }
 
     using Deadline = std::chrono::steady_clock::time_point;
-    bool wait_ready(int fd, short events, Deadline deadline) {
-        while (!mcp_cancelled()) {
-            if (std::chrono::steady_clock::now() >= deadline) {
-                transport_failed = true;
-                error = "MCP stdio request timed out";
-                return false;
-            }
-            pollfd descriptor{fd, events, 0};
-            const int ready = poll(&descriptor, 1, 20);
-            if (ready > 0)
-                return true; // read/write reports EOF or a broken pipe.
-            if (ready < 0 && errno != EINTR) {
-                transport_failed = true;
-                error = "MCP stdio poll failed";
-                return false;
-            }
-        }
-        transport_failed = true;
-        error = "MCP stdio request cancelled";
-        return false;
-    }
     bool write_msg(const json& msg, Deadline deadline) {
-        std::string line = msg.dump() + "\n";
-        const char* p = line.data();
-        size_t rem = line.size();
-        while (rem > 0) {
-            if (!wait_ready(in_fd, POLLOUT, deadline))
-                return false;
-            ssize_t n = write(in_fd, p, std::min(rem, size_t(4096)));
-            if (n < 0 && (errno == EINTR || errno == EAGAIN))
-                continue;
-            if (n <= 0) {
-                transport_failed = true;
-                error = "MCP stdio connection closed while writing";
-                return false;
-            }
-            p += n;
-            rem -= static_cast<size_t>(n);
+        if (mcp_cancelled()) {
+            transport_failed = true;
+            error = "MCP stdio request cancelled";
+            return false;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            transport_failed = true;
+            error = "MCP stdio request timed out";
+            return false;
+        }
+        const std::string line = msg.dump() + "\n";
+        if (!proc || !proc->write_stdin(line.data(), line.size())) {
+            transport_failed = true;
+            error = "MCP stdio connection closed while writing";
+            return false;
         }
         return true;
     }
@@ -214,16 +177,21 @@ struct MCPProcess : MCPSession {
             auto pos = read_buf.find('\n');
             if (pos != std::string::npos) {
                 std::string line = read_buf.substr(0, pos);
+                if (!line.empty() && line.back() == '\r')
+                    line.pop_back();
                 read_buf = read_buf.substr(pos + 1);
                 return line;
             }
-            if (!wait_ready(out_fd, POLLIN, deadline))
+            if (std::chrono::steady_clock::now() >= deadline) {
+                transport_failed = true;
+                error = "MCP stdio request timed out";
                 return {};
+            }
             char buf[1024];
-            ssize_t n = read(out_fd, buf, sizeof(buf));
-            if (n < 0 && (errno == EINTR || errno == EAGAIN))
+            const int n = proc ? proc->read_stdout(buf, sizeof(buf), 20) : -1;
+            if (n == 0)
                 continue;
-            if (n <= 0) {
+            if (n < 0) {
                 transport_failed = true;
                 error = "MCP stdio connection closed while reading";
                 std::string line = read_buf;
@@ -278,74 +246,29 @@ struct MCPProcess : MCPSession {
 };
 
 static std::unique_ptr<MCPProcess> spawn_stdio(const std::string& name, const json& cfg, const std::string& cwd) {
-    std::vector<std::string> args;
+    nebula::platform::SubprocessOptions opts;
     for (auto& a : cfg["command"])
-        args.push_back(a.get<std::string>());
-    if (args.empty())
+        opts.argv.push_back(a.get<std::string>());
+    if (opts.argv.empty())
         return nullptr;
-
-    int sp[2], rp[2];
-    if (nebula::platform::pipe_cloexec(sp))
-        return nullptr;
-    if (nebula::platform::pipe_cloexec(rp)) {
-        close(sp[0]);
-        close(sp[1]);
-        return nullptr;
-    }
-
+    opts.cwd = cwd;
+    opts.stdin_pipe = true;
+    opts.stdout_pipe = true;
     // Background protocol servers must not repaint an interactive terminal.
     // Preserve redirected stderr for headless callers and log collection.
-    const int stderr_sink = isatty(STDERR_FILENO) ? open("/dev/null", O_WRONLY | O_CLOEXEC) : -1;
-    pid_t pid = fork();
-    if (pid < 0) {
-        if (stderr_sink >= 0)
-            close(stderr_sink);
-        close(sp[0]);
-        close(sp[1]);
-        close(rp[0]);
-        close(rp[1]);
+    opts.stderr_null = nebula::platform::is_stderr_tty();
+    opts.own_process_tree = true;
+    if (cfg.contains("env") && cfg["env"].is_object())
+        for (auto& [k, v] : cfg["env"].items())
+            opts.env[k] = expand_env_vars(v.get<std::string>());
+
+    auto child = nebula::platform::Subprocess::spawn(opts);
+    if (!child)
         return nullptr;
-    }
-
-    if (pid == 0) {
-        setsid();
-        if (!cwd.empty() && chdir(cwd.c_str()) != 0)
-            _exit(126);
-        if (stderr_sink >= 0) {
-            dup2(stderr_sink, STDERR_FILENO);
-            close(stderr_sink);
-        }
-        dup2(sp[0], STDIN_FILENO);
-        dup2(rp[1], STDOUT_FILENO);
-        close(sp[0]);
-        close(sp[1]);
-        close(rp[0]);
-        close(rp[1]);
-
-        if (cfg.contains("env") && cfg["env"].is_object())
-            for (auto& [k, v] : cfg["env"].items())
-                setenv(k.c_str(), expand_env_vars(v.get<std::string>()).c_str(), 1);
-
-        std::vector<const char*> argv;
-        for (auto& a : args)
-            argv.push_back(a.c_str());
-        argv.push_back(nullptr);
-        execvp(argv[0], const_cast<char**>(argv.data()));
-        _exit(127);
-    }
-
-    if (stderr_sink >= 0)
-        close(stderr_sink);
-    close(sp[0]);
-    close(rp[1]);
 
     auto proc = std::make_unique<MCPProcess>();
     proc->name = name;
-    proc->pid = pid;
-    proc->in_fd = sp[1];
-    proc->out_fd = rp[0];
-    fcntl(proc->in_fd, F_SETFL, fcntl(proc->in_fd, F_GETFL) | O_NONBLOCK);
-    fcntl(proc->out_fd, F_SETFL, fcntl(proc->out_fd, F_GETFL) | O_NONBLOCK);
+    proc->proc = std::move(child);
     return proc;
 }
 
@@ -370,6 +293,7 @@ struct MCPHttpSession : MCPSession {
         });
         auto post = [&](const std::string& token, long& status, std::string& challenge) {
             CURL* curl = curl_easy_init();
+            nebula::platform::configure_curl_tls(curl);
             if (!curl)
                 return std::string{};
             std::string response;

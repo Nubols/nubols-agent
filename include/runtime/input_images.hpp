@@ -8,5 +8,4 @@ struct InputImage {
 };
 // Shared, explicit attachment-footer contract used by the TUI and Runtime UI.
 std::vector<InputImage> input_images(const std::string& content);
-std::string visible_input(const std::string& content);
 } // namespace nebula::runtime

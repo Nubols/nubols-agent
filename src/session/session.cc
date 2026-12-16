@@ -3,9 +3,13 @@
 #include "runtime/execution/run_context.hpp"
 #include "runtime/paths.hpp"
 #include "runtime/usage/usage.hpp"
+#include "session/pending_input.hpp"
 #include "util/file_lock.hpp"
 #include "util/json_io.hpp"
 
+#include "platform/fs.hpp"
+#include "platform/process.hpp"
+#include "util/crypto.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -15,17 +19,14 @@
 #include <fstream>
 #include <functional>
 #include <map>
-#include <openssl/evp.h>
-#include <openssl/rand.h>
 #include <sstream>
 #include <stdexcept>
-#include <sys/stat.h>
-#include <unistd.h>
 
 namespace fs = std::filesystem;
 
 static std::map<std::string, json>& transient_usage_states();
 static std::mutex& transient_state_mutex();
+static json load_transient_messages(const std::string& chat_name);
 static std::map<std::string, std::string>& transient_opencode_ids() {
     static std::map<std::string, std::string> ids;
     return ids;
@@ -83,7 +84,7 @@ std::string new_transient_chat_id() {
     static std::mutex mtx;
     static unsigned long seq = 0;
     std::lock_guard<std::mutex> lock(mtx);
-    return "__nebula_untitled_" + std::to_string(getpid()) + "_" + std::to_string(++seq);
+    return "__nebula_untitled_" + std::to_string(nebula::platform::process_id()) + "_" + std::to_string(++seq);
 }
 
 std::string nebula_dir() {
@@ -100,7 +101,9 @@ std::vector<std::string> find_nebula_dirs() {
 
 static std::string chats_dir() {
     std::string dir = nebula_dir() + "/chats";
-    mkdir(dir.c_str(), 0700);
+    std::error_code ec;
+    if (fs::create_directories(dir, ec))
+        nebula::platform::restrict_dir_permissions(dir);
     return dir;
 }
 
@@ -142,7 +145,7 @@ long long message_timestamp_ms() {
 
 static std::string usage_event_id() {
     unsigned char bytes[16];
-    if (RAND_bytes(bytes, sizeof(bytes)) == 1) {
+    if (nebula::util::random_bytes(bytes, sizeof(bytes))) {
         static const char hex[] = "0123456789abcdef";
         std::string out;
         out.reserve(sizeof(bytes) * 2);
@@ -156,7 +159,8 @@ static std::string usage_event_id() {
     static std::mutex fallback_mtx;
     static unsigned long long fallback_seq = 0;
     std::lock_guard<std::mutex> lock(fallback_mtx);
-    return std::to_string(getpid()) + "-" + std::to_string(message_timestamp_ms()) + "-" + std::to_string(++fallback_seq);
+    return std::to_string(nebula::platform::process_id()) + "-" + std::to_string(message_timestamp_ms()) + "-" +
+           std::to_string(++fallback_seq);
 }
 
 std::vector<std::string> list_chats() {
@@ -183,8 +187,8 @@ std::vector<std::string> list_chats() {
 bool chat_exists(const std::string& name) {
     if (is_transient_chat(name))
         return false;
-    std::ifstream f(chat_path(name));
-    return f.is_open();
+    std::error_code ec;
+    return fs::is_regular_file(chat_path(name), ec);
 }
 
 json durable_chat_messages(const json& messages) {
@@ -201,7 +205,7 @@ json durable_chat_messages(const json& messages) {
 
 json load_chat(const std::string& name) {
     if (is_transient_chat(name))
-        return json::array();
+        return load_transient_messages(name);
     json messages = nebula::json_io::load_array(chat_path(name));
     auto& items = messages.get_ref<json::array_t&>();
     items.erase(std::remove_if(items.begin(), items.end(),
@@ -217,36 +221,53 @@ std::string history_lock_target(const std::string& name) {
     const fs::path path(chat_path(name));
     return (path.parent_path() / ("." + path.filename().string())).string();
 }
-std::string history_revision(const std::string& name) {
-    const auto path = chat_path(name);
+std::string file_revision(const std::string& path) {
     if (!fs::exists(path))
         return "missing";
-    std::ifstream input(path, std::ios::binary);
-    if (!input)
-        throw std::runtime_error("Cannot read chat history revision");
-    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> hash(EVP_MD_CTX_new(), EVP_MD_CTX_free);
-    if (!hash || EVP_DigestInit_ex(hash.get(), EVP_sha256(), nullptr) != 1)
-        throw std::runtime_error("Cannot initialize chat history revision");
-    std::array<char, 8192> buffer{};
-    while (input.read(buffer.data(), buffer.size()) || input.gcount()) {
-        if (EVP_DigestUpdate(hash.get(), buffer.data(), static_cast<size_t>(input.gcount())) != 1)
-            throw std::runtime_error("Cannot calculate chat history revision");
-    }
-    if (input.bad())
-        throw std::runtime_error("Cannot read chat history revision");
-    std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
-    unsigned length = 0;
-    if (EVP_DigestFinal_ex(hash.get(), digest.data(), &length) != 1)
-        throw std::runtime_error("Cannot finish chat history revision");
+    const auto digest = nebula::util::sha256_file(path);
+    if (!digest)
+        throw std::runtime_error("Cannot calculate chat history revision");
     static const char hex[] = "0123456789abcdef";
     std::string result;
-    for (unsigned i = 0; i < length; ++i) {
-        result += hex[digest[i] >> 4];
-        result += hex[digest[i] & 15];
+    result.reserve(digest->size() * 2);
+    for (unsigned char byte : *digest) {
+        result += hex[byte >> 4];
+        result += hex[byte & 15];
     }
     return result;
 }
+std::string history_revision(const std::string& name) {
+    return file_revision(chat_path(name));
+}
+std::string pending_path(const std::string& name) {
+    return nebula_dir() + "/pending/" + name + ".json";
+}
 } // namespace
+
+std::optional<PendingInputSnapshot> pending_input_snapshot(const std::string& chat,
+                                                           const std::function<bool(PendingInputSnapshot&)>& mutate) {
+    if (chat.empty() || chat == "." || chat == ".." || chat.find_first_of("/\\") != std::string::npos ||
+        chat.find('\0') != std::string::npos || is_transient_chat(chat) || !chat_exists(chat))
+        return std::nullopt;
+    nebula::persistence::FileLock transaction(history_lock_target(chat));
+    if (!chat_exists(chat))
+        return std::nullopt;
+    const auto path = pending_path(chat);
+    PendingInputSnapshot state{json::array(), file_revision(path)};
+    if (state.revision != "missing") {
+        // A backup may contain already consumed messages. Never replay it.
+        std::ifstream input(path);
+        state.entries = json::parse(input, nullptr, false);
+        if (!state.entries.is_array())
+            throw std::runtime_error("Cannot read pending input");
+    }
+    if (mutate && mutate(state)) {
+        if (!nebula::json_io::atomic_write_json(path, state.entries))
+            throw std::runtime_error("Cannot save pending input");
+        state.revision = file_revision(path);
+    }
+    return state;
+}
 static void save_chat_unlocked(const std::string& name, const json& messages) {
     if (is_transient_chat(name))
         return;
@@ -279,7 +300,7 @@ void update_chat(const std::string& name, const std::function<void(json&)>& muta
 }
 ChatHistorySnapshot load_chat_snapshot(const std::string& name) {
     if (is_transient_chat(name))
-        return {json::array(), "transient"};
+        return {load_transient_messages(name), "transient"};
     nebula::persistence::FileLock transaction(history_lock_target(name));
     return {load_chat(name), history_revision(name)};
 }
@@ -304,10 +325,54 @@ static std::shared_ptr<std::mutex> session_doc_mutex(const std::string& name) {
     return registry_mutex(registry, name);
 }
 
-static json load_session_doc_raw(const std::string& chat_name) {
+using SessionDocStamp = nebula::platform::FileStamp;
+
+struct SessionDocCache {
+    std::mutex mutex;
+    std::unordered_map<std::string, std::pair<SessionDocStamp, std::shared_ptr<const json>>> entries;
+};
+
+static SessionDocCache& session_doc_cache() {
+    static SessionDocCache cache;
+    return cache;
+}
+
+static bool stat_session_stamp(const std::string& path, SessionDocStamp& out) {
+    return nebula::platform::stat_file_stamp(path, out);
+}
+
+static std::shared_ptr<const json> load_session_doc_shared_raw(const std::string& chat_name) {
+    static const auto kEmpty = std::make_shared<const json>(json::object());
     if (is_transient_chat(chat_name))
-        return json::object();
-    return nebula::json_io::load_object(session_path(chat_name));
+        return kEmpty;
+    const std::string path = session_path(chat_name);
+    SessionDocStamp stamp;
+    if (!stat_session_stamp(path, stamp)) {
+        auto& cache = session_doc_cache();
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        cache.entries.erase(path);
+        return kEmpty;
+    }
+    auto& cache = session_doc_cache();
+    {
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        auto it = cache.entries.find(path);
+        if (it != cache.entries.end() && it->second.first == stamp)
+            return it->second.second;
+    }
+    auto doc = std::make_shared<const json>(nebula::json_io::load_object(path));
+    SessionDocStamp after;
+    if (stat_session_stamp(path, after) && after == stamp) {
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        if (cache.entries.size() >= 512 && !cache.entries.count(path))
+            cache.entries.erase(cache.entries.begin());
+        cache.entries[path] = {stamp, doc};
+    }
+    return doc;
+}
+
+static json load_session_doc_raw(const std::string& chat_name) {
+    return *load_session_doc_shared_raw(chat_name);
 }
 
 static void save_session_doc_raw(const std::string& chat_name, const json& doc) {
@@ -317,30 +382,39 @@ static void save_session_doc_raw(const std::string& chat_name, const json& doc) 
     if (doc.empty()) {
         std::filesystem::remove(path);
         std::filesystem::remove(path + ".bak");
+        auto& cache = session_doc_cache();
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        cache.entries.erase(path);
         return;
     }
     if (!nebula::json_io::atomic_write_json(path, doc))
         throw std::runtime_error("failed to save session settings");
+    SessionDocStamp stamp;
+    auto& cache = session_doc_cache();
+    std::lock_guard<std::mutex> lock(cache.mutex);
+    if (stat_session_stamp(path, stamp)) {
+        if (cache.entries.size() >= 512 && !cache.entries.count(path))
+            cache.entries.erase(cache.entries.begin());
+        cache.entries[path] = {stamp, std::make_shared<const json>(doc)};
+    } else {
+        cache.entries.erase(path);
+    }
 }
 
-static json load_session_doc(const std::string& chat_name) {
+static std::shared_ptr<const json> load_session_doc(const std::string& chat_name) {
     auto owner = session_doc_mutex(chat_name);
     std::lock_guard<std::mutex> lock(*owner);
-    return load_session_doc_raw(chat_name);
+    return load_session_doc_shared_raw(chat_name);
 }
 
 std::string session_settings_revision(const std::string& chat_name) {
     if (is_transient_chat(chat_name))
         return "transient";
-    struct stat info {};
-    if (stat(session_path(chat_name).c_str(), &info) != 0) {
-        if (errno == ENOENT)
-            return "missing";
-        throw std::system_error(errno, std::generic_category(), "inspect session settings");
-    }
-    return std::to_string(info.st_dev) + ":" + std::to_string(info.st_ino) + ":" + std::to_string(info.st_size) + ":" +
-           std::to_string(info.st_mtim.tv_sec) + ":" + std::to_string(info.st_mtim.tv_nsec) + ":" +
-           std::to_string(info.st_ctim.tv_sec) + ":" + std::to_string(info.st_ctim.tv_nsec);
+    nebula::platform::FileStamp info{};
+    if (!nebula::platform::stat_file_stamp(session_path(chat_name), info))
+        return "missing";
+    return std::to_string(info.dev) + ":" + std::to_string(info.ino) + ":" + std::to_string(info.size) + ":" +
+           std::to_string(info.mtime_sec) + ":" + std::to_string(info.mtime_nsec);
 }
 
 SessionSettingsSnapshot load_session_settings_snapshot(const std::string& chat_name) {
@@ -361,7 +435,7 @@ SessionSettingsSnapshot load_session_settings_snapshot(const std::string& chat_n
 
 static std::string random_session_id() {
     unsigned char bytes[16];
-    if (RAND_bytes(bytes, sizeof(bytes)) == 1) {
+    if (nebula::util::random_bytes(bytes, sizeof(bytes))) {
         static const char hex[] = "0123456789abcdef";
         std::string out = "ses_";
         out.reserve(4 + sizeof(bytes) * 2);
@@ -375,7 +449,7 @@ static std::string random_session_id() {
     static std::mutex fallback_mutex;
     static unsigned long long fallback_sequence = 0;
     std::lock_guard<std::mutex> lock(fallback_mutex);
-    return "ses_" + std::to_string(getpid()) + "-" + std::to_string(message_timestamp_ms()) + "-" +
+    return "ses_" + std::to_string(nebula::platform::process_id()) + "-" + std::to_string(message_timestamp_ms()) + "-" +
            std::to_string(++fallback_sequence);
 }
 
@@ -459,12 +533,19 @@ private:
 std::vector<std::string> chat_storage_paths(const std::string& name) {
     return {chat_path(name), chat_path(name) + ".bak", session_path(name), session_path(name) + ".bak"};
 }
+// A fork copies settings and history only. Pending input belongs to the original.
+std::vector<std::string> owned_chat_paths(const std::string& name) {
+    auto paths = chat_storage_paths(name);
+    paths.push_back(pending_path(name));
+    paths.push_back(pending_path(name) + ".bak");
+    return paths;
+}
 } // namespace
 
 bool chat_namespace_exists(const std::string& name) {
     if (is_transient_chat(name))
         return false;
-    for (const auto& path : chat_storage_paths(name)) {
+    for (const auto& path : owned_chat_paths(name)) {
         std::error_code ec;
         const auto status = fs::symlink_status(path, ec);
         if (ec && ec != std::errc::no_such_file_or_directory)
@@ -555,6 +636,8 @@ bool delete_chat(const std::string& name) {
     std::filesystem::remove(chat_path(name) + ".bak");
     std::filesystem::remove(session_path(name));
     std::filesystem::remove(session_path(name) + ".bak");
+    std::filesystem::remove(pending_path(name));
+    std::filesystem::remove(pending_path(name) + ".bak");
     return true;
 }
 
@@ -574,8 +657,8 @@ bool rename_chat(const std::string& from, const std::string& to) {
     transaction.lock_settings();
     if (!chat_exists(from))
         return false;
-    const auto sources = chat_storage_paths(from);
-    const auto targets = chat_storage_paths(to);
+    const auto sources = owned_chat_paths(from);
+    const auto targets = owned_chat_paths(to);
     if (chat_namespace_exists(to))
         return false;
 
@@ -598,6 +681,21 @@ bool rename_chat(const std::string& from, const std::string& to) {
 }
 
 // ---- Active chat ----
+
+std::string fork_latest_chat(const std::string& source) {
+    const auto snapshot = load_chat_snapshot(source);
+    auto role = [&](size_t index) {
+        return snapshot.messages[index].value("role", "");
+    };
+    size_t end = snapshot.messages.size();
+    while (end > 0 && role(end - 1) != "assistant" && role(end - 1) != "tool_result")
+        --end;
+    if (end == 0)
+        throw std::invalid_argument("No assistant message to fork yet.");
+    while (end < snapshot.messages.size() && (role(end) == "tool_use" || role(end) == "tool_result"))
+        ++end;
+    return fork_chat(source, end - 1, snapshot.revision);
+}
 
 std::string fork_chat(const std::string& source, size_t through_message, const std::string& expected_revision) {
     if (source.empty() || source == "." || source == ".." || source.find_first_of("/\\") != std::string::npos ||
@@ -791,7 +889,8 @@ void save_session_agent(const std::string& chat_name, const std::string& agent_n
 std::pair<std::string, std::string> load_session_agent(const std::string& chat_name) {
     if (is_transient_chat(chat_name))
         return {"", ""};
-    json s = load_session_doc(chat_name);
+    const auto sp = load_session_doc(chat_name);
+    const json& s = *sp;
     return {s.value("agent", ""), s.value("agent_md", "")};
 }
 
@@ -851,7 +950,8 @@ json load_session_runtime(const std::string& chat_name) {
                     out[key] = it->second[key];
         return out;
     }
-    json s = load_session_doc(chat_name);
+    const auto sp = load_session_doc(chat_name);
+    const json& s = *sp;
 
     json out = json::object();
     for (auto key : {"provider", "url", "model", "reasoning_effort"}) {
@@ -960,7 +1060,8 @@ std::string discover_project_root(const std::string& cwd) {
 }
 
 SessionLocation session_location(const std::string& name) {
-    const json doc = load_session_doc(name);
+    const auto sp = load_session_doc(name);
+    const json& doc = *sp;
     SessionLocation location;
     fs::path cwd = doc.value("cwd", ".");
     if (cwd.empty())
@@ -991,7 +1092,8 @@ bool session_belongs_to_project(const SessionLocation& location, const std::stri
 void ensure_session_location(const std::string& name) {
     if (is_transient_chat(name))
         return;
-    const json saved = load_session_doc(name);
+    const auto sp = load_session_doc(name);
+    const json& saved = *sp;
     if (saved.contains("project_root") && fs::path(saved.value("cwd", "")).is_absolute())
         return;
     const std::string cwd = load_session_cwd(name);
@@ -1004,11 +1106,10 @@ void ensure_session_location(const std::string& name) {
     });
 }
 
-std::string load_session_cwd(const std::string& chat_name) {
-    const json session = is_transient_chat(chat_name) ? json::object() : load_session_doc(chat_name);
-    std::string stored = session.value("cwd", ".");
-    if (fs::path(stored).is_relative() && session.contains("workspace_root"))
-        stored = (fs::path(session.value("workspace_root", "")) / stored).string();
+std::string resolve_session_cwd_string(const std::string& raw_cwd, const std::string& workspace_root) {
+    std::string stored = raw_cwd.empty() ? "." : raw_cwd;
+    if (fs::path(stored).is_relative() && !workspace_root.empty())
+        stored = (fs::path(workspace_root) / stored).string();
     std::string resolved;
     std::string relative;
     std::string error;
@@ -1017,10 +1118,16 @@ std::string load_session_cwd(const std::string& chat_name) {
     return nebula_workspace_root();
 }
 
+std::string load_session_cwd(const std::string& chat_name) {
+    const auto sp = load_session_doc(chat_name);
+    const json& session = *sp;
+    return resolve_session_cwd_string(session.value("cwd", "."), session.value("workspace_root", ""));
+}
+
 long long load_session_cwd_updated_at_ms(const std::string& chat_name) {
     if (is_transient_chat(chat_name))
         return 0;
-    return load_session_doc(chat_name).value("cwd_updated_at_ms", 0LL);
+    return load_session_doc(chat_name)->value("cwd_updated_at_ms", 0LL);
 }
 
 json passive_session_cwd_event(const std::string& previous_cwd, const std::string& current_cwd) {
@@ -1037,6 +1144,17 @@ json passive_session_cwd_event(const std::string& previous_cwd, const std::strin
                             "re-read files before relying on earlier contents."}};
 }
 
+void append_session_cwd_event(json& messages, const std::string& previous_cwd, const std::string& current_cwd) {
+    std::string from = previous_cwd;
+    if (!messages.empty() && messages.back().is_object() && messages.back().value("role", "") == "event" &&
+        messages.back().value("trigger", "") == "cwd_changed") {
+        from = messages.back().value("previous_cwd", previous_cwd);
+        messages.erase(messages.size() - 1);
+    }
+    if (from != current_cwd)
+        messages.push_back(passive_session_cwd_event(from, current_cwd));
+}
+
 void save_session_security_mode(const std::string& chat_name, SecurityMode mode) {
     update_session_doc(chat_name, [&](json& s) {
         if (mode == SecurityMode::Default)
@@ -1049,8 +1167,8 @@ void save_session_security_mode(const std::string& chat_name, SecurityMode mode)
 SecurityMode load_session_security_mode(const std::string& chat_name) {
     if (is_transient_chat(chat_name))
         return SecurityMode::Default;
-    json s = load_session_doc(chat_name);
-    auto parsed = parse_security_mode(s.value("security_mode", "default"));
+    const auto sp = load_session_doc(chat_name);
+    auto parsed = parse_security_mode(sp->value("security_mode", "default"));
     return parsed.value_or(SecurityMode::Default);
 }
 
@@ -1104,7 +1222,8 @@ void add_session_loaded_mcp(const std::string& chat_name, const std::string& nam
 json load_session_filters(const std::string& chat_name) {
     if (is_transient_chat(chat_name))
         return json::object();
-    json s = load_session_doc(chat_name);
+    const auto sp = load_session_doc(chat_name);
+    const json& s = *sp;
 
     json out = json::object();
     for (auto key : {"skills", "mcps"}) {
@@ -1126,7 +1245,8 @@ void save_session_loaded_mcps(const std::string& chat_name, const std::vector<st
 std::vector<std::string> load_session_loaded_mcps(const std::string& chat_name) {
     if (is_transient_chat(chat_name))
         return {};
-    json s = load_session_doc(chat_name);
+    const auto sp = load_session_doc(chat_name);
+    const json& s = *sp;
     std::vector<std::string> out;
     if (!s.contains("loaded_mcps") || !s["loaded_mcps"].is_array())
         return out;
@@ -1174,7 +1294,7 @@ long long load_session_pinned_at(const std::string& chat_name) {
         const auto it = transient_usage_states().find(chat_name);
         return it == transient_usage_states().end() ? 0 : it->second.value("pinned_at_ms", 0LL);
     }
-    return load_session_doc(chat_name).value("pinned_at_ms", 0LL);
+    return load_session_doc(chat_name)->value("pinned_at_ms", 0LL);
 }
 
 bool load_session_hooks_paused(const std::string& chat_name) {
@@ -1183,8 +1303,7 @@ bool load_session_hooks_paused(const std::string& chat_name) {
         const auto it = transient_usage_states().find(chat_name);
         return it != transient_usage_states().end() && it->second.value("hooks_paused", false);
     }
-    json s = load_session_doc(chat_name);
-    return s.value("hooks_paused", false);
+    return load_session_doc(chat_name)->value("hooks_paused", false);
 }
 
 static long long usage_token_value(const json& usage, std::initializer_list<const char*> keys) {
@@ -1203,6 +1322,27 @@ static std::map<std::string, json>& transient_usage_states() {
 static std::map<std::string, json>& transient_compaction_states() {
     static std::map<std::string, json> states;
     return states;
+}
+
+static std::map<std::string, json>& transient_messages() {
+    static std::map<std::string, json> messages;
+    return messages;
+}
+
+static json load_transient_messages(const std::string& chat_name) {
+    std::lock_guard<std::mutex> lock(transient_state_mutex());
+    const auto found = transient_messages().find(chat_name);
+    return found == transient_messages().end() ? json::array() : found->second;
+}
+
+void append_transient_message(const std::string& chat_name, const json& message) {
+    if (!is_transient_chat(chat_name))
+        throw std::invalid_argument("Expected an unsaved chat");
+    std::lock_guard<std::mutex> lock(transient_state_mutex());
+    auto& messages = transient_messages()[chat_name];
+    if (messages.is_null())
+        messages = json::array();
+    messages.push_back(message);
 }
 
 static std::map<std::string, SessionMeta>& transient_meta_states() {
@@ -1305,6 +1445,7 @@ void discard_transient_session_state(const std::string& chat_name) {
     transient_compaction_states().erase(chat_name);
     transient_meta_states().erase(chat_name);
     transient_opencode_ids().erase(chat_name);
+    transient_messages().erase(chat_name);
 }
 
 static void apply_usage(json& s, const json& usage, bool update_context, size_t message_count) {
@@ -1427,7 +1568,8 @@ json load_session_usage(const std::string& chat_name) {
             out["llm_request_log"] = it->second["llm_request_log"];
         return out;
     }
-    json s = load_session_doc(chat_name);
+    const auto sp = load_session_doc(chat_name);
+    const json& s = *sp;
     json out = s.contains("context_usage") && s["context_usage"].is_object() ? s["context_usage"] : json::object();
     if (s.contains("cumulative_usage") && s["cumulative_usage"].is_object())
         out["cumulative_usage"] = s["cumulative_usage"];
@@ -1462,7 +1604,8 @@ json load_session_compaction(const std::string& chat_name) {
         return it == transient_compaction_states().end() ? json::object() : it->second;
     }
 
-    json s = load_session_doc(chat_name);
+    const auto sp = load_session_doc(chat_name);
+    const json& s = *sp;
     if (!s.is_object() || !s.contains("compact") || !s["compact"].is_object())
         return json::object();
     return s["compact"];
@@ -1533,7 +1676,50 @@ SessionMeta load_session_meta(const std::string& chat_name) {
         const auto it = transient_meta_states().find(chat_name);
         return it == transient_meta_states().end() ? SessionMeta{} : it->second;
     }
-    return meta_from_document(load_session_doc(chat_name));
+    return meta_from_document(*load_session_doc(chat_name));
+}
+
+SessionSummary load_session_summary(const std::string& chat_name) {
+    SessionSummary out;
+    if (is_transient_chat(chat_name)) {
+        std::lock_guard<std::mutex> lock(transient_state_mutex());
+        if (const auto it = transient_usage_states().find(chat_name); it != transient_usage_states().end()) {
+            out.hooks_paused = it->second.value("hooks_paused", false);
+            out.pinned_at_ms = it->second.value("pinned_at_ms", 0LL);
+        }
+        if (const auto it = transient_meta_states().find(chat_name); it != transient_meta_states().end())
+            out.meta = it->second;
+        out.raw_cwd = ".";
+        return out;
+    }
+    const auto sp = load_session_doc(chat_name);
+    const json& doc = *sp;
+    out.hooks_paused = doc.value("hooks_paused", false);
+    out.pinned_at_ms = doc.value("pinned_at_ms", 0LL);
+    out.agent = doc.value("agent", "");
+    out.agent_md = doc.value("agent_md", "");
+    out.meta = meta_from_document(doc);
+    out.raw_cwd = doc.value("cwd", ".");
+    out.workspace_root = doc.value("workspace_root", "");
+    out.project_root = doc.value("project_root", "");
+    out.provider = doc.value("provider", "");
+    out.url = doc.value("url", "");
+    out.model = doc.value("model", "");
+    out.reasoning_effort = doc.value("reasoning_effort", "");
+    out.security_mode = parse_security_mode(doc.value("security_mode", "default")).value_or(SecurityMode::Default);
+    out.cwd_updated_at_ms = doc.value("cwd_updated_at_ms", 0LL);
+    auto read_filter = [&](const char* key) -> std::optional<std::vector<std::string>> {
+        if (!doc.contains(key) || !doc[key].is_array())
+            return std::nullopt;
+        std::vector<std::string> items;
+        for (const auto& item : doc[key])
+            if (item.is_string())
+                items.push_back(item.get<std::string>());
+        return items;
+    };
+    out.selected_skills = read_filter("skills");
+    out.selected_mcps = read_filter("mcps");
+    return out;
 }
 std::optional<SessionMeta> update_session_meta(const std::string& chat_name, const std::function<void(SessionMeta&)>& mutate) {
     if (is_transient_chat(chat_name)) {

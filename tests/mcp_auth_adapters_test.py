@@ -60,7 +60,10 @@ try:
         (state/'config.json').write_text(json.dumps({'port':port,'http_token':'adapter-test'}))
         (state/'mcp.json').write_text(json.dumps({'excluded':['fixture'], 'servers':[{'name':'fixture','url':origin+'/mcp'}]}))
         env={k:v for k,v in os.environ.items() if not k.startswith('NUBOLS_')}
-        env.update(HOME=directory,TERM='xterm-256color')
+        # Sign-in opens a browser: record the URL rather than launching one.
+        programs=Path(directory)/'bin'; programs.mkdir(); opened=Path(directory)/'opened'
+        (programs/'xdg-open').write_text(f'#!/bin/sh\nprintf %s "$1" > {opened}\n'); (programs/'xdg-open').chmod(0o755)
+        env.update(HOME=directory,TERM='xterm-256color',PATH=f'{programs}:{os.environ["PATH"]}')
         base='http://127.0.0.1:'+str(port)
         def post(path, body, auth=True):
             headers={'Content-Type':'application/json'}
@@ -115,14 +118,15 @@ try:
         try:
             wait(lambda: output.endswith(b'\x1b[2C'))
             os.write(master,b'/mcps auth fixture\r')
-            wait(lambda:b'Waiting for login' in output)
-            url=re.search(rb'http://127\.0\.0\.1:[0-9]+/authorize[^\r\n]+',output).group().decode()
+            wait(lambda:b'Waiting for authorization' in output)
+            wait(lambda:opened.exists() and '/authorize?' in opened.read_text())
+            url=re.search(rb'http://127\.0\.0\.1:[0-9]+/authorize[^\r\n\x1b ]+',output).group().decode()
             params=urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
             callback=params['redirect_uri'][0]+'?'+urllib.parse.urlencode({'state':params['state'][0],'code':'code'})
             urllib.request.urlopen(callback,timeout=5).close()
             wait(lambda:b'MCP authorized: fixture' in output and output.endswith(b'\x1b[2C'))
             begin=len(output); os.write(master,b'/mcps auth fixture\r')
-            wait(lambda:b'Waiting for login' in output[begin:])
+            wait(lambda:b'Waiting for authorization' in output[begin:])
             os.write(master,b'\x03')
             wait(lambda:b'MCP login cancelled' in output[begin:] and output.endswith(b'\x1b[2C'))
         finally:

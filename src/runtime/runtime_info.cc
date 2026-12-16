@@ -1,8 +1,8 @@
 #include "runtime/runtime_info.hpp"
 #include "build_version.hpp"
+#include "platform/fs.hpp"
 #include "platform/process.hpp"
 #include <filesystem>
-#include <sys/utsname.h>
 
 #include <atomic>
 #include <cstdlib>
@@ -20,8 +20,7 @@ std::atomic<bool> g_ready{false};
 json version_json() {
     const std::filesystem::path executable = nebula::platform::executable_path();
     const bool error = executable.empty();
-    utsname platform{};
-    const bool has_platform = uname(&platform) == 0;
+    const auto host = nebula::platform::host_info();
     return {{"name", kName},
             {"version", kVersion},
             {"api_version", kApiVersion},
@@ -29,8 +28,8 @@ json version_json() {
             {"installation",
              {{"executable", error ? "" : executable.string()},
               {"directory", error ? "" : executable.parent_path().string()},
-              {"os", has_platform ? platform.sysname : "unknown"},
-              {"architecture", has_platform ? platform.machine : "unknown"}}}};
+              {"os", host.os},
+              {"architecture", host.architecture}}}};
 }
 
 json capabilities_json() {
@@ -40,7 +39,16 @@ json capabilities_json() {
                    {"features",
                     {{"agents", true},
                      {"capability_management", true},
+                     {"chat_capability_selection", true},
+                     {"chat_selection", true},
+                     {"chat_navigation", true},
+                     {"terminal_frontend", true},
                      {"chat_streaming", "sse"},
+                     {"composer_queue", true},
+                     {"filename_titles", true},
+                     {"history_transcript", true},
+                     {"revision_checked_sends", true},
+                     {"live_turn_events", true},
                      {"explicit_workspace_paths", true},
                      {"model_selection", true},
                      {"provider_device_auth", true},
@@ -49,7 +57,13 @@ json capabilities_json() {
                      {"run_cancellation", true},
                      {"security_modes", true},
                      {"session_cwd", true},
+                     {"structured_commands", true},
                      {"system_prompt_transparency", true},
+                     {"pasted_images", true},
+                     {"sign_in_terminal", true},
+                     {"terminal_streams", true},
+                     {"transient_chats", true},
+                     {"user_subagents", true},
                      {"workspace_changes", true},
                      {"workspace_revert", true}}}};
     json metadata = external_metadata_json();

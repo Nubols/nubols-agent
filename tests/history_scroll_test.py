@@ -17,6 +17,7 @@ import termios
 import threading
 import time
 from rapid_resize_test import Screen
+from nubols_home import write_config
 
 finish = threading.Event()
 class Provider(http.server.BaseHTTPRequestHandler):
@@ -50,7 +51,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-wheel-') as directory:
     history = state / 'chats/profile.json'; history.write_text(json.dumps(messages))
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Provider)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    (state/'config.json').write_text(json.dumps({'scroll_chat_on_turn_end': scroll_on_end, 'provider': 'mock', 'model': 'mock-model',
+    write_config(state / 'config.json', json.dumps({'scroll_chat_on_turn_end': scroll_on_end, 'provider': 'mock', 'model': 'mock-model',
         'url': f'http://127.0.0.1:{server.server_port}/agent'}))
     env = {k:v for k,v in os.environ.items() if not k.startswith('NUBOLS_')}
     env.update(HOME=directory, TERM='xterm-256color')
@@ -80,13 +81,28 @@ with tempfile.TemporaryDirectory(prefix='nubols-wheel-') as directory:
             time.sleep(.01)
         raise AssertionError(screen.paragraphs()[-2000:])
     def send(data): os.write(master, data)
+    def at_top():
+        # The whole burst of wheel-up reports applied: the first message,
+        # under the blank top row, opens the view.
+        return ''.join(screen.rows[1]).startswith('> uuu')
+    def settled(interval=.05, timeout=15):
+        # The screen once two reads `interval` apart agree: a frame the TUI
+        # is still drawing never counts as the view.
+        deadline = time.monotonic()+timeout
+        pump(); last = screen.paragraphs()
+        while time.monotonic()<deadline:
+            time.sleep(interval); pump()
+            current = screen.paragraphs()
+            if current == last: return current
+            last = current
+        raise AssertionError(last[-2000:])
     try:
         wait(lambda: b'Ctrl+Q scope' in raw)
         send(b'\r')
         wait(lambda: b'> ' in raw)
         send(b'SCROLL_TEST\r')
         wait(lambda: 'LIVE_ROW_040' in screen.paragraphs())
-        assert b'\x1b[?1000h\x1b[?1006h' in raw
+        assert b'\x1b[?1000h\x1b[?1002h\x1b[?1006h' in raw
         send(b'draft-wheel')
         wait(lambda: '> draft-wheel' in screen.paragraphs())
         assert ''.join(screen.rows[11]).rstrip() == '> draft-wheel', 'typed composer stays on the bottom row'
@@ -94,9 +110,10 @@ with tempfile.TemporaryDirectory(prefix='nubols-wheel-') as directory:
         # SGR wheel up reaches the first conversation, including user text
         # beyond the ordinary 220-byte preview and assistant text beyond 4 KiB.
         send(b'\x1b[<64;15;4M'*100)
-        wait(lambda: 'FULL_USER_SECOND_LINE' in screen.paragraphs())
+        wait(at_top)
+        assert 'FULL_USER_SECOND_LINE' in screen.paragraphs()
         assert 'OLD_HISTORY_START' in screen.paragraphs()
-        held = screen.paragraphs()
+        held = settled()
         size = len(raw)
         time.sleep(.3); pump()
         assert len(raw)>size, 'provider keeps streaming while reviewing history'
@@ -116,8 +133,12 @@ with tempfile.TemporaryDirectory(prefix='nubols-wheel-') as directory:
         wait(lambda: 'LIVE_ROW_' in screen.paragraphs() and 'FULL_USER_SECOND_LINE' not in screen.paragraphs())
         assert '> draft-wheel' in screen.paragraphs()
         # One notch scrolls three rows without jumping through input history.
+        # Wait for it to land (the composer leaves the bottom row) rather than
+        # for a fixed time: under load the TUI may not have read it yet, and a
+        # view taken before then still follows the stream.
         send(b'\x1b[<64;15;4M')
-        time.sleep(.08); pump(); held = screen.paragraphs()
+        wait(lambda: '> draft-wheel' not in screen.paragraphs())
+        held = settled()
         time.sleep(.2); pump()
         assert screen.paragraphs() == held, 'one wheel notch anchors the viewport'
         send(b'\x1b[<65;15;4M'*100)
@@ -125,8 +146,9 @@ with tempfile.TemporaryDirectory(prefix='nubols-wheel-') as directory:
         screen.resize(43, 18); os.kill(process.pid, signal.SIGWINCH)
         wait(lambda: '> draft-wheel' in screen.paragraphs())
         send(b'\x1b[<64;15;4M'*100)
-        wait(lambda: 'FULL_USER_SECOND_LINE' in screen.paragraphs())
-        held = screen.paragraphs()
+        wait(at_top)
+        assert 'FULL_USER_SECOND_LINE' in screen.paragraphs()
+        held = settled()
         finish.set()
         if not scroll_on_end:
             wait(lambda: 'FINISHED_SCROLL_TEST' in history.read_text())

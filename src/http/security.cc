@@ -3,8 +3,10 @@
 #include "config/config.hpp"
 #include "config/env.hpp"
 #include "session/session.hpp"
+#include "util/debug_log.hpp"
 
-#include <openssl/rand.h>
+#include "platform/fs.hpp"
+#include "util/crypto.hpp"
 
 #include <cerrno>
 #include <cstdlib>
@@ -13,11 +15,21 @@
 #include <stdexcept>
 #include <string_view>
 
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-
 namespace fs = std::filesystem;
+
+std::string random_http_token() {
+    unsigned char bytes[32];
+    if (!nebula::util::random_bytes(bytes, sizeof(bytes)))
+        return "";
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string token;
+    token.reserve(sizeof(bytes) * 2);
+    for (unsigned char byte : bytes) {
+        token.push_back(hex[byte >> 4]);
+        token.push_back(hex[byte & 0x0f]);
+    }
+    return token;
+}
 
 namespace {
 
@@ -35,35 +47,8 @@ std::string read_token_file(const fs::path& path) {
         return "";
     std::string token((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
     if (!token.empty())
-        chmod(path.c_str(), S_IRUSR | S_IWUSR);
+        nebula::platform::restrict_file_permissions(path);
     return trim(std::move(token));
-}
-
-std::string random_token() {
-    unsigned char bytes[32];
-    if (RAND_bytes(bytes, sizeof(bytes)) != 1)
-        return "";
-    static constexpr char hex[] = "0123456789abcdef";
-    std::string token;
-    token.reserve(sizeof(bytes) * 2);
-    for (unsigned char byte : bytes) {
-        token.push_back(hex[byte >> 4]);
-        token.push_back(hex[byte & 0x0f]);
-    }
-    return token;
-}
-
-bool write_all(int fd, const std::string& value) {
-    const char* cursor = value.data();
-    std::size_t remaining = value.size();
-    while (remaining > 0) {
-        const ssize_t written = write(fd, cursor, remaining);
-        if (written <= 0)
-            return false;
-        cursor += written;
-        remaining -= static_cast<std::size_t>(written);
-    }
-    return true;
 }
 
 std::string load_or_create_token() {
@@ -76,21 +61,14 @@ std::string load_or_create_token() {
     if (ec)
         return "";
 
-    const std::string generated = random_token();
+    const std::string generated = random_http_token();
     if (generated.empty())
         return "";
 
-    const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR);
-    if (fd >= 0) {
-        const bool ok = write_all(fd, generated + "\n");
-        close(fd);
-        if (!ok) {
-            fs::remove(path, ec);
-            return "";
-        }
+    const std::string payload = generated + "\n";
+    if (nebula::platform::create_new_file(path, payload.data(), payload.size(), 0600))
         return generated;
-    }
-    if (errno == EEXIST)
+    if (fs::exists(path, ec))
         return read_token_file(path);
     return "";
 }
@@ -217,6 +195,9 @@ void install_http_security(httplib::Server& server, const HttpSecurityConfig& co
         throw std::invalid_argument(*error);
 
     server.set_pre_routing_handler([config](const httplib::Request& request, httplib::Response& response) {
+        // Messages, steers, stops and approvals; GETs (polling, streams) would drown them.
+        if (request.method != "GET" && request.method != "OPTIONS")
+            nebula::debug::write("http.received", {{"method", request.method}, {"path", request.path}});
         if (request.method == "OPTIONS") {
             if (!origin_allowed(request, config)) {
                 response.status = 403;

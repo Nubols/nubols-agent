@@ -13,6 +13,8 @@ struct ChatEntry {
     bool saved = false;
     bool transient = false;
     bool active = false;
+    bool directory_known = false;
+    bool directory_available = false;
     bool hooks_paused = false;
     long long pinned_at_ms = 0;
     bool has_hooks = false;
@@ -29,6 +31,16 @@ struct ChatEntry {
     bool terminal = false;
 };
 
+struct ChatSelection {
+    std::string current;
+    std::string project;
+    bool saved_only = false;
+    bool recent_first = false;
+};
+std::vector<ChatEntry> select_chats(const ChatSelection& options);
+// Without details a row has only what a chat list shows, which is much cheaper
+// for a list that refreshes itself.
+json chat_selection_json(const ChatSelection& options, bool details = true);
 std::vector<ChatEntry> chat_registry_snapshot();
 json chat_registry_json();
 

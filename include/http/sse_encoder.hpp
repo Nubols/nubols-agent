@@ -1,7 +1,8 @@
 #pragma once
 #include "runtime/execution/event_channel.hpp"
-#include "tools/presentation.hpp"
+#include "util/tool_display.hpp"
 #include <algorithm>
+#include <vector>
 
 inline std::string sse(const json& ev) {
     const auto type = ev.value("type", "");
@@ -81,4 +82,37 @@ inline std::string sse(const EventChannel::Read& read) {
     if (event.data().value("type", "") == "stream_end")
         return "data: [DONE]\n\n";
     return sse(event.data());
+}
+
+// Select the detail level per reader, including reconnects. A filtered event
+// is neither a heartbeat nor the end of the stream.
+inline std::string next_chat_frame(EventChannel& channel, EventChannel::Reader& reader, bool live,
+                                   std::chrono::milliseconds timeout = std::chrono::seconds(2)) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    for (;;) {
+        auto read = channel.pop(reader, timeout);
+        if (!read.event || read.event->detail == SessionEvent::Detail::Standard)
+            return sse(read);
+        const auto& event = read.event->data();
+        if (event.value("type", "") == "run_error")
+            return sse(json{{"type", live ? "error" : "text"}, {"content", event.at(live ? "plain" : "markdown")}});
+        if (live) {
+            try {
+                return sse(event);
+            } catch (const json::type_error&) {
+                // A tool can split UTF-8 across chunks. Preserve the bytes so
+                // the viewer can join them before decoding.
+                if (event.value("type", "") != "tool_output")
+                    throw;
+                const auto& text = event.at("content").get_ref<const std::string&>();
+                json wire = event;
+                wire.erase("content");
+                wire["content_bytes"] = std::vector<unsigned char>(text.begin(), text.end());
+                return sse(wire);
+            }
+        }
+        timeout = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+        if (timeout.count() < 0)
+            return ": heartbeat\n\n";
+    }
 }

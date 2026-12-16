@@ -4,6 +4,7 @@
 for the open chat run as its turns: [hook] header, streaming, approvals."""
 import re, fcntl, http.server, json, os, pty, select, struct, subprocess, sys, tempfile, termios, threading, time
 from pathlib import Path
+from nubols_home import write_config
 
 REPL = "while printf 'calc> '; read line; do echo \"= $((line))\"; done"
 
@@ -15,8 +16,12 @@ class Provider(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.end_headers()
-        history = request['messages']
+        # The step's status line (a silent event) follows its tool results.
+        history = [m for m in request['messages'] if m.get('event') != 'status']
         last = history[-1]
+        # The turn's messages since the user's last one: a notice turn's event
+        # stays in it however many messages a step saves (its text, its calls).
+        history_after_user = max((i for i, m in enumerate(history) if m.get('role') == 'user'), default=-1) + 1
         user = next((m.get('content', '') for m in reversed(history) if m.get('role') == 'user'), '')
         if last.get('role') in ('user', 'event') and 'titles' not in request.get('system', ''):
             asked.append(last.get('hook') or last.get('content', '')[:40])
@@ -29,7 +34,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
             # turn: it streams, and its tool call asks for approval.
             events = [{'type': 'text', 'content': 'Checking the log.\n'},
                       {'type': 'tool', 'name': 'list_files', 'args': {'path': '.'}}]
-        elif last.get('role') == 'tool_result' and any(m.get('role') == 'event' for m in history[-3:]):
+        elif last.get('role') == 'tool_result' and any(m.get('role') == 'event' for m in history[history_after_user:]):
             events = [{'type': 'text', 'content': ''.join(f'NOTICE_LINE_{i}\n\n' for i in range(1, 8))}]
         elif user == 'steer bash' and last.get('role') == 'user':
             events = [{'type': 'tool', 'name': 'bash', 'args': {'cmd': 'sleep 4; echo LATE_DONE'}}]
@@ -58,9 +63,9 @@ with tempfile.TemporaryDirectory(prefix='nubols-terminal-') as directory:
     root = Path(directory); state = root / 'state'; state.mkdir()
     provider = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Provider)
     threading.Thread(target=provider.serve_forever, daemon=True).start()
-    (state / 'config.json').write_text(json.dumps({'model': 'mock-model', 'provider': 'mock',
+    write_config(state / 'config.json', json.dumps({'model': 'mock-model', 'provider': 'mock',
         'url': f'http://127.0.0.1:{provider.server_port}/agent'}))
-    (state / 'agents').mkdir()
+    (state / 'agents').mkdir(exist_ok=True)
     (state / 'agents' / 'test.md').write_text('---\npermission:\n  terminal: allow\n  bash: allow\n  list_files: ask\nhooks:\n  - watch-trigger\n---\nUse tools.\n')
     # A regular hook that fires into the open chat when a file changes.
     trigger = root / 'trigger.txt'; trigger.write_text('0')
@@ -87,6 +92,8 @@ with tempfile.TemporaryDirectory(prefix='nubols-terminal-') as directory:
             time.sleep(.01)
         raise AssertionError((what, bytes(raw[-3000:])))
     def send(text): os.write(master, text.encode() if isinstance(text, str) else text)
+    def plain(data):
+        return re.sub(rb'\x1b\[[0-9;]*m', b'', data)
     idle = lambda: raw.endswith(b'\x1b[2C')
     try:
         wait(lambda: b'Tip:' in raw and idle(), 'startup')
@@ -189,7 +196,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-terminal-') as directory:
         begin = len(raw); send('slow turn\r')
         time.sleep(1); send('queued message\r')
         time.sleep(0.5); trigger.write_text('2')
-        wait(lambda: b'[hook] watch-trigger' in raw[begin:], 'the queue shows the waiting hook')
+        wait(lambda: b'2 [hook] watch-trigger' in plain(raw[begin:]), 'the queue shows the waiting hook')
         wait(lambda: b'FILE_HOOK_OK' in raw[raw.find(b'SLOW_DONE', begin) if b'SLOW_DONE' in raw[begin:] else len(raw):]
              and idle(), 'queued message and hook run after the turn')
         tail = asked[asked.index('slow turn'):]
@@ -201,14 +208,14 @@ with tempfile.TemporaryDirectory(prefix='nubols-terminal-') as directory:
         # tool row stays above the steered message.
         begin = len(raw); send('steer bash\r')
         wait(lambda: b'Running' in raw[begin:], 'the command runs')
-        send('steer now\r'); wait(lambda: b'1 queued' in raw[begin:], 'the message queues')
+        send('steer now\r'); wait(lambda: b'1 steer now' in plain(raw[begin:]), 'the message queues')
         mark = len(raw); send(b'\x13')
         wait(lambda: b'STEER_TAKEN' in raw[mark:] and idle(), 'the turn takes the steered message')
         # Until it shows in the transcript the message keeps its queue row, so
         # the screen does not drop and rise again around it.
-        first = bytes(raw[mark:]).split(b'\x1b[?2026h')[1]
+        first = plain(raw[mark:]).split(b'\x1b[?2026h')[1]
         assert b'Running in terminal' in first or b'sending: steer now' in first, ('the queue row is held', first[-600:])
-        after = bytes(raw[mark:])
+        after = plain(raw[mark:])
         assert b"Running in terminal" in after, after[-2000:]
         echoed = re.search(rb'(?<!sending: )steer now', after).start()
         assert after.find(b"Running in terminal") < echoed < after.find(b'STEER_TAKEN'), \

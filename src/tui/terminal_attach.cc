@@ -1,39 +1,40 @@
 #include "tui/terminal_attach.hpp"
-#include "session/session_manager.hpp"
-#include "tools/terminals.hpp"
+#include "platform/terminal.hpp"
 #include "tui/colors.hpp"
 #include "tui/display_lock.hpp"
 #include "tui/live_screen.hpp"
+#include "tui/remote_terminal.hpp"
+#include "tui/runtime.hpp"
 #include "tui/terminal_capture.hpp"
 
-#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <mutex>
-#include <poll.h>
+#include <optional>
 #include <sstream>
-#include <sys/ioctl.h>
-#include <termios.h>
-#include <unistd.h>
 
 namespace tui {
 namespace {
+
+using nebula::client::route;
+using nebula::client::RuntimeError;
+using json = nlohmann::json;
+
+json terminals_of(const std::string& chat) {
+    return runtime().get(route({"chat", chat, "terminals"})).value("items", json::array());
+}
+
+std::string exit_text(const json& terminal) {
+    return std::to_string(terminal.value("exit_code", -1));
+}
 
 // Esc twice returns; retain Ctrl-Q and Ctrl-] as compatibility aliases.
 constexpr std::size_t kReplayBytes = 64 * 1024;
 
 void write_all(const std::string& text) {
-    std::size_t offset = 0;
-    while (offset < text.size()) {
-        const ssize_t written = ::write(STDOUT_FILENO, text.data() + offset, text.size() - offset);
-        if (written < 0 && errno == EINTR)
-            continue;
-        if (written <= 0)
-            return;
-        offset += static_cast<std::size_t>(written);
-    }
+    (void)nebula::platform::write_stdout_all(text.data(), text.size());
 }
 
 // Command terminals come from a pipe: bare newlines need a carriage return
@@ -51,14 +52,12 @@ std::string for_screen(const char* data, std::size_t size, bool interactive) {
     return out;
 }
 
-winsize screen_size() {
-    winsize size{};
-    ioctl(STDOUT_FILENO, TIOCGWINSZ, &size);
-    return size;
+nebula::platform::TerminalSize screen_size() {
+    return nebula::platform::terminal_size();
 }
 
 void list(const std::string& chat) {
-    const auto items = terminals::list(chat);
+    const auto items = terminals_of(chat);
     if (items.empty()) {
         std::cout << c(kGray)
                   << "No terminals in this chat. Open one with /terminal <name> new [command]; the agent opens "
@@ -67,11 +66,14 @@ void list(const std::string& chat) {
         return;
     }
     for (const auto& terminal : items) {
-        const auto code = terminal->exit_code();
-        std::cout << "  " << c(kWhite) << terminal->name() << c(kReset) << "  " << c(kGray)
-                  << (code ? "exited " + std::to_string(*code) : std::string("running"))
-                  << (terminal->interactive() ? "" : " · read-only")
-                  << (terminal->command().empty() ? " · shell" : " · " + terminal->command()) << c(kReset) << "\n";
+        const auto command = terminal.value("command", "");
+        const bool exited = terminal.contains("exit_code");
+        const int code = exited ? terminal.value("exit_code", -1) : 0;
+        const char* state_color = !exited ? kBlue : (code == 0 ? kSuccess : kOff);
+        std::cout << "  " << c(kWhite) << terminal.value("name", "") << c(kReset) << "  " << c(state_color)
+                  << (exited ? "exited " + exit_text(terminal) : std::string("running")) << c(kGray)
+                  << (terminal.value("interactive", true) ? "" : " · read-only") << (command.empty() ? " · shell" : " · " + command)
+                  << c(kReset) << "\n";
     }
     std::cout << c(kGray)
               << "Take one over with /terminal <name> (Esc twice returns), open one with /terminal <name> new "
@@ -79,26 +81,27 @@ void list(const std::string& chat) {
               << c(kReset) << "\n";
 }
 
-void attach(Terminal& terminal) {
-    termios saved{};
-    if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO) || tcgetattr(STDIN_FILENO, &saved) != 0) {
+void attach(const std::string& chat, const std::string& name, bool interactive) {
+    if (!nebula::platform::is_stdin_tty() || !nebula::platform::is_stdout_tty()) {
+        std::cout << "Taking over a terminal needs an interactive terminal.\n";
+        return;
+    }
+    nebula::platform::RawModeGuard raw_mode(nebula::platform::RawModeKind::FullRaw);
+    if (!raw_mode.active()) {
         std::cout << "Taking over a terminal needs an interactive terminal.\n";
         return;
     }
     std::lock_guard<std::recursive_mutex> display(display_mutex());
     std::cout << std::flush;
-    termios raw = saved;
-    cfmakeraw(&raw);
-    tcsetattr(STDIN_FILENO, TCSANOW, &raw);
-    const bool interactive = terminal.interactive();
-    winsize size = screen_size();
+    std::mutex screen_mutex;
+    RemoteTerminal terminal(chat, name, screen_mutex);
+    auto size = screen_size();
     if (interactive)
-        terminal.resize(size.ws_row, size.ws_col);
+        terminal.resize(size.rows, size.cols);
 
     // Mouse reporting keeps wheel events distinct from real arrow keys even
     // in terminals that turn alternate-screen wheel input into cursor keys.
     constexpr const char* mouse_on = "\033[?1000h\033[?1006h";
-    std::mutex screen_mutex;
     bool reviewing = false;
     LiveViewport viewport;
     std::vector<std::string> history_rows;
@@ -147,13 +150,13 @@ void attach(Terminal& terminal) {
             mode_pending = "\033";
     };
     auto heading = [&] {
-        return std::string(c(kGray)) + "── " + terminal.name() + " · Esc twice to return" + (reviewing ? " · scrollback" : "") +
+        return std::string(c(kGray)) + "── " + name + " · Esc twice to return" + (reviewing ? " · scrollback" : "") +
                (interactive ? "" : " · read-only, Ctrl-C stops it") + " ──" + c(kReset) + "\r\n";
     };
     auto replay_live = [&] {
         reviewing = false;
         viewport.follow();
-        std::string replay = terminal.raw_snapshot();
+        std::string replay = terminal.raw();
         if (replay.size() > kReplayBytes) {
             replay.erase(0, replay.size() - kReplayBytes);
             const auto newline = replay.find('\n');
@@ -171,11 +174,11 @@ void attach(Terminal& terminal) {
             if (direction > 0)
                 return;
             LiveDocument document;
-            document.feed(capture_terminal_history(terminal.raw_snapshot()));
-            history_rows = document.rows(size.ws_col ? size.ws_col : 80);
+            document.feed(capture_terminal_history(terminal.raw()));
+            history_rows = document.rows(size.cols > 0 ? size.cols : 80);
             viewport.follow();
         }
-        const size_t capacity = size.ws_row > 1 ? size.ws_row - 1 : 1;
+        const size_t capacity = size.rows > 1 ? size.rows - 1 : 1;
         viewport.update(history_rows.size(), capacity);
         viewport.move(direction, 3);
         if (viewport.following()) {
@@ -190,14 +193,22 @@ void attach(Terminal& terminal) {
                 write_all("\r\n");
         }
     };
-    write_all("\033[?1049h\033[?1007l");
-    replay_live();
-    const int observer = terminal.add_observer([&](const char* data, std::size_t count) {
-        std::lock_guard<std::mutex> lock(screen_mutex);
-        observe_mouse_modes(data, count);
+    // Its output shows only once the first replay is on the screen, which the
+    // lock makes one step with starting to follow.
+    bool shown = false;
+    terminal.follow([&](const std::string& bytes) {
+        if (!shown)
+            return;
+        observe_mouse_modes(bytes.data(), bytes.size());
         if (!reviewing)
-            write_all(for_screen(data, count, interactive));
+            write_all(for_screen(bytes.data(), bytes.size(), interactive));
     });
+    write_all("\033[?1049h\033[?1007l");
+    {
+        std::lock_guard<std::mutex> lock(screen_mutex);
+        replay_live();
+        shown = true;
+    }
     std::string pending;
     auto input_time = std::chrono::steady_clock::now();
     bool detach_requested = false;
@@ -207,9 +218,13 @@ void attach(Terminal& terminal) {
         if (reviewing)
             replay_live();
         if (interactive)
-            terminal.write_input(typed);
-        else if (typed.find('\x03') != std::string::npos)
-            terminal.stop();
+            terminal.write(typed);
+        else if (typed.find('\x03') != std::string::npos) {
+            try {
+                runtime().post(route({"chat", chat, "terminals", name, "stop"}), {{"notify", true}});
+            } catch (const RuntimeError&) {
+            }
+        }
     };
     auto consume_input = [&](bool flush) {
         size_t position = 0;
@@ -270,13 +285,19 @@ void attach(Terminal& terminal) {
     char buffer[1024];
     bool exited_shown = false;
     while (!detach_requested) {
-        if (!terminal.running() && !exited_shown) {
-            write_all("\r\n" + std::string(c(kGray)) + "── " + terminal.name() + " exited with " +
-                      std::to_string(terminal.exit_code().value_or(-1)) + " · Esc twice to return ──" + c(kReset) + "\r\n");
+        std::optional<std::string> exited;
+        if (!exited_shown) {
+            std::lock_guard<std::mutex> lock(screen_mutex);
+            if (!terminal.running())
+                exited = exit_text(terminal.exit());
+        }
+        if (exited) {
+            write_all("\r\n" + std::string(c(kGray)) + "── " + name + " exited with " + *exited + " · Esc twice to return ──" +
+                      c(kReset) + "\r\n");
             exited_shown = true;
         }
-        pollfd input{STDIN_FILENO, POLLIN, 0};
-        if (poll(&input, 1, 100) <= 0) {
+        const int count = nebula::platform::read_stdin_timeout(buffer, sizeof(buffer), 100);
+        if (count == 0) {
             {
                 std::lock_guard<std::mutex> lock(screen_mutex);
                 if (restore_mouse && !application_mouse && mode_pending.empty()) {
@@ -288,15 +309,14 @@ void attach(Terminal& terminal) {
                 std::lock_guard<std::mutex> lock(screen_mutex);
                 consume_input(true);
             }
-            const winsize now = screen_size();
-            if (interactive && (now.ws_row != size.ws_row || now.ws_col != size.ws_col)) {
+            const auto now = screen_size();
+            if (interactive && (now.rows != size.rows || now.cols != size.cols)) {
                 size = now;
-                terminal.resize(size.ws_row, size.ws_col);
+                terminal.resize(size.rows, size.cols);
             }
             continue;
         }
-        const ssize_t count = read(STDIN_FILENO, buffer, sizeof(buffer));
-        if (count <= 0)
+        if (count < 0)
             break;
         const std::string bytes(buffer, static_cast<std::size_t>(count));
         // Finished terminals still allow history browsing; ordinary keys return.
@@ -307,12 +327,12 @@ void attach(Terminal& terminal) {
         std::lock_guard<std::mutex> lock(screen_mutex);
         consume_input(false);
     }
-    terminal.remove_observer(observer);
+    terminal.stop();
     if (interactive)
         terminal.resize(40, 160); // the size the agent reads at
-    tcsetattr(STDIN_FILENO, TCSANOW, &saved);
+    raw_mode.restore();
     // Back to the conversation's screen (the program's own modes are reset first).
-    write_all("\033[?1000l\033[?1006l\033[0m\033[?7h\033[?25h\033[?2004l\033[?1049l");
+    write_all("\033[>4;0m\033[?1000l\033[?1006l\033[0m\033[?7h\033[?25h\033[?2004l\033[?1049l");
 }
 
 } // namespace
@@ -329,49 +349,39 @@ bool terminal_command(const std::string& chat, const std::string& args) {
         list(chat);
         return false;
     }
+    json terminal;
+    for (const auto& item : terminals_of(chat))
+        if (item.value("name", "") == name)
+            terminal = item;
+    const bool running = terminal.is_object() && terminal.value("running", false);
     if (action == "new") {
-        if (const auto existing = terminals::find(chat, name); existing && existing->running()) {
+        if (running) {
             std::cout << "'" << name << "' is already running; take it over with /terminal " << name << ".\n";
             return false;
         }
-        if (const auto finished = terminals::find(chat, name))
-            terminals::forget(finished); // reuse the name of a finished one
-        TerminalSpec spec;
-        spec.chat = chat;
-        spec.name = name;
-        spec.command = rest;
-        spec.notify = false; // yours: the agent is not told when it ends
-        if (const auto session = SessionManager::instance().get(chat)) {
-            spec.working_directory = session->cwd.empty() ? session->workspace_root : session->cwd;
-            spec.workspace_root = session->workspace_root;
-            spec.security_mode = session->security_mode;
-        }
-        std::string error;
-        const auto terminal = terminals::open(spec, &error);
-        if (!terminal) {
-            std::cout << "Cannot open a terminal: " << error << "\n";
+        try {
+            runtime().post(route({"chat", chat, "terminals"}), {{"name", name}, {"command", rest}});
+        } catch (const RuntimeError& error) {
+            std::cout << "Cannot open a terminal: " << error.what() << "\n";
             return false;
         }
-        attach(*terminal);
+        attach(chat, name, true);
         return true;
     }
-    const auto terminal = terminals::find(chat, name);
-    if (!terminal) {
+    if (!terminal.is_object()) {
         std::cout << "No terminal named '" << name << "'.\n"
                   << "Open one with /terminal <name> new [command]; the agent opens them with its terminal tool, "
                      "and long bash commands move to one. (Or list your terminals with /terminals)\n";
         return false;
     }
     if (action == "kill" || action == "stop" || action == "close") {
-        if (!terminal->running()) {
-            std::cout << "'" << name << "' already exited with " << terminal->exit_code().value_or(-1) << ".\n";
+        if (!running) {
+            std::cout << "'" << name << "' already exited with " << exit_text(terminal) << ".\n";
             return false;
         }
         // Stopped on purpose: no notice starts a turn. The agent sees the
         // exit the next time it reads or lists the terminal.
-        terminal->claim_report();
-        terminal->stop();
-        terminal->wait({}, std::chrono::seconds(3), std::nullopt, nullptr);
+        runtime().post(route({"chat", chat, "terminals", name, "stop"}));
         std::cout << c(kGray) << "Stopped '" << name << "'." << c(kReset) << "\n";
         return false;
     }
@@ -379,7 +389,7 @@ bool terminal_command(const std::string& chat, const std::string& args) {
         std::cout << "Unknown action '" << action << "'. Use /terminal " << name << " [new [command] | kill].\n";
         return false;
     }
-    attach(*terminal);
+    attach(chat, name, terminal.value("interactive", true));
     return true;
 }
 

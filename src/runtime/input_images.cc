@@ -1,19 +1,16 @@
 #include "runtime/input_images.hpp"
+#include "util/attached_files.hpp"
+#include "util/crypto.hpp"
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
-#include <openssl/evp.h>
 #include <regex>
 #include <sstream>
 #include <stdexcept>
 
 namespace nebula::runtime {
-static const std::string marker = "\n\nAttached files:\n";
-std::string visible_input(const std::string& content) {
-    const auto start = content.rfind(marker);
-    return start == std::string::npos ? content : content.substr(0, start);
-}
+static const std::string marker = nebula::util::kAttachedFiles;
 std::vector<InputImage> input_images(const std::string& content) {
     const auto start = content.rfind(marker);
     if (start == std::string::npos)
@@ -27,7 +24,7 @@ std::vector<InputImage> input_images(const std::string& content) {
         const auto separator = path.find('\t');
         if (separator != std::string::npos && path.front() == '[') {
             label = path.substr(0, separator);
-            if (!std::regex_match(label, std::regex("\\[Image [1-9][0-9]*\\]")))
+            if (!std::regex_match(label, std::regex("\\[Image #?[1-9][0-9]*\\]")))
                 throw std::runtime_error("Invalid image attachment label");
             path.erase(0, separator + 1);
         }
@@ -63,9 +60,7 @@ std::vector<InputImage> input_images(const std::string& content) {
                                    : bytes.compare(0, 6, "GIF87a") == 0 || bytes.compare(0, 6, "GIF89a") == 0;
         if (!valid)
             throw std::runtime_error("Unsupported or invalid attached image: " + path);
-        std::string encoded(4 * ((bytes.size() + 2) / 3), '\0');
-        EVP_EncodeBlock(reinterpret_cast<unsigned char*>(encoded.data()), reinterpret_cast<const unsigned char*>(bytes.data()),
-                        bytes.size());
+        std::string encoded = nebula::util::base64_encode_bytes(reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size());
         images.push_back({mime, std::move(encoded), std::move(label)});
     }
     return images;

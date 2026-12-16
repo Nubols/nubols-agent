@@ -29,6 +29,8 @@ Existing files require exact `old_text` and `new_text`. A missing match fails. M
 
 This prevents blind overwrites, not logical mistakes. Review the diff and ask for a focused test. Configuration documents also pass through shared validation and conflict checks.
 
+Workspace edits are recorded as changes. Clients get the full record with the diff and show it. The model gets only the change id; `workspace_changes show` returns the full record.
+
 ## Run checks
 
 Bash executes programs available on the runtime machine. Approval requests include the command and directory. Long output can have a bounded preview and full-log path. A nonzero exit can be recoverable; inspect what failed.

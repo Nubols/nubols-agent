@@ -99,16 +99,25 @@ int main(int argc, char**) {
             "unsigned overflow is rejected");
     nebula::runtime::configure_defaults({{"reasoning_effort", "high"}, {"security_mode", "full"}, {"hooks", false}});
     auto defaults_before = nebula::runtime::configuration_defaults();
-    const auto prompt_only = nebula::runtime::save_configuration_document("agents", "default", "Prompt-only edit.\n", "missing",
-                                                                          (root / "project").string());
-    require(nebula::runtime::configuration_defaults() == defaults_before, "prompt-only default agent edit preserves global defaults");
+    require(defaults_before["reasoning_effort"] == "high" && defaults_before["security_mode"] == "full" &&
+                !load_config().contains("reasoning_effort") && !load_config().contains("security_mode") &&
+                fs::exists(root / ".nubols/agents/default.md"),
+            "global effort and security are saved on the Default agent, not config.json");
+    auto provenance = nebula::runtime::inspect_configuration("test");
+    for (const auto* key : {"auto_compact_tokens", "hooks"})
+        require(provenance["sources"][key]["path"] == (root / ".nubols/config.json").string(),
+                "global compact and hooks report their config source");
+    require(provenance["sources"]["security_mode"]["kind"] == "agent" &&
+                provenance["sources"]["security_mode"]["path"] == (root / ".nubols/agents/default.md").string(),
+            "global security reports the Default agent as its source");
+    const auto current_default = nebula::runtime::read_configuration_document("agents", "default", (root / "project").string());
+    const auto prompt_only = nebula::runtime::save_configuration_document("agents", "default", "Prompt-only edit.\n",
+                                                                          current_default.revision, (root / "project").string());
+    require(nebula::runtime::configuration_defaults()["reasoning_effort"] == "medium",
+            "a Default agent document replaces the profile as a whole");
     // Later checks expect no Default agent file.
     require(nebula::runtime::delete_configuration_document("agents", "default", prompt_only.revision, (root / "project").string()),
             "prompt-only default agent document is removed");
-    auto provenance = nebula::runtime::inspect_configuration("test");
-    for (const auto* key : {"auto_compact_tokens", "security_mode", "hooks"})
-        require(provenance["sources"][key]["path"] == (root / ".nubols/config.json").string(),
-                "global compact, security and hooks report their config source");
     nebula::runtime::configure_defaults({{"security_mode", "default"}, {"hooks", true}});
     auto switched = nebula::runtime::dispatch_session_command("test", "/agent configurer", history);
     require(switched.output.size() == 1 && switched.output[0].kind == "field" && switched.output[0].label == "Agent" &&
@@ -261,7 +270,8 @@ int main(int argc, char**) {
                 reset.output[0].values == std::vector<std::string>{"Default"},
             "default slash command resets without an agent file");
     manager.remove("test");
-    require(!manager.get_or_create("test").agent, "default reset persists across reload");
+    const auto reloaded = manager.get_or_create("test");
+    require(reloaded.default_profile && reloaded.agent && reloaded.agent->name == "Default", "default reset persists across reload");
     nebula::runtime::dispatch_session_command("test", "/agent configurer", history);
     require(has(manager.get_or_create("test"), "configure"), "can switch out again after resetting");
     nebula::runtime::dispatch_session_command("test", "/agent Default", history);

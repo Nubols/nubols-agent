@@ -1,7 +1,8 @@
 # Terminal UI components
 
 The TUI keeps an append-only transcript with an editable `>` composer. Rendering
-belongs to the terminal thread; provider execution and checkpoints run separately.
+belongs to the terminal thread; provider execution and checkpoints run in the
+runtime, a process of its own.
 
 | Component | Callers | Shared implementation |
 | --- | --- | --- |

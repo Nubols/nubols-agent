@@ -13,9 +13,13 @@
 #include "runtime/execution/run_context.hpp"
 #include "session/session.hpp"
 #include "session/session_manager.hpp"
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <optional>
+#include <set>
 
 namespace nebula::http {
 namespace {
@@ -174,7 +178,10 @@ void setup_configuration_routes(httplib::Server& svr) {
                 res.set_content(R"({"status":"cancelled"})", "application/json");
                 return;
             }
-            res.set_content(nebula::runtime::complete_mcp_authorization(body.at("state"), body.at("code")).dump(), "application/json");
+            const auto result = nebula::runtime::complete_mcp_authorization(body.at("state"), body.at("code"));
+            if (body.value("connect", false))
+                (void)ensure_mcp_server(result.at("server").get<std::string>());
+            res.set_content(result.dump(), "application/json");
         } catch (const std::exception& error) {
             res.status = 400;
             res.set_content(json{{"error", error.what()}}.dump(), "application/json");
@@ -227,15 +234,6 @@ void setup_configuration_routes(httplib::Server& svr) {
                 result["agent"] = agent_definition_json(agent, false);
                 result["agent"]["name"] = std::string(req.matches[2]);
                 result["agent"]["prompt"] = agent.prompt;
-                const std::string name = req.matches[2];
-                if (name == "Default" || name == "default") {
-                    // Shared with /config: the global values, not the file's.
-                    const auto defaults = nebula::runtime::configuration_defaults();
-                    result["agent"]["model"] = defaults["model"];
-                    result["agent"]["reasoning_effort"] = defaults["reasoning_effort"];
-                    result["agent"]["security_mode"] = defaults["security_mode"];
-                    result["agent"].erase("thinking");
-                }
             } else if (doc.exists && kind == "skills") {
                 SkillDef skill;
                 std::vector<nebula::runtime::CapabilityDiagnostic> diagnostics;
@@ -275,6 +273,55 @@ void setup_configuration_routes(httplib::Server& svr) {
         } catch (const std::exception& error) {
             res.status = 404;
             res.set_content(json{{"error", error.what()}}.dump(), "application/json");
+        }
+    });
+
+    // The skills and MCP servers one chat uses. null returns a list to the
+    // agent's own choice; an empty list turns everything off.
+    svr.Put(R"(/chat/([^/]+)/capabilities)", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        auto fail = [&](int code, const std::string& error) {
+            res.status = code;
+            res.set_content(json{{"error", error}}.dump(), "application/json");
+        };
+        const std::string chat = req.matches[1];
+        if (!chat_exists(chat) && !(is_transient_chat(chat) && SessionManager::instance().get(chat)))
+            return fail(404, "chat not found");
+        const auto body = json::parse(req.body, nullptr, false);
+        if (!body.is_object() || body.empty())
+            return fail(400, "expected skills or mcps");
+        const auto cwd = capability_chat_cwd(chat);
+        std::map<std::string, std::optional<std::vector<std::string>>> changes;
+        // Validate both lists before applying either one.
+        for (const auto& [kind, value] : body.items()) {
+            if (kind != "skills" && kind != "mcps")
+                return fail(400, "unsupported capability: " + kind);
+            auto& selected = changes[kind];
+            if (value.is_null())
+                continue;
+            if (!value.is_array())
+                return fail(400, kind + " must be a list of names or null");
+            std::set<std::string> known;
+            if (kind == "skills")
+                for (const auto& [name, _] : all_skills(cwd))
+                    known.insert(name);
+            else
+                for (const auto& [name, _] : mcp_catalog(cwd))
+                    known.insert(name);
+            selected.emplace();
+            for (const auto& item : value) {
+                if (!item.is_string() || !known.count(item.get<std::string>()))
+                    return fail(400, "unknown name in " + kind + ": " + item.dump());
+                if (std::find(selected->begin(), selected->end(), item.get<std::string>()) == selected->end())
+                    selected->push_back(item);
+            }
+        }
+        try {
+            for (const auto& [kind, selected] : changes)
+                nebula::runtime::configure_capability_selection(chat, kind, selected);
+            res.set_content(session_state_json(chat).dump(), "application/json");
+        } catch (const std::exception& error) {
+            fail(500, error.what());
         }
     });
 

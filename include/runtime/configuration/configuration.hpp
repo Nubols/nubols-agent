@@ -12,6 +12,17 @@ namespace nebula::runtime {
 // Serialize only initial runtime state; callers publish it with new-chat history.
 nlohmann::json initial_session_settings(const Session& session);
 
+// Publish the initial transcript and settings together. The caller chooses a
+// collision-free key, owns the transient chat and handles any naming conflict.
+std::string publish_transient_session(const std::string& from, const std::string& to, const nlohmann::json& messages);
+
+// Generate a filename in parallel with the first turn. Apply only at a
+// client boundary, while holding the chat lock, so the active key never
+// changes underneath a running turn.
+bool start_filename_title(const Session& session, const nlohmann::json& messages, const std::string& request_id = "");
+bool filename_title_ready(const std::string& chat);
+std::optional<std::string> apply_filename_title(const std::string& chat, const std::string& request_id = "");
+
 // Internal model selectors already resolve/validate provider catalog entries.
 // This mutation preserves independently edited effort and other settings.
 void configure_capability_selection(const std::string& chat, const std::string& kind,
@@ -39,8 +50,16 @@ SessionCwdChange configure_session_cwd(const std::string& chat, const std::strin
 // Returns an empty string when a shared setting is valid; never mutates state.
 std::string validate_configuration_setting(const std::string& key, const nlohmann::json& value);
 nlohmann::json configuration_defaults();
+// Model, effort and security write the Default agent profile; a model also
+// records its provider endpoint in config.json. Other keys write config.json.
 nlohmann::json configure_defaults(const nlohmann::json& changes);
+// Records the provider and URL a Default model routes to in config.json and
+// returns the model id to store on the profile.
+std::string save_default_model_endpoint(const std::string& model);
 nlohmann::json configuration_values(const std::string& chat, const nlohmann::json& messages);
 nlohmann::json inspect_configuration(const std::string& chat);
 nlohmann::json configure_session(const std::string& chat, const nlohmann::json& changes);
+// Where the key in use for opencode-go, openrouter or firecrawl comes from, in
+// words for the user; "" when there is none.
+std::string saved_key_source(const std::string& id);
 } // namespace nebula::runtime

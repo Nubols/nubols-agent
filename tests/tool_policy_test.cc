@@ -204,6 +204,17 @@ int main() {
     execute_tool_call(call_for("bash"), missing_bash_messages, callbacks, "unrestricted", "", &stop, context_scope);
     require(last_tool_result(missing_bash_messages).value("error", "") == "arg 'cmd' is required",
             "bash tells the model which argument its schema requires");
+    PendingToolCall unlabelled_bash = call_for("bash");
+    unlabelled_bash.args = {{"cmd", "true"}};
+    json unlabelled_messages = json::array();
+    execute_tool_call(unlabelled_bash, unlabelled_messages, callbacks, "unrestricted", "", &stop, context_scope);
+    require(last_tool_result(unlabelled_messages).value("error", "").find("description") == std::string::npos,
+            "a bash call without its description still runs; the description only labels it");
+    const json bash_schema = ToolRegistry::instance().find("bash")->schema;
+    require(bash_schema["properties"].contains("description") &&
+                std::find(bash_schema["required"].begin(), bash_schema["required"].end(), json("description")) !=
+                    bash_schema["required"].end(),
+            "bash asks for a plain-words description of each command");
     PendingToolCall alias_call = call_for("bash");
     alias_call.args = {{"command", "pwd"}};
     json alias_messages = json::array();
@@ -448,12 +459,31 @@ int main() {
                 child_runtime->effective_url() == "http://127.0.0.1:12345/v1/chat/completions" &&
                 child_runtime->effective_reasoning_effort() == "low",
             "child inherits complete parent runtime overrides");
-    require(child_runtime && !child_runtime->agent, "an implicit subagent runs as a standard session");
+    require(child_runtime && child_runtime->default_profile, "an implicit subagent runs as a standard session");
     SessionManager::instance().remove(child_project);
     const auto reopened_child = SessionManager::instance().get_or_create(child_project);
     require(reopened_child.effective_model() == "parent-override" &&
                 reopened_child.effective_url() == "http://127.0.0.1:12345/v1/chat/completions",
             "child runtime inheritance survives reopening");
+    json picked = create_tool->fn({{"name", "cheap search"},
+                                   {"task", "find callers"},
+                                   {"model", "claude-agent/claude-haiku-4-5"},
+                                   {"reasoning_effort", "high"},
+                                   {"context", "Callers live in src/tools/*.cc (checked lines 1-40)."},
+                                   {"start", false}},
+                                  create_context);
+    const auto picked_runtime = SessionManager::instance().get(picked.value("chat", ""));
+    require(picked_runtime && picked_runtime->effective_provider() == "claude-agent" &&
+                picked_runtime->effective_model() == "claude-haiku-4-5" && picked_runtime->effective_reasoning_effort() == "high",
+            "the parent can pick a subagent's model and effort");
+    require(load_chat(picked.value("chat", ""))[0].value("content", "").find("Known context from the parent") != std::string::npos,
+            "the parent's known context reaches the child prompt");
+    require(create_tool->fn({{"name", "bad"}, {"task", "x"}, {"model", "no-such-model"}, {"start", false}}, create_context)
+                .contains("error"),
+            "an unknown subagent model is refused");
+    require(create_tool->fn({{"name", "bad"}, {"task", "x"}, {"reasoning_effort", "huge"}, {"start", false}}, create_context)
+                .contains("error"),
+            "an invalid subagent effort is refused");
 
     SessionMeta child_meta;
     child_meta.kind = "subagent";
@@ -477,9 +507,25 @@ int main() {
                 child_meta.summary.find("cancelled") != std::string::npos &&
                 child_meta.summary.find("Last progress: Running checks") != std::string::npos,
             "cancelled child has a terminal cancellation summary and labelled last progress");
+    SessionMeta paused_meta;
+    paused_meta.summary = "Edited three files";
+    finish_subagent_meta(paused_meta, false, false, "Run paused: time budget reached.", "time_budget");
+    require(paused_meta.status == "paused" && paused_meta.terminal &&
+                paused_meta.summary.find("action=continue") != std::string::npos &&
+                paused_meta.summary.find("Last progress: Edited three files") != std::string::npos,
+            "a budget stop is a resumable pause, not a failure");
+    SessionMeta timed_out_meta;
+    finish_subagent_meta(timed_out_meta, false, true, "Run paused: it reached its time limit of 30 minutes.", "time_budget");
+    require(timed_out_meta.status == "paused" && timed_out_meta.summary.find("time limit") != std::string::npos &&
+                timed_out_meta.summary.find("cancelled") == std::string::npos,
+            "a time limit stop is reported as a pause even though it set the stop flag");
+    SessionMeta failed_meta;
+    finish_subagent_meta(failed_meta, false, false, "provider error", "provider_error");
+    require(failed_meta.status == "failed", "other errors still fail");
     save_session_meta("child-control", child_meta);
     const auto final_list = list_tool->fn(json::object(), parent_context);
     require(final_list["subagents"][0].value("report", "") == child_meta.summary, "subagent listing exposes the complete report");
+    require(final_list["subagents"][0].contains("tool_calls"), "subagent listing shows the child's tool-call count");
     const auto child_prompt = build_subagent_initial_messages("parent-control", "Investigate and cite files")[0].value("content", "");
     require(child_prompt.find("immediately ends your execution") != std::string::npos &&
                 child_prompt.find("file/line references") != std::string::npos,
@@ -500,6 +546,9 @@ int main() {
     child_meta.status = "working";
     child_meta.completion_id.clear();
     save_session_meta("child-control", child_meta);
+    require(control_tool->fn({{"chat", "child-control"}, {"action", "continue"}}, parent_context).value("error", "") ==
+                "subagent is still running",
+            "continue refuses a child that is still running");
 
     auto child_cancel = std::make_shared<std::atomic<bool>>(false);
     std::string cancel_run = RunRegistry::instance().start("child-control", "subagent", "test", "", child_cancel);
@@ -532,9 +581,8 @@ int main() {
             "set external system context");
     json definitions = ToolRegistry::instance().definitions();
     const std::string prompt = build_hard_prompt(definitions, "test-model");
-    require(prompt.find("## Available Tools\n\n### ") != std::string::npos, "tools heading introduces the assembled tool definitions");
-    require(build_hard_prompt(json::array(), "test-model").find("## Available Tools") == std::string::npos,
-            "tool-free prompts have no dangling tools heading");
+    require(prompt.find("## Available Tools") == std::string::npos && prompt.find("### bash") == std::string::npos,
+            "tools reach providers natively; the system prompt does not repeat them");
     require(prompt.find("Ask the user to run /agent configurer") != std::string::npos &&
                 prompt.find("do not ask the user to switch again") != std::string::npos,
             "system prompt routes configuration to Configurer without recursive switching");

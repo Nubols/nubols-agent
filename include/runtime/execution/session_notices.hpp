@@ -9,9 +9,11 @@
 //     (a terminal read, a subagent listing): the caller settles the key.
 //
 // A notice is an `event` message for the transcript whose "source" is its
-// key: "terminal:<serial>" or "subagent:<chat>#<completion id>".
+// key: "terminal:<serial>", "subagent:<chat>#<completion id>" or, for a
+// message another session sent (send_message), "message:<sender>#<serial>".
 
 #include "json.hpp"
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -26,5 +28,9 @@ std::vector<json> take_session_notices(const std::string& chat);
 std::optional<json> claim_session_notice(const std::string& key);
 // The outcome reached the agent another way: never deliver this key.
 void settle_session_notice(const std::string& key);
+bool is_session_notice_settled(const std::string& key);
 void rename_session_notices(const std::string& from, const std::string& to);
 void drop_session_notices(const std::string& chat);
+// Called (outside the notice lock) with each key once it is delivered or
+// settled, so a queue that shows the notice as waiting can drop it.
+void set_session_notice_settled_listener(std::function<void(const std::string& key)> listener);

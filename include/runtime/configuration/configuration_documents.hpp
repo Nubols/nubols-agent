@@ -1,5 +1,7 @@
 #pragma once
+#include "config/agent_md.hpp"
 #include "json.hpp"
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -25,6 +27,9 @@ ConfigurationDocument save_configuration_document(const std::string& kind, const
                                                   const std::string& expected_revision, const std::string& cwd = "");
 bool delete_configuration_document(const std::string& kind, const std::string& name, const std::string& expected_revision,
                                    const std::string& cwd = "");
+// Changes Default's frontmatter (model, effort, security) in the file that
+// supplies it, creating ~/.nubols/agents/default.md from the built-in profile.
+void update_default_agent(const std::function<void(AgentDef&)>& mutate, const std::string& cwd = "");
 struct ConfigurationEntry {
     nlohmann::json value;
     std::string revision, path;

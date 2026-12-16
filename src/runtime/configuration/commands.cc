@@ -167,8 +167,8 @@ std::string expand_command_template(const std::string& prompt, const std::string
     return output;
 }
 
-CommandOutcome dispatch_session_command(const std::string& chat, const std::string& line, json& messages, std::atomic<bool>* stop_flag,
-                                        std::function<bool()> cancel_poll) {
+static std::optional<CommandOutcome> dispatch(const std::string& chat, const std::string& line, json& messages,
+                                              std::atomic<bool>* stop_flag, std::function<bool()> cancel_poll, bool inspect) {
     CommandOutcome result;
     auto text = [&](const std::string& value) {
         result.output.push_back({"text", value, {}});
@@ -182,6 +182,13 @@ CommandOutcome dispatch_session_command(const std::string& chat, const std::stri
     std::getline(input >> std::ws, args);
     const auto session = SessionManager::instance().get(chat);
     const auto external = all_ext_commands(session ? session->cwd : "");
+    if (inspect) {
+        const bool snapshot =
+            name == "usage" || (args.empty() && (name == "context" || name == "help" || name == "config" || name == "cwd" ||
+                                                 name == "commands" || name == "rules" || name == "agent" || name == "agents"));
+        if (!snapshot || external.count(name))
+            return std::nullopt;
+    }
     if (auto it = external.find(name); it != external.end()) {
         const ExtCommand& command = it->second;
         const std::string cwd = session ? session->cwd : capability_cwd();
@@ -339,7 +346,8 @@ CommandOutcome dispatch_session_command(const std::string& chat, const std::stri
         while (settings >> setting) {
             bool valid = bool(settings >> value);
             if (valid && (setting == "auto-compact" || setting == "hooks" || setting == "token-budget" ||
-                          setting == "scroll-chat-on-turn-end" || setting == "conversation-screen" || setting == "hide-thinking")) {
+                          setting == "scroll-chat-on-turn-end" || setting == "conversation-screen" || setting == "hide-thinking" ||
+                          setting == "subagents" || setting == "send-message")) {
                 valid = value == "on" || value == "off";
                 if (valid && setting == "auto-compact")
                     compact = value == "on";
@@ -348,6 +356,8 @@ CommandOutcome dispatch_session_command(const std::string& chat, const std::stri
                 else if (valid)
                     numeric[setting == "token-budget"          ? "token_budget_enabled"
                             : setting == "hide-thinking"       ? "hide_thinking"
+                            : setting == "subagents"           ? "subagents"
+                            : setting == "send-message"        ? "send_message"
                             : setting == "conversation-screen" ? "conversation_screen"
                                                                : "scroll_chat_on_turn_end"] = value == "on";
             } else if (valid && setting == "security") {
@@ -366,7 +376,9 @@ CommandOutcome dispatch_session_command(const std::string& chat, const std::stri
                 valid = false;
             if (!valid) {
                 text("Usage: /config [auto-compact on|off] [hooks on|off] [token-budget on|off] [scroll-chat-on-turn-end on|off] "
-                     "[conversation-screen on|off] [hide-thinking on|off] [security default|sandbox|full] [budget-tokens "
+                     "[conversation-screen on|off] [hide-thinking on|off] [subagents on|off] [send-message on|off] [security "
+                     "default|sandbox|full] "
+                     "[budget-tokens "
                      "50000..5000000] [compact-tokens >=100000]\n");
                 return result;
             }
@@ -447,21 +459,52 @@ CommandOutcome dispatch_session_command(const std::string& chat, const std::stri
                 return result;
             }
             if (!messages.empty() && change.previous != change.resolved) {
-                messages.push_back(passive_session_cwd_event(change.previous, change.resolved));
+                append_session_cwd_event(messages, change.previous, change.resolved);
                 result.history_changed = true;
             }
             field("Directory", {change.resolved});
         }
+    } else if (name == "security" && args.empty()) {
+        // Without a mode: the current one and the choices, as the TUI picker shows them.
+        const std::string current = explain_session(chat).security_mode;
+        field("Security", {current});
+        result.data = {
+            {"current", current},
+            {"usage", "/security default|sandbox|full"},
+            {"choices",
+             json::array(
+                 {{{"value", "default"}, {"label", "Default"}, {"description", "Agent permissions, unrestricted filesystem"}},
+                  {{"value", "sandbox"}, {"label", "Sandbox"}, {"description", "Agent permissions, writes limited to the workspace"}},
+                  {{"value", "full"}, {"label", "Full access"}, {"description", "No approvals, unrestricted filesystem"}}})}};
     } else if (name == "security") {
         const auto applied = configure_session(chat, {{"security_mode", args}});
         if (applied.contains("error"))
-            text(applied["error"].get<std::string>() + "\nUsage: /security default|sandbox|full\n");
+            text("Unknown security mode: " + args + "\nUsage: /security default|sandbox|full\n");
         else
             field("Security", {security_mode_name(*parse_security_mode(args))});
+    } else if (name == "effort" && args.empty()) {
+        const auto explanation = explain_session(chat);
+        const std::string current = explanation.reasoning_effort.value;
+        field("Effort", {current.empty() ? "(none)" : current});
+        result.data = {
+            {"current", current},
+            {"usage", "/effort low|medium|high|xhigh|max|default"},
+            {"choices",
+             json::array({
+                 {{"value", "low"},
+                  {"label", "Low"},
+                  {"description", "Fastest replies with minimal thinking, for quick edits and simple questions"}},
+                 {{"value", "medium"}, {"label", "Medium"}, {"description", "Balanced speed and reasoning for most tasks"}},
+                 {{"value", "high"}, {"label", "High"}, {"description", "Deeper reasoning for complex refactors and debugging"}},
+                 {{"value", "xhigh"}, {"label", "XHigh"}, {"description", "Extended reasoning for hard, multi-file problems"}},
+                 {{"value", "max"},
+                  {"label", "Max"},
+                  {"description", "The largest reasoning budget, for the toughest investigations"}},
+             })}};
     } else if (name == "effort") {
         const auto applied = configure_session(chat, {{"reasoning_effort", args}});
         if (applied.contains("error"))
-            text(applied["error"].get<std::string>() + "\nUsage: /effort none|minimal|low|medium|high|xhigh|max|default\n");
+            text("Unknown effort: " + args + "\nUsage: /effort none|minimal|low|medium|high|xhigh|max|default\n");
         else if (args != "default")
             field("Effort", {args});
     } else if (name == "agent" || name == "agents") {
@@ -495,9 +538,21 @@ CommandOutcome dispatch_session_command(const std::string& chat, const std::stri
             }
         }
     } else if (name == "fork")
-        text("Use the Fork action under the assistant reply in HTTP clients. The TUI supports /fork at the latest reply.\n");
+        text("Use Fork under a reply to continue from it in a new chat.\n");
     else
         text("Unknown command: /" + name + "  (try /help)\n");
     return result;
+}
+
+std::optional<CommandOutcome> inspect_session_command(const std::string& chat, const std::string& line) {
+    if (line.empty() || line.front() != '/' || line.find_first_of("\r\n") != std::string::npos)
+        return std::nullopt;
+    json messages = json::array();
+    return dispatch(chat, line, messages, nullptr, {}, true);
+}
+
+CommandOutcome dispatch_session_command(const std::string& chat, const std::string& line, json& messages, std::atomic<bool>* stop_flag,
+                                        std::function<bool()> cancel_poll) {
+    return dispatch(chat, line, messages, stop_flag, std::move(cancel_poll), false).value();
 }
 } // namespace nebula::runtime

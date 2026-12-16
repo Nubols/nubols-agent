@@ -17,6 +17,7 @@ import termios
 import threading
 import time
 from rapid_resize_test import Screen
+from nubols_home import write_config
 
 finish = threading.Event()
 class Provider(http.server.BaseHTTPRequestHandler):
@@ -41,7 +42,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-position-') as directory:
     (state / 'chats').mkdir(parents=True)
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Provider)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    (state/'config.json').write_text(json.dumps({'provider': 'mock', 'model': 'mock-model',
+    write_config(state / 'config.json', json.dumps({'provider': 'mock', 'model': 'mock-model',
         'url': f'http://127.0.0.1:{server.server_port}/agent'}))
     env = {k:v for k,v in os.environ.items() if not k.startswith('NUBOLS_')}
     env.update(HOME=directory, TERM='xterm-256color')
@@ -89,6 +90,10 @@ with tempfile.TemporaryDirectory(prefix='nubols-position-') as directory:
         wait(lambda: '> POSITION_TEST' in screen.paragraphs())
         baseline = [''.join(row).rstrip() for row in screen.rows]
         user_row = baseline.index('> POSITION_TEST')
+        # Submitting removes the live header and puts the message on its row.
+        assert 'Mock-Model' in baseline[user_row - 1]
+        baseline.pop(user_row - 1)
+        user_row -= 1
         send(b'\r')
         wait(lambda: screen.main is not None and 'Thinking' in screen.paragraphs())
         active = [''.join(row).rstrip() for row in screen.rows]
@@ -107,7 +112,8 @@ with tempfile.TemporaryDirectory(prefix='nubols-position-') as directory:
         baseline = [''.join(row).rstrip() for row in screen.rows]
         user_row = baseline.index('> VIEWPORT_TEST')
         cursor_report = 18  # next answer row is 17; submitted user row is 16
-        expected = baseline[user_row - 16:user_row + 1]
+        assert 'Mock-Model' in baseline[user_row - 1]
+        expected = baseline[user_row - 17:user_row - 1] + [baseline[user_row]]
         send(b'\r')
         wait(lambda: screen.main is not None and 'Thinking' in screen.paragraphs()
              and '> carry-draft' in screen.paragraphs())

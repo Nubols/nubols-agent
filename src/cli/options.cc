@@ -24,7 +24,10 @@ const std::vector<CliSection>& cli_sections() {
     static const std::vector<CliSection> sections = {
         {"Modes",
          {
+             {"connect <target>", "Use user@server, https://host, cloud or a saved name (--name, --continue, SSH --workspace)"},
+             {"connections", "List saved connections, rename old new, or remove name"},
              {"--serve", "Run the HTTP API and hooks without the interactive TUI"},
+             {"--client", "Start the TUI without spawning a local runtime (Cloud, SSH, or HTTPS)"},
              {"--batch <request|->", "Run a task without the TUI; - reads the request from stdin"},
              {"--continue", "Choose a saved chat from this project (Ctrl+Q toggles all chats)"},
              {"doctor", "Check the installation, providers, sandbox and model catalog (--output json)"},
@@ -45,6 +48,8 @@ const std::vector<CliSection>& cli_sections() {
              {"--configurer", "Start with the configurer agent and enable agent setup tools"},
              {"--debug", "Write structured diagnostics to .nubols/nubols-debug.log"},
              {"--workspace <path>", "Set the workspace root (default: current directory)"},
+             {"--cwd <path>", "Alias for --workspace; set initial chat directory"},
+             {"--runtime <target>", "Start on a runtime (local, cloud, user@server, https://host, or saved name)"},
              {"--nubols-dir <path>", "Set the persistent .nubols directory"},
              {"-h, --help", "Show this help message and exit"},
              {"--version", "Show release version, build revision, and installation info as JSON"},
@@ -75,7 +80,7 @@ CliOptions parse_cli_options(int argc, char** argv) {
                                                            : BatchOutputFormat::Text;
             }
         } else if (arg == "--batch" || arg == "--timeout" || arg == "--max-requests" || arg == "--max-cost" || arg == "--security" ||
-                   arg == "--agent" || arg == "--workspace" || arg == "--nubols-dir") {
+                   arg == "--agent" || arg == "--workspace" || arg == "--cwd" || arg == "--runtime" || arg == "--nubols-dir") {
             if (i + 1 < argc && std::string(argv[i + 1]).rfind("--", 0) != 0)
                 ++i;
         }
@@ -92,6 +97,8 @@ CliOptions parse_cli_options(int argc, char** argv) {
             options.doctor = true;
         } else if (arg == "--serve") {
             options.server_mode = true;
+        } else if (arg == "--client") {
+            options.client_mode = true;
         } else if (arg == "--batch") {
             if (options.batch_mode || i + 1 >= argc || std::string(argv[i + 1]).rfind("--", 0) == 0) {
                 options.error = "--batch requires one request (or - for stdin)";
@@ -175,14 +182,16 @@ CliOptions parse_cli_options(int argc, char** argv) {
                 return options;
             }
             options.agent_name = argv[++i];
-        } else if (arg == "--workspace" || arg == "--nubols-dir") {
+        } else if (arg == "--workspace" || arg == "--cwd" || arg == "--runtime" || arg == "--nubols-dir") {
             if (i + 1 >= argc) {
-                options.error = arg + " requires a path";
+                options.error = arg + (arg == "--runtime" ? " requires a target" : " requires a path");
                 return options;
             }
             const std::string value = argv[++i];
-            if (arg == "--workspace")
+            if (arg == "--workspace" || arg == "--cwd")
                 options.workspace_root = value;
+            else if (arg == "--runtime")
+                options.runtime_target = value;
             else
                 options.nebula_dir = value;
         } else {
@@ -191,12 +200,14 @@ CliOptions parse_cli_options(int argc, char** argv) {
         }
     }
 
-    if (options.doctor && (options.batch_mode || options.server_mode || options.continue_chat))
-        options.error = "doctor cannot be combined with --batch, --serve or --continue";
+    if (options.doctor && (options.batch_mode || options.server_mode || options.continue_chat || options.client_mode))
+        options.error = "doctor cannot be combined with --batch, --serve, --client or --continue";
     else if (options.doctor && options.batch_output == BatchOutputFormat::Jsonl)
         options.error = "doctor supports --output text or json";
     else if (options.doctor)
         ;
+    else if (options.client_mode && (options.batch_mode || options.server_mode))
+        options.error = "--client cannot be combined with --batch or --serve";
     else if (options.batch_mode && (options.server_mode || options.continue_chat))
         options.error = "--batch cannot be combined with --serve or --continue";
     else if (options.batch_limits_set && !options.batch_mode)

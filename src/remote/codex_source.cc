@@ -1,9 +1,11 @@
 #include "remote/codex_source.hpp"
 #include "auth/codex_auth.hpp"
 #include "config/config.hpp"
+#include "platform/tls.hpp"
 #include "remote/codex_stream_parser.hpp"
 #include "remote/provider_headers.hpp"
 #include "remote/responses_source.hpp"
+#include "remote/stream_transfer.hpp"
 #include "remote/tool_protocol.hpp"
 #include "runtime/execution/run_context.hpp"
 #include "runtime/input_images.hpp"
@@ -139,7 +141,7 @@ json build_openai_responses_request_impl(const json& agent_req, const json& cfg,
 }
 
 BuiltCodexRequest build_responses_request(const json& agent_req, bool chatgpt_request, const std::string& provider) {
-    json cfg = load_config();
+    json cfg = config_with_default_agent();
     const std::string& sname = current_run_session_name();
     if (!sname.empty()) {
         auto sess = SessionManager::instance().get(sname);
@@ -218,6 +220,7 @@ public:
         const auto provider_headers = provider_request_headers(provider, current_run_session_name());
         worker = std::thread([this, url, payload, token, provider_headers, stop_flag, provider] {
             CURL* curl = curl_easy_init();
+            nebula::platform::configure_curl_tls(curl);
             if (!curl) {
                 std::lock_guard lock(mtx);
                 events.push(Event::error_event("curl: failed to initialize request", true));
@@ -291,7 +294,7 @@ public:
                 });
             curl_easy_setopt(curl, CURLOPT_XFERINFODATA, this);
 
-            CURLcode rc = curl_easy_perform(curl);
+            CURLcode rc = remote::perform_stream(curl, stop_flag);
             long status = 0;
             curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
             long retry_after_seconds = 0;

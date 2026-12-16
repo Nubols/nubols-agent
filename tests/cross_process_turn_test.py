@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+from nubols_home import write_config
 
 entered = threading.Event()
 release = threading.Event()
@@ -103,7 +104,9 @@ with tempfile.TemporaryDirectory(prefix='nubols-cross-process-turn-') as directo
             deadline = time.monotonic() + 5
             waiting = False
             while time.monotonic() < deadline:
-                for descriptor in Path(f'/proc/{pid}/fd').glob('*'):
+                # The TUI's runtime, a child process, waits for the turn.
+                children = Path(f'/proc/{pid}/task/{pid}/children').read_text().split()
+                for descriptor in (fd for child in children for fd in Path(f'/proc/{child}/fd').glob('*')):
                     try:
                         if os.readlink(descriptor) == str(state/'chats/.shared.turn.lock'): waiting = True
                     except OSError: pass
@@ -131,7 +134,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-cross-process-turn-') as directo
     try:
         for port in ports:
             config['port'] = port
-            (state / 'config.json').write_text(json.dumps(config))
+            write_config(state / 'config.json', json.dumps(config))
             log = (root / f'runtime-{port}.log').open('w'); logs.append(log)
             process = subprocess.Popen([str(Path(sys.argv[1]).resolve()),'--serve','--workspace',directory,'--nubols-dir',str(state)],
                                        env=env, stdout=log, stderr=log)

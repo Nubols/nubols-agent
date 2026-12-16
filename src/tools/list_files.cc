@@ -1,9 +1,9 @@
 #include "tools/files.hpp"
 #include "tools/registry.hpp"
 
+#include "util/glob.hpp"
 #include <algorithm>
 #include <filesystem>
-#include <fnmatch.h>
 #include <string>
 #include <vector>
 
@@ -23,8 +23,8 @@ bool hidden_relative_path(const fs::path& relative) {
 bool matches_glob(const fs::path& relative, const std::string& glob) {
     if (glob.empty())
         return true;
-    return fnmatch(glob.c_str(), relative.generic_string().c_str(), FNM_PATHNAME) == 0 ||
-           fnmatch(glob.c_str(), relative.filename().string().c_str(), 0) == 0;
+    return nebula::util::glob_match(glob, relative.generic_string(), true) ||
+           nebula::util::glob_match(glob, relative.filename().string(), false);
 }
 
 nlohmann::json file_entry(const fs::path& path) {

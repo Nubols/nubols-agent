@@ -63,7 +63,9 @@ static ContextLimits context_limits(const std::string& chat_name) {
         limits.limit_source = "config";
     }
     limits.auto_summarize = cfg.value("auto_summarize", true);
-    int output = cfg.value("max_tokens", 16384);
+    int output = 16384;
+    if (const auto profile = load_default_agent_file(session ? session->cwd : ""); profile && profile->max_tokens)
+        output = *profile->max_tokens;
     if (session && session->agent) {
         if (session->agent->context_limit) {
             limits.display = *session->agent->context_limit;
@@ -95,6 +97,11 @@ static ContextLimits context_limits(const std::string& chat_name) {
 int input_context_limit(const std::string& chat_name) {
     return context_limits(chat_name).input;
 }
+json context_window_status(const std::string& chat_name) {
+    const ContextLimits limits = context_limits(chat_name);
+    return {{"window", limits.display}, {"auto_compact", limits.auto_compact}, {"auto_compact_enabled", limits.auto_summarize}};
+}
+
 int context_output_limit(const std::string& chat_name) {
     return context_limits(chat_name).output;
 }
@@ -212,28 +219,34 @@ static std::vector<FileReadResult> file_read_results(const json& messages) {
     return results;
 }
 
+// An identical repeat of an earlier ReadFile result (same file, same lines,
+// same content) reaches the model as a short receipt pointing at the earlier
+// read. The earlier, already-sent message is never rewritten: providers keep
+// their cached prefix, and Claude Code's session keeps matching what it was
+// sent instead of restarting with the whole history.
 static json clean_repeated_file_read_results(json messages) {
     std::map<std::string, FileReadResult> latest;
-    std::map<size_t, FileReadResult> superseded;
+    std::map<size_t, FileReadResult> repeats;
     for (const auto& current : file_read_results(messages)) {
         const std::string key = current.path + "\n" + std::to_string(current.line_start) + ":" + std::to_string(current.line_end);
         auto previous = latest.find(key);
         if (previous != latest.end() && previous->second.content == current.content) {
-            superseded[previous->second.index] = current;
+            repeats[current.index] = previous->second; // the earlier full read stays the reference
+            continue;
         }
         latest[key] = current;
     }
 
-    for (const auto& [index, newer] : superseded) {
-        json receipt = {
-            {"ok", true},
-            {"path", newer.path},
-            {"line_start", newer.line_start},
-            {"line_end", newer.line_end},
-            {"content", "<identical repeated ReadFile content omitted; see " + (newer.id.empty() ? "the later read" : newer.id) + ">"},
-            {"deduplicated", true}};
-        if (!newer.id.empty())
-            receipt["superseded_by"] = newer.id;
+    for (const auto& [index, earlier] : repeats) {
+        json receipt = {{"ok", true},
+                        {"path", earlier.path},
+                        {"line_start", earlier.line_start},
+                        {"line_end", earlier.line_end},
+                        {"content", "<identical to the earlier ReadFile result " +
+                                        (earlier.id.empty() ? std::string("above") : earlier.id) + "; content omitted>"},
+                        {"deduplicated", true}};
+        if (!earlier.id.empty())
+            receipt["same_as"] = earlier.id;
         messages[index]["result"] = std::move(receipt);
     }
     return messages;
@@ -254,6 +267,17 @@ static json project_message_for_context(const json& msg) {
         projected.erase("harness");
     }
     projected.erase("steered");
+    // Tracked edits carry the full ledger record (patch, blobs, commits) for
+    // the UI diff view. The model only needs the id; `workspace_changes show`
+    // returns the record, so that tool's own results stay intact.
+    if (projected.value("role", "") == "tool_result" && projected.value("name", "") != "workspace_changes" &&
+        projected.contains("result") && projected["result"].is_object()) {
+        json& result = projected["result"];
+        if (result.contains("change") && result["change"].is_object() && result["change"].contains("id")) {
+            result["change_id"] = result["change"]["id"];
+            result.erase("change");
+        }
+    }
     return projected;
 }
 
@@ -263,8 +287,10 @@ static json project_messages_for_context(const json& messages) {
     json out = json::array();
     for (const auto& msg : messages) {
         // Preserve transcript indexes used by saved compaction spans while
-        // omitting UI commands from provider requests and summaries.
-        if (msg.value("role", "") == "command" || msg.value("command_input", false))
+        // omitting UI commands, the transcript's compaction marker and saved
+        // run errors from provider requests and summaries.
+        if (msg.value("role", "") == "command" || msg.value("command_input", false) ||
+            (msg.value("role", "") == "event" && (msg.value("event", "") == "compaction" || msg.value("event", "") == "run_error")))
             out.push_back({{"role", "internal"}, {"content", ""}});
         else
             out.push_back(project_message_for_context(msg));
