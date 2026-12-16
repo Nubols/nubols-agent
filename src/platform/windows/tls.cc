@@ -3,8 +3,10 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
 #endif
-#include <wincrypt.h>
+// windows.h first: wincrypt.h depends on it.
 #include <windows.h>
+
+#include <wincrypt.h>
 
 #include <curl/curl.h>
 
