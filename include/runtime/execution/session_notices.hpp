@@ -9,7 +9,8 @@
 //     (a terminal read, a subagent listing): the caller settles the key.
 //
 // A notice is an `event` message for the transcript whose "source" is its
-// key: "terminal:<serial>" or "subagent:<chat>#<completion id>".
+// key: "terminal:<serial>", "subagent:<chat>#<completion id>" or, for a
+// message another session sent (send_message), "message:<sender>#<serial>".
 
 #include "json.hpp"
 #include <functional>

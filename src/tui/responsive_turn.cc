@@ -26,6 +26,7 @@
 #include <mutex>
 #include "platform/terminal.hpp"
 #include <sstream>
+#include <thread>
 extern "C" {
 #include "linenoise.h"
 }
@@ -1140,8 +1141,17 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
             }
         }
         char next;
-        if (linenoiseReadInput(&next, 1) != 1)
+        if (const int got = linenoiseReadInput(&next, 1); got != 1) {
+            // An empty read can just mean nothing arrived; only a terminal
+            // that hung up (a closed window) stops the turn, as it always did.
+            if (!nebula::platform::stdin_hung_up())
+                continue;
+            if (finished_result)
+                break;
+            request_cancel();
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
             continue;
+        }
         last_typing = std::chrono::steady_clock::now();
         // With Kitty keyboard protocol (\033[>1u), Ctrl+C/S/Y/G arrive as CSI-u
         // (\033[<code>;5u). Normalize those four here so live streaming shortcuts

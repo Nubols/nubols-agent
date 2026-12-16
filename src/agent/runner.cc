@@ -498,7 +498,26 @@ TurnResult run_turn(TurnRequest turn) {
                 return turn.source_factory ? turn.source_factory(provider, endpoint, request, cancelled)
                                            : make_provider_source(provider, endpoint, request, cancelled);
             };
-            auto_compact_if_needed(session_name, messages, turn.on_compaction_start, summarize, stop_flag);
+            bool compaction_started = false;
+            const bool compacted = auto_compact_if_needed(
+                session_name, messages,
+                [&] {
+                    compaction_started = true;
+                    if (turn.on_compaction_start)
+                        turn.on_compaction_start();
+                },
+                summarize, stop_flag);
+            // The transcript marks where the context was compacted, before the
+            // reply that follows it, and the adapters learn it ended now.
+            if (compacted) {
+                messages.push_back({{"role", "event"},
+                                    {"event", "compaction"},
+                                    {"content", "Context compacted"},
+                                    {"created_at_ms", message_timestamp_ms()}});
+                checkpoint();
+            }
+            if (compaction_started && turn.on_compaction_end)
+                turn.on_compaction_end(compacted);
             if (deadline.expired.load())
                 return time_limit();
             if (stop_flag->load())

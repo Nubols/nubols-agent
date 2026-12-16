@@ -258,7 +258,10 @@ json Session::effective_tools_json() const {
     // Subagents multiply token use, so the parent-side tools are off unless
     // the subagents setting is on. A configured agent that lists them keeps them.
     const bool unrestricted = !agent || (default_profile && agent->permissions.empty());
-    const bool subagents_enabled = load_config().value("subagents_enabled", false);
+    const auto config = load_config();
+    const bool subagents_enabled = config.value("subagents_enabled", false);
+    // send_message wakes other sessions: off unless its setting is on, as subagents.
+    const bool send_message_enabled = config.value("send_message_enabled", false);
     for (auto& tool : all) {
         std::string name = tool.value("name", "");
         bool is_mcp = name.size() >= 5 && name.substr(0, 4) == "mcp:";
@@ -275,6 +278,21 @@ json Session::effective_tools_json() const {
             if (meta.kind == "subagent")
                 filtered.push_back(tool);
             continue;
+        }
+        // send_message and list_sessions come together: the setting turns on
+        // both, and an agent that lists one gets the other.
+        if (name == "send_message" || name == "list_sessions") {
+            if (meta.kind == "subagent" || (unrestricted && !send_message_enabled))
+                continue;
+            if (!unrestricted) {
+                auto permission = agent->permissions.find(name);
+                if (permission == agent->permissions.end())
+                    permission = agent->permissions.find(name == "list_sessions" ? "send_message" : "list_sessions");
+                if (permission == agent->permissions.end() || permission->second == "deny")
+                    continue;
+                filtered.push_back(tool);
+                continue;
+            }
         }
         if (name == "create_subagent" || name == "list_subagents" || name == "control_subagent") {
             if (meta.kind == "subagent")

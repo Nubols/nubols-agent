@@ -24,7 +24,7 @@ TEXT = 'RAPID_BEGIN ' + ' '.join(f'word{i:03}' for i in range(250)) + ' RAPID_EN
 
 class Screen:
     def __init__(self, width, height=24):
-        self.width, self.row, self.col = width, 0, 0
+        self.width, self.height, self.row, self.col = width, height, 0, 0
         self.rows, self.soft = [[' '] * width], [False]
         self.pending = ''
         self.main = None
@@ -56,6 +56,9 @@ class Screen:
                 elif code in 'Hf':
                     values = [int(x or '1') for x in args.split(';')]
                     self.row, self.col = values[0] - 1, (values[1] if len(values) > 1 else 1) - 1
+                    # A real alternate screen has no rows below its bottom: a frame
+                    # drawn for a taller terminal lands on its last row.
+                    if self.main is not None: self.row = min(self.row, self.height - 1)
                 elif code == 'A': self.row = max(0, self.row - count)
                 elif code == 'B': self.row += count
                 elif code == 'C': self.col = min(self.width - 1, self.col + count)
@@ -98,8 +101,12 @@ class Screen:
             self.resize(width, height)
             self.main = (self.rows, self.soft, self.row, self.col)
             self.rows, self.soft, self.row, self.col = alternate
-            self.rows = [row[:width] + [' '] * max(0, width - len(row)) for row in self.rows]
-            self.col = min(self.col, width - 1)
+            self.height = height
+            # Like a real terminal, the alternate screen keeps only the rows that
+            # still fit; nothing below its new height survives a shrink.
+            self.rows = [row[:width] + [' '] * max(0, width - len(row)) for row in self.rows[:height]]
+            self.soft = self.soft[:height]
+            self.row, self.col = min(self.row, height - 1), min(self.col, width - 1)
             return
         self.ensure()
         old_rows, old_soft, old_width = self.rows, self.soft, self.width
@@ -122,7 +129,7 @@ class Screen:
                 rows.append(list(content[i * width:(i + 1) * width].ljust(width)))
                 soft.append(i + 1 < count)
             start = end + 1
-        self.rows, self.soft, self.width = rows, soft, width
+        self.rows, self.soft, self.width, self.height = rows, soft, width, height
         self.row, self.col = cursor
         self.ensure()
 

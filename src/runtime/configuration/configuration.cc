@@ -31,6 +31,7 @@ json configuration_defaults() {
             {"security_mode", security_mode_name(profile.security_mode.value_or(SecurityMode::Default))},
             {"hide_thinking", cfg.value("hide_thinking", false)},
             {"subagents", cfg.value("subagents_enabled", false)},
+            {"send_message", cfg.value("send_message_enabled", false)},
             {"auto_compact", cfg.value("auto_summarize", true)},
             {"hooks", cfg.value("hooks_enabled", true)},
             {"conversation_screen", cfg.value("conversation_screen", false)},
@@ -42,7 +43,7 @@ json configuration_defaults() {
 
 std::string validate_configuration_setting(const std::string& key, const json& value) {
     if (key == "auto_compact" || key == "hooks" || key == "token_budget_enabled" || key == "scroll_chat_on_turn_end" ||
-        key == "conversation_screen" || key == "hide_thinking" || key == "subagents") {
+        key == "conversation_screen" || key == "hide_thinking" || key == "subagents" || key == "send_message") {
         if (!value.is_boolean())
             return key + " must be a boolean";
     } else if (key == "token_budget_tokens" || key == "auto_compact_tokens") {
@@ -90,7 +91,8 @@ json configure_defaults(const json& changes) {
                                                       {"conversation_screen", "conversation_screen"},
                                                       {"scroll_chat_on_turn_end", "scroll_chat_on_turn_end"},
                                                       {"hide_thinking", "hide_thinking"},
-                                                      {"subagents", "subagents_enabled"}};
+                                                      {"subagents", "subagents_enabled"},
+                                                      {"send_message", "send_message_enabled"}};
     json patch = json::object();
     json profile = json::object();
     for (const auto& [key, value] : changes.items()) {

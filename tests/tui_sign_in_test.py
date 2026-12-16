@@ -76,15 +76,16 @@ if sys.argv[1:] == ['auth', 'status', '--json']:
         wait(lambda: 'Kept the current sign-in.' in text() and ready())
 
         send('/auth chatgpt\r')
-        wait(lambda: 'Finish sign-in in your browser. To cancel, run /auth chatgpt cancel.' in text() and ready())
+        # The sign-in waits on its own screen; Esc cancels it.
+        wait(lambda: 'Waiting for sign-in' in text() and 'Esc to cancel' in text())
         wait(opened.exists)
         wait(lambda: opened.read_text().startswith('https://auth.openai.com/'))
-        send('/auth chatgpt cancel\r')
+        send('\x1b')
         wait(lambda: 'ChatGPT sign-in cancelled.' in text() and ready())
         send('/exit\r')
         wait(lambda: process.poll() is not None or 'Exiting...' in text())
         process.wait(timeout=10)
-        print('PASS: Claude Code signs in on this terminal; ChatGPT opens the browser and can be cancelled')
+        print('PASS: Claude Code signs in on this terminal; ChatGPT opens the browser and Esc cancels it')
     finally:
         if process.poll() is None:
             process.kill()

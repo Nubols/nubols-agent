@@ -59,7 +59,7 @@ To build a checkout yourself, without the script: on Ubuntu, Debian or WSL Ubunt
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y build-essential make libcurl4-openssl-dev libssl-dev git ca-certificates
+sudo apt-get install -y build-essential make libcurl4-openssl-dev libssl-dev zlib1g-dev git ca-certificates
 make -j2 nubols
 mkdir -p ~/.local/bin
 install -m 755 nubols ~/.local/bin/nubols

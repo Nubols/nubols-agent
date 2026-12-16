@@ -242,8 +242,8 @@ sse_encoder_test: $(OBJ_DIR)/tests/sse_encoder_test.o $(OBJ_DIR)/util/tool_displ
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/sse_encoder_test $^ -lpthread
 	./$(OBJ_DIR)/sse_encoder_test
 
-http_admission_test: $(OBJ_DIR)/tests/http_admission_test.o $(OBJ_DIR)/util/debug_log.o $(PLATFORM_OBJS)
-	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/http_admission_test $^ -lpthread
+http_admission_test: $(OBJ_DIR)/tests/http_admission_test.o $(OBJ_DIR)/httplib.o $(OBJ_DIR)/util/debug_log.o $(PLATFORM_OBJS)
+	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/http_admission_test $^ $(LIBS)
 	./$(OBJ_DIR)/http_admission_test
 
 .PHONY: json_io_test
@@ -660,3 +660,8 @@ test: https_connect_test
 antigravity_acp_test: nubols
 	python3 tests/antigravity_acp_test.py ./nubols
 test: antigravity_acp_test
+
+.PHONY: send_message_test
+test: send_message_test
+send_message_test: nubols
+	python3 tests/send_message_test.py ./nubols

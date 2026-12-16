@@ -131,6 +131,10 @@ def terminal_lines(raw, columns=100, normal=False):
                 values = [int(x or '1') for x in args.split(';')]
                 row, col = values[0] - 1, (values[1] if len(values) > 1 else 1) - 1
             elif code == 'J' and args == '2': lines = [[' '] * columns for _ in lines]
+            elif code == 'J' and args in ('', '0'):
+                # Erase from the cursor to the end of the screen.
+                if row < len(lines): lines[row][col:] = [' '] * (columns - col)
+                del lines[row + 1:]
             elif code == 'A': row = max(0, row - count)
             elif code == 'B': row += count
             elif code == 'C': col = min(columns - 1, col + count)

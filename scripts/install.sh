@@ -270,7 +270,7 @@ if test "$method" = source; then
     fi
     command -v make >/dev/null 2>&1 || fail 'Building from source needs make'
     command -v c++ >/dev/null 2>&1 || command -v g++ >/dev/null 2>&1 || command -v clang++ >/dev/null 2>&1 || \
-        fail 'Building from source needs a C++17 compiler (Debian/Ubuntu: sudo apt-get install build-essential libcurl4-openssl-dev libssl-dev; macOS: xcode-select --install and brew install openssl@3)'
+        fail 'Building from source needs a C++17 compiler (Debian/Ubuntu: sudo apt-get install build-essential libcurl4-openssl-dev libssl-dev zlib1g-dev; macOS: xcode-select --install and brew install openssl@3)'
     printf 'Downloading Nubols source (%s at %s)...\n' "$ref" "$short"
     run git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$ref" -- "$repo" "$stage/source" ||
         fail "Cannot clone $repo"

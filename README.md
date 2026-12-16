@@ -117,7 +117,7 @@ To install inside WSL 2 instead, set `$env:NUBOLS_WSL = '1'` first. See
 On Ubuntu/Debian:
 
 ```sh
-sudo apt-get install -y build-essential make libcurl4-openssl-dev libssl-dev git ca-certificates
+sudo apt-get install -y build-essential make libcurl4-openssl-dev libssl-dev zlib1g-dev git ca-certificates
 make -j2 nubols
 ./nubols
 ```

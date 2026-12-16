@@ -317,12 +317,13 @@ void nebula::http::setup_workspace_routes(httplib::Server& svr) {
         const fs::path target = directory / filename;
         std::error_code ec;
         const auto st = fs::symlink_status(target, ec);
-        if (ec || !fs::exists(st)) {
+        // A link is reported as missing, as on save: its target is never revealed.
+        if (ec || !fs::exists(st) || fs::is_symlink(st)) {
             res.status = 404;
             res.set_content(json{{"error", "Workspace file not found"}}.dump(), "application/json");
             return;
         }
-        if (fs::is_symlink(st) || !fs::is_regular_file(st)) {
+        if (!fs::is_regular_file(st)) {
             res.status = 400;
             res.set_content(json{{"error", "Path is not a regular file"}}.dump(), "application/json");
             return;

@@ -547,25 +547,18 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::share
                     return chosen;
                 };
 
-                const json compact_before_turn = load_session_compaction(chat_name);
                 TurnRequest request = run.prepare(messages, session, cancel.get(), std::move(cbs));
-                bool auto_compaction_started = false;
                 request.on_compaction_start = [&] {
-                    auto_compaction_started = true;
                     pipe->push({{"type", "compaction_start"}});
                 };
+                // The runner has already put the marker in the transcript.
+                request.on_compaction_end = [&](bool compacted) {
+                    if (compacted)
+                        pipe->push({{"type", "compaction"}, {"content", "Context compacted"}});
+                    else
+                        pipe->push({{"type", "compaction_end"}});
+                };
                 const TurnResult outcome = run.execute(std::move(request));
-
-                const json compact_after_turn = load_session_compaction(chat_name);
-                if (compaction_summary_changed(compact_before_turn, compact_after_turn)) {
-                    messages.push_back({{"role", "event"},
-                                        {"event", "compaction"},
-                                        {"content", "Context compacted"},
-                                        {"created_at_ms", message_timestamp_ms()}});
-                    pipe->push({{"type", "compaction"}, {"content", "Context compacted"}});
-                } else if (auto_compaction_started) {
-                    pipe->push({{"type", "compaction_end"}});
-                }
 
                 run.save(messages);
                 if (outcome.status == TurnStatus::Failed)
