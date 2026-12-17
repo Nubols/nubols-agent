@@ -2,7 +2,7 @@
 """The shared local runtime: one per .nubols directory for every frontend, held
 by leases, ending once idle; several terminal frontends at once; and the
 connections the terminal and the desktop app share; and crashes on either side."""
-import fcntl, http.client, http.server, json, os, pty, select, signal, stat, struct, subprocess, sys, tempfile, termios, threading, time
+import fcntl, http.client, http.server, json, os, pty, re, select, signal, socket, ssl, stat, struct, subprocess, sys, tempfile, termios, threading, time
 from pathlib import Path
 from nubols_home import write_config
 
@@ -169,6 +169,47 @@ class Provider(http.server.BaseHTTPRequestHandler):
             pass
 
 
+def tls_relay(target, cert, key):
+    """A stand-in Cloud address: TLS on a free port, passed through to `target`."""
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(cert, key)
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(16)
+
+    def pump(src, dest):
+        try:
+            while data := src.recv(65536):
+                dest.sendall(data)
+        except OSError:
+            pass
+        for end in (src, dest):
+            try:
+                end.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def serve(client):
+        try:
+            secure = tls.wrap_socket(client, server_side=True)
+        except OSError:
+            return client.close()
+        upstream = socket.create_connection(("127.0.0.1", target))
+        threading.Thread(target=pump, args=(secure, upstream), daemon=True).start()
+        pump(upstream, secure)
+
+    def accept():
+        while True:
+            try:
+                client, _ = server.accept()
+            except OSError:
+                return
+            threading.Thread(target=serve, args=(client,), daemon=True).start()
+
+    threading.Thread(target=accept, daemon=True).start()
+    return server
+
+
 def terminal(folder, env):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
@@ -233,5 +274,58 @@ with tempfile.TemporaryDirectory(prefix="nubols-shared-crash-") as temp:
     os.close(master)
     check(process.returncode == 1 and b"Nubols stopped unexpectedly." in output, "the terminal reports the crash")
     provider.shutdown()
+
+# A terminal follows a Cloud sign-in that the app saves or removes while it runs.
+with tempfile.TemporaryDirectory(prefix="nubols-shared-follow-") as temp:
+    root = Path(temp)
+    for name in ("home", "cloud"):
+        (root / name / ".nubols").mkdir(parents=True)
+        write_config(root / name / ".nubols" / "config.json",
+                     json.dumps({"provider": "mock", "model": "mock-model", "url": "http://127.0.0.1:1"}))
+    cert, key = root / "test.crt", root / "test.key"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-keyout", str(key),
+                    "-out", str(cert), "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"],
+                   check=True, capture_output=True)
+    base = {k: v for k, v in os.environ.items() if not k.startswith("NUBOLS_")}
+    # Another runtime stands in for the Cloud one.
+    cloud = subprocess.Popen([binary, "--local-runtime"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             env=dict(base, HOME=str(root / "cloud")), cwd=temp)
+    cloud_runtime = json.loads(cloud.stdout.readline())
+    relay = tls_relay(cloud_runtime["port"], cert, key)
+    env = dict(base, HOME=str(root / "home"), TERM="xterm-256color", NUBOLS_SHARED_RUNTIME_IDLE_SECONDS="2",
+               NUBOLS_MODELS_PREFETCH="0", NUBOLS_CLOUD_URL="https://cloud.test", SSL_CERT_FILE=str(cert))
+    process, master, output, until = terminal(temp, env)
+    until(lambda: b"> " in output)
+    shared = json.loads((root / "home" / ".nubols" / "runtime.json").read_text())
+
+    def as_app(method, path, body=None):
+        connection = http.client.HTTPConnection("127.0.0.1", shared["port"], timeout=10)
+        connection.request(method, path, json.dumps(body) if body is not None else None,
+                           {"Authorization": "Bearer " + shared["token"], "Content-Type": "application/json"})
+        return connection.getresponse().status
+
+    def runtimes_in_chats():
+        begin = len(output)
+        os.write(master, b"/chats\r")
+        until(lambda: re.search(rb"Runtime .*?\((\d)/(\d)\)", bytes(output[begin:])))
+        count = int(re.findall(rb"Runtime .*?\((\d)/(\d)\)", bytes(output[begin:]))[-1][1])
+        os.write(master, b"\x03")
+        time.sleep(0.5)
+        return count
+
+    check(runtimes_in_chats() == 1, "only Local before the app signs in")
+    check(as_app("PUT", "/connections/cloud", {"origin": "https://cloud.test", "workspace_id": "w1",
+                                               "token": cloud_runtime["token"],
+                                               "url": "https://127.0.0.1:%d" % relay.getsockname()[1]}) == 200,
+          "the app saves a Cloud sign-in")
+    check(runtimes_in_chats() == 2, "/chats shows the Cloud runtime the app signed in to")
+    check(as_app("DELETE", "/connections/cloud") == 204, "the app disconnects Cloud")
+    check(runtimes_in_chats() == 1, "/chats drops it once the app disconnects")
+    os.write(master, b"/exit\r")
+    until(lambda: process.poll() is not None)
+    os.close(master)
+    relay.close()
+    cloud.stdin.close()
+    cloud.wait(timeout=10)
 
 print("PASS: shared runtime")

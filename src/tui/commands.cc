@@ -430,6 +430,8 @@ static std::vector<std::string> connected_runtime_ids() {
 }
 
 static std::optional<json> pick_chat(ChatPickerOptions& options) {
+    if (tui::on_follow_saved)
+        tui::on_follow_saved();
     const auto runtime_ids = connected_runtime_ids();
     size_t rt_idx = 0;
     for (size_t i = 0; i < runtime_ids.size(); ++i) {
@@ -1225,6 +1227,8 @@ void register_builtin_commands() {
 
     register_command(
         {"connect", "Switch to this computer or a saved connection", [](ChatView&, const std::string& args) {
+             if (tui::on_follow_saved)
+                 tui::on_follow_saved();
              auto read_line_prompt = [](const char* prompt) -> std::optional<std::string> {
                  char* raw = linenoise(prompt);
                  if (!raw)

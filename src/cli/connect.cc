@@ -483,10 +483,34 @@ int Terminal::run() {
         tui::active = prev;
         return true;
     };
+    // A Cloud sign-in that could not connect is not retried until it changes.
+    std::string unreachable_cloud;
+    tui::on_follow_saved = [&] {
+        const auto saved = load_cloud_session();
+        const bool wanted = saved && saved->auto_connect;
+        const bool connected = tui::runtime_connections.count("cloud") > 0;
+        if (wanted && !connected && saved->token != unreachable_cloud) {
+            auto endpoint = try_saved_cloud(true);
+            if (!endpoint) {
+                unreachable_cloud = saved->token;
+                return;
+            }
+            const std::string previous = tui::active;
+            tui::active = "cloud";
+            tui::connect_runtime(std::move(*endpoint));
+            tui::runtime_connections.at("cloud").address = "cloud";
+            tui::active = previous;
+        } else if (!wanted && connected && tui::active != "cloud") {
+            // Disconnected elsewhere. The runtime in use stays until the user leaves it.
+            tui::runtime_connections.erase("cloud");
+            tunnels.erase("cloud");
+        }
+    };
     struct ClearHooks {
         ~ClearHooks() {
             tui::on_disconnect_runtime = nullptr;
             tui::on_reconnect_cloud = nullptr;
+            tui::on_follow_saved = nullptr;
         }
     } clear_hooks;
     for (;;) {
