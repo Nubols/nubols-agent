@@ -34,6 +34,8 @@ void render_event_message(const std::string& hook, const std::string& source, co
 void render_notice_message(const json& message, bool blank_row = true);
 // Any event message: the [hook] header and, in gray, what it told the agent.
 void render_event(const json& message, bool blank_row = true);
+// False when this session notice was already shown live in this process.
+bool first_live_notice(const json& message);
 void render_tool_call_pending(const std::string& name, const json& args, const std::string& status = "");
 void render_tool_call_result(const std::string& name, const json& args, const json& result, bool clear_line = false,
                              const std::string& approval_context = "", bool edit_previewed = false);

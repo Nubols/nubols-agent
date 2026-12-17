@@ -470,7 +470,8 @@ static bool step(AppState& app) {
         tui::save_queued_input(app.chat_name, app.pending_input);
         // The idle composer's blank row may already be above us; a
         // queued hook gets one like a user message does.
-        tui::render_event(event, !app.composer_gap_ready);
+        if (tui::first_live_notice(event))
+            tui::render_event(event, !app.composer_gap_ready);
         std::cout << std::flush;
         app.view.add_event(event);
         app.composer_gap_ready = false;

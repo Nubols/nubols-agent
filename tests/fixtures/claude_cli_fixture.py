@@ -188,6 +188,18 @@ while True:
     }}})
     # Claude Code reports cached input separately and the model's window in modelUsage.
     cached = {"input_tokens": 1, "output_tokens": 1, "cache_read_input_tokens": 100, "cache_creation_input_tokens": 50}
+    if "NOTICE_TEST" in text and os.environ.get("CLAUDE_NOTICE_FIXTURE"):
+        call_id = "toolu_notice"
+        stream("message_start", message={"usage": cached})
+        reply("Starting work.", cached, {"id": call_id, "name": "mcp__nubols__bash", "input": {"cmd": "sleep 1; echo PROBE_CONTENT"}})
+        answer = mcp("tools/call", {"name": "bash", "arguments": {"cmd": "sleep 1; echo PROBE_CONTENT"},
+                                  "_meta": {"claudecode/toolUseId": call_id}}, rpc_id=11)["result"]
+        assert "Hi from the sender" in json.dumps(answer), answer
+        mcp("tools/list", rpc_id=12)
+        assert not queued, "A session notice incorrectly became a second Claude user turn"
+        reply("notice-ok", cached)
+        result("notice-ok", cached)
+        continue
     if os.environ.get("CLAUDE_TOOL_FIXTURE"):
         # The call is answered in this same process, never by a restart.
         assert "<tool_result" not in text, text
