@@ -123,7 +123,7 @@ struct SharedRuntimeLease::Impl {
     long long held = -1;
 };
 
-SharedRuntimeLease::SharedRuntimeLease(Endpoint endpoint)
+SharedRuntimeLease::SharedRuntimeLease(const Endpoint& endpoint)
     : impl_(std::make_unique<Impl>()) {
     const std::string request = "GET /runtime/attach HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(endpoint.port) +
                                 "\r\nAuthorization: Bearer " + endpoint.token + "\r\n\r\n";

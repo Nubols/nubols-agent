@@ -45,7 +45,7 @@ void push_locked(const json& event) {
         push_to(frontend, event);
 }
 
-bool publish(json event) {
+bool publish(const json& event) {
     std::lock_guard<std::mutex> lock(mutex);
     if (connected.empty())
         return false;

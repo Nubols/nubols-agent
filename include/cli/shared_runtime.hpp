@@ -26,7 +26,7 @@ nebula::client::Endpoint ensure_shared_runtime(const CliOptions& cli);
 // thread. Throws when the runtime does not take it.
 class SharedRuntimeLease {
 public:
-    explicit SharedRuntimeLease(nebula::client::Endpoint endpoint);
+    explicit SharedRuntimeLease(const nebula::client::Endpoint& endpoint);
     ~SharedRuntimeLease();
     SharedRuntimeLease(const SharedRuntimeLease&) = delete;
     SharedRuntimeLease& operator=(const SharedRuntimeLease&) = delete;
