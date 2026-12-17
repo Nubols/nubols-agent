@@ -99,19 +99,19 @@ Endpoint ensure_shared_runtime(const CliOptions& cli) {
     std::error_code ec;
     fs::create_directories(root, ec);
     const auto deadline = std::chrono::steady_clock::now() + kStartLimit;
-    std::optional<long long> started;
+    long long started = -1; // the runtime this call started, while it starts
     while (std::chrono::steady_clock::now() < deadline) {
         if (auto endpoint = answering(root))
             return *endpoint;
-        if (!started)
+        if (started < 0)
             started = spawn(root);
-        else if (const int status = nebula::platform::detached_exit_status(*started); status >= 0) {
+        else if (const int status = nebula::platform::detached_exit_status(started); status >= 0) {
             // Another start won the race: wait for its endpoint.
             if (status != kSharedRuntimeAlreadyRunning) {
                 const auto reason = log_tail(root);
                 throw std::runtime_error("The local runtime stopped while starting" + (reason.empty() ? "." : ": " + reason));
             }
-            started.reset();
+            started = -1;
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
