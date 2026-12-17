@@ -25,6 +25,13 @@
         throw 'Nubols was not installed.'
     }
 
+    # Windows PowerShell 5.1 returns a body served as application/octet-stream
+    # (GitHub release assets) as bytes, not text.
+    function Get-Text([string]$uri) {
+        $content = (Invoke-WebRequest -UseBasicParsing -Uri $uri).Content
+        if ($content -is [byte[]]) { return [System.Text.Encoding]::UTF8.GetString($content) }
+        return [string]$content
+    }
     function Add-UserPath([string]$dir) {
         $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
         $entries = @(if ($userPath) { $userPath -split ';' | Where-Object { $_ } })
@@ -97,7 +104,7 @@
 
     $base = if ($env:NUBOLS_INSTALL_BASE) { $env:NUBOLS_INSTALL_BASE.TrimEnd('/') } else { 'https://nubols.com/releases/agent' }
     $version = if ($env:NUBOLS_VERSION) { $env:NUBOLS_VERSION.Trim().TrimStart('v') } else {
-        (Invoke-WebRequest -UseBasicParsing -Uri "$base/latest.txt").Content.Trim().TrimStart('v')
+        (Get-Text "$base/latest.txt").Trim().TrimStart('v')
     }
     if (-not $version) { Stop-Install "Could not determine the latest Nubols version from $base/latest.txt." }
 
