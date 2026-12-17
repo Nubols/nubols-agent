@@ -44,8 +44,13 @@ python3 scripts/release.py prepare --output /tmp/nubols-candidate
 python3 scripts/release.py rehearse --candidate /tmp/nubols-candidate
 ```
 
-Preparation runs tests, formatting and lint, then builds the candidate and an
-older, explicitly test-only fixture. Rehearsal checks real install, update,
+Preparation runs the format check, lint and tests, quickest first, then builds
+the candidate and an older, explicitly test-only fixture. A check that passed
+on a clean checkout is recorded under its source tree in
+`~/.cache/nubols-checks`, so preparing the same tree again (for example the
+squash-merged release commit after its branch passed `release.py check`) skips
+it. Set `NUBOLS_RECHECK=1` to run every check anyway, and `NUBOLS_BUILD_JOBS`
+(default 4) for the candidate's compile jobs. Rehearsal checks real install, update,
 rollback, retained sessions, interrupted downloads and uninstall in an isolated
 HOME. Evidence and artifacts stay outside the source repository.
 `--allow-dirty` permits a local rehearsal but blocks uploading a draft.

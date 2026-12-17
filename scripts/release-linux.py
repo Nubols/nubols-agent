@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import os
 import subprocess
 import shutil
 
@@ -41,10 +42,11 @@ def main():
     baseline = matrix['targets'][matrix['build_target']]['image']
     artifact = args.artifact.resolve() if args.artifact else output / 'artifact'
     revision = git('rev-parse', 'HEAD')
+    jobs = os.environ.get('NUBOLS_BUILD_JOBS', '4')
     if not args.artifact:
         command = ['docker', 'build', '--no-cache', '--progress', 'plain', '-f', 'tests/compatibility/containers/build.Dockerfile',
                    '--build-arg', 'BASE=' + baseline, '--build-arg', 'REVISION=' + revision,
-                   '--build-arg', 'DIRTY=' + str(dirty).lower(), '--target', 'artifact',
+                   '--build-arg', 'DIRTY=' + str(dirty).lower(), '--build-arg', 'JOBS=' + jobs, '--target', 'artifact',
                    '--output', 'type=local,dest=' + str(artifact), '.']
         with (output / 'build.log').open('w') as log:
             subprocess.run(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=True)
@@ -59,7 +61,7 @@ def main():
         fixture = output / 'fixture-artifact'
         command = ['docker', 'build', '--progress', 'plain', '-f', 'tests/compatibility/containers/build.Dockerfile',
                    '--build-arg', 'BASE=' + baseline, '--build-arg', 'REVISION=' + revision,
-                   '--build-arg', 'DIRTY=' + str(dirty).lower(), '--target', 'fixture-artifact',
+                   '--build-arg', 'DIRTY=' + str(dirty).lower(), '--build-arg', 'JOBS=' + jobs, '--target', 'fixture-artifact',
                    '--output', 'type=local,dest=' + str(fixture), '.']
         with (output / 'fixture-build.log').open('w') as log:
             subprocess.run(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=True)

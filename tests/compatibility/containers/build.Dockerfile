@@ -29,11 +29,13 @@ COPY profiling/ profiling/
 ARG BASE
 ARG REVISION
 ARG DIRTY
+# Parallel compile jobs; the output does not depend on it.
+ARG JOBS=2
 ENV NUBOLS_SOURCE_REVISION=${REVISION} NUBOLS_SOURCE_DIRTY=${DIRTY} NUBOLS_BUILD_BASE_IMAGE=${BASE} NUBOLS_TLS_MODE=${TLS_MODE}
 RUN if [ "$TLS_MODE" = "mbedtls" ]; then \
-      make -j2 nubols CURL_PREFIX=/opt/minimal-curl MBEDTLS_PREFIX=/opt/minimal-mbedtls OPT='-Os -march=x86-64 -mtune=generic'; \
+      make -j"$JOBS" nubols CURL_PREFIX=/opt/minimal-curl MBEDTLS_PREFIX=/opt/minimal-mbedtls OPT='-Os -march=x86-64 -mtune=generic'; \
     else \
-      make -j2 nubols OPT='-Os -march=x86-64 -mtune=generic'; \
+      make -j"$JOBS" nubols OPT='-Os -march=x86-64 -mtune=generic'; \
     fi && strip nubols
 RUN mkdir /out && cp nubols /out/nubols && \
     python3 tests/compatibility/artifact.py nubols /out/manifest.json && \
@@ -43,9 +45,9 @@ ARG TLS_MODE=mbedtls
 # Test-only second version: never a historical release or a publication candidate.
 RUN printf '0.0.0-fixture\n' > VERSION && \
     if [ "$TLS_MODE" = "mbedtls" ]; then \
-      NUBOLS_SOURCE_DIRTY=true make -j2 nubols CURL_PREFIX=/opt/minimal-curl MBEDTLS_PREFIX=/opt/minimal-mbedtls OPT='-Os -march=x86-64 -mtune=generic'; \
+      NUBOLS_SOURCE_DIRTY=true make -j"$JOBS" nubols CURL_PREFIX=/opt/minimal-curl MBEDTLS_PREFIX=/opt/minimal-mbedtls OPT='-Os -march=x86-64 -mtune=generic'; \
     else \
-      NUBOLS_SOURCE_DIRTY=true make -j2 nubols OPT='-Os -march=x86-64 -mtune=generic'; \
+      NUBOLS_SOURCE_DIRTY=true make -j"$JOBS" nubols OPT='-Os -march=x86-64 -mtune=generic'; \
     fi && \
     strip nubols && cp nubols /out/nubols && NUBOLS_SOURCE_DIRTY=true python3 tests/compatibility/artifact.py nubols /out/manifest.json
 FROM scratch AS artifact
