@@ -237,6 +237,7 @@ NUBOLS_SRCS = \
     $(SRC_DIR)/cli/doctor.cc \
     $(SRC_DIR)/cli/runtime_host.cc \
     $(SRC_DIR)/cli/connect.cc \
+    $(SRC_DIR)/cli/shared_runtime.cc \
     $(NUBOLS_PLATFORM_SRCS) \
     $(SRC_DIR)/client/callback_listener.cc \
     $(SRC_DIR)/cli/update.cc \
@@ -254,6 +255,7 @@ NUBOLS_SRCS = \
     $(SRC_DIR)/http/auth_routes.cc \
     $(SRC_DIR)/http/chat_turn_routes.cc \
     $(SRC_DIR)/http/private_listener.cc \
+    $(SRC_DIR)/http/connections_routes.cc \
     $(TUI_CLI_SRCS)
 
 # ── nebulad-only ─────────────────────────────────────────────────────────────

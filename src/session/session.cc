@@ -843,6 +843,34 @@ ScopedActiveChat::~ScopedActiveChat() {
     scoped_active_chat = std::move(previous_);
 }
 
+namespace {
+std::mutex& rename_listener_mutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+std::function<void(const std::string&, const std::string&)>& rename_listener() {
+    static std::function<void(const std::string&, const std::string&)> listener;
+    return listener;
+}
+} // namespace
+
+void set_chat_rename_listener(std::function<void(const std::string& from, const std::string& to)> listener) {
+    std::lock_guard<std::mutex> lock(rename_listener_mutex());
+    rename_listener() = std::move(listener);
+}
+
+void follow_chat_rename(const std::string& from, const std::string& to) {
+    if (active_chat() == from)
+        set_active_chat(to);
+    std::function<void(const std::string&, const std::string&)> listener;
+    {
+        std::lock_guard<std::mutex> lock(rename_listener_mutex());
+        listener = rename_listener();
+    }
+    if (listener)
+        listener(from, to);
+}
+
 void set_active_chat(const std::string& name) {
     std::lock_guard<std::mutex> lock(active_chat_mutex());
     std::string& runtime_active = runtime_active_chat();
@@ -1089,16 +1117,20 @@ bool session_belongs_to_project(const SessionLocation& location, const std::stri
     return !relative.empty() && !relative.is_absolute() && *relative.begin() != "..";
 }
 
-void ensure_session_location(const std::string& name) {
+void ensure_session_location(const std::string& name, const std::string& folder) {
     if (is_transient_chat(name))
         return;
     const auto sp = load_session_doc(name);
     const json& saved = *sp;
     if (saved.contains("project_root") && fs::path(saved.value("cwd", "")).is_absolute())
         return;
-    const std::string cwd = load_session_cwd(name);
+    std::error_code ec;
+    const bool own =
+        !folder.empty() && fs::path(folder).is_absolute() && fs::is_directory(folder, ec) && !session_location(name).known;
+    const std::string cwd = own ? fs::path(folder).lexically_normal().string() : load_session_cwd(name);
     update_session_doc(name, [&](json& doc) {
-        if (!doc.contains("project_root") || !fs::path(doc.value("cwd", "")).is_absolute()) {
+        // A new record starts with this runtime's folder, which `folder` replaces.
+        if (own || !doc.contains("project_root") || !fs::path(doc.value("cwd", "")).is_absolute()) {
             doc["cwd"] = cwd;
             doc["project_root"] = discover_project_root(cwd);
             doc["workspace_root"] = nebula_workspace_root();

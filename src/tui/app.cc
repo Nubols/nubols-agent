@@ -232,7 +232,7 @@ static bool read_tui_input(std::string& input, bool& gap_ready, const std::strin
 static void change_open_chat(AppState& app, const std::string& chat) {
     tui::rename_foreground_events(app.chat_name, chat);
     app.chat_name = chat;
-    tui::follow_open_chat(chat);
+    tui::show_chat(chat);
 }
 
 // A new chat's generated title becomes its name between turns, never while
@@ -367,7 +367,7 @@ static void sync_chat_after_command(AppState& app, bool previous_empty) {
         app.view.clear();
         tui::runtime().post(route({"frontend", "chats", app.chat_name, "open"}),
                             app.agent.empty() ? json::object() : json{{"agent", app.agent}});
-        tui::follow_open_chat(app.chat_name);
+        tui::show_chat(app.chat_name);
         return;
     }
     if (current != app.chat_name) {
@@ -395,7 +395,7 @@ static void open_first_chat(AppState& app, const tui::Options& options) {
     if (!options.security_mode.empty())
         request["security_mode"] = options.security_mode;
     const auto info = tui::runtime().post(route({"frontend", "chats", app.chat_name, "open"}), request);
-    tui::follow_open_chat(app.chat_name);
+    tui::show_chat(app.chat_name);
     if (!options.initial_cwd.empty()) {
         try {
             tui::runtime().post(route({"chat", app.chat_name, "command"}), {{"line", "/cwd " + options.initial_cwd}});

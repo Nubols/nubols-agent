@@ -9,6 +9,7 @@
 #include <ctime>
 #include <string>
 #include <sys/types.h>
+#include <vector>
 
 namespace nebula::platform {
 
@@ -24,6 +25,22 @@ std::tm local_time(std::time_t time);
 
 // Absolute path of the running executable, or "" when unknown.
 std::string executable_path();
+
+// Starts `argv` as a process that outlives this one: in a session of its own,
+// in `cwd`, with standard input and output on the null device and standard
+// error appended to `error_log`; nothing else of this process stays open in
+// it. Returns its process ID, or -1 where the platform does not support it.
+long long spawn_detached(const std::vector<std::string>& argv, const std::string& cwd, const std::string& error_log);
+// Its exit status once it has ended (128 when a signal ended it); -1 while it runs.
+int detached_exit_status(long long pid);
+// Connects to 127.0.0.1:`port`, sends `request` (a whole HTTP request) and
+// keeps the connection open without reading it, and without a thread: a hold
+// the server sees end when release_held_request closes it or this process
+// ends. Returns a handle, or -1.
+long long hold_loopback_request(int port, const std::string& request);
+void release_held_request(long long handle);
+// Whether frontends here share one local runtime (spawn_detached works).
+bool shares_local_runtime();
 
 // pipe2(fds, O_CLOEXEC | extra_flags) where atomic, else the two-step equivalent.
 int pipe_cloexec(int fds[2], int extra_flags = 0);

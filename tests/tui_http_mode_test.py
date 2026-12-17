@@ -107,6 +107,8 @@ with tempfile.TemporaryDirectory(prefix='nubols-tui-http-mode-') as directory:
         assert not (state / 'http-token').exists()
         (watch / 'change.txt').write_text('changed')
         wait_for(hook_saved)
+        # The open chat runs it as its own turn, on this terminal's screen.
+        wait_for(lambda: b'LOCAL_HOOK_OK' in output)
         os.write(master, b'/exit\r')
         wait_for(lambda: process.poll() is not None)
         assert process.returncode == 0

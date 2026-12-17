@@ -5,28 +5,60 @@
 #include "session/session.hpp"
 #include "tools/terminals.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <deque>
+#include <map>
 #include <mutex>
+#include <string>
+#include <vector>
 
 namespace nebula::http {
 namespace {
+// A frontend following the runtime. Several can at once (terminals and the
+// desktop on one shared runtime), each with the chat it shows. One that names
+// no client is the single frontend of old: it follows the runtime's open chat.
+struct Frontend {
+    std::shared_ptr<EventChannel> channel;
+    std::string client;
+};
 std::mutex mutex;
-std::shared_ptr<EventChannel> connected;
+std::vector<Frontend> connected;
+// What the runtime said while starting, before any frontend: every frontend
+// that joins later sees it too (a shared runtime outlives its first one).
+std::deque<json> startup;
+bool started = false;
+// What it said later while no frontend was there, for the next one.
 std::deque<json> early;
+// The chat each named client shows, kept also while its event stream is not
+// connected: a frontend may focus a chat before it listens.
+std::map<std::string, std::string> focus_by_client;
 
-// Called with the mutex held. Nothing is kept once the frontend has read it.
-void push_locked(json event) {
-    connected->push(std::move(event));
-    connected->complete_turn();
+void push_to(const Frontend& frontend, const json& event) {
+    frontend.channel->push(event);
+    frontend.channel->complete_turn();
 }
 
-bool publish(json event) {
+// Called with the mutex held. Nothing is kept once a frontend has read it.
+void push_locked(const json& event) {
+    for (const auto& frontend : connected)
+        push_to(frontend, event);
+}
+
+bool publish(const json& event) {
     std::lock_guard<std::mutex> lock(mutex);
-    if (!connected)
+    if (connected.empty())
         return false;
-    push_locked(std::move(event));
+    push_locked(event);
     return true;
+}
+
+// Called with the mutex held.
+std::string focus_of(const Frontend& frontend) {
+    if (frontend.client.empty())
+        return active_chat();
+    const auto found = focus_by_client.find(frontend.client);
+    return found == focus_by_client.end() ? "" : found->second;
 }
 
 BackgroundRunObserver observe(const BackgroundRunInfo& info) {
@@ -56,18 +88,36 @@ void install_frontend_events(const std::string& terminal_hint) {
     set_diagnostic_sink([](const json& event) {
         std::lock_guard<std::mutex> lock(mutex);
         json entry = {{"type", "diagnostic"}, {"diagnostic", event}};
-        if (connected)
-            return push_locked(std::move(entry));
-        if (early.size() == 256)
-            early.pop_front();
-        early.push_back(std::move(entry));
+        if (!connected.empty())
+            return push_locked(entry);
+        auto& kept = started ? early : startup;
+        if (kept.size() == 256)
+            kept.pop_front();
+        kept.push_back(std::move(entry));
     });
 }
 
 namespace {
 void follow_runtime() {
     set_foreground_event_sink([](const std::string& chat, const json& message) {
-        return !chat.empty() && chat == active_chat() && publish({{"type", "chat_event"}, {"chat", chat}, {"message", message}});
+        if (chat.empty())
+            return false;
+        const json event = {{"type", "chat_event"}, {"chat", chat}, {"message", message}};
+        std::lock_guard<std::mutex> lock(mutex);
+        bool shown = false;
+        for (const auto& frontend : connected)
+            if (focus_of(frontend) == chat) {
+                push_to(frontend, event);
+                shown = true;
+            }
+        return shown;
+    });
+    // A chat that gets its name keeps its viewers.
+    set_chat_rename_listener([](const std::string& from, const std::string& to) {
+        std::lock_guard<std::mutex> lock(mutex);
+        for (auto& [client, focus] : focus_by_client)
+            if (focus == from)
+                focus = to;
     });
     set_background_observer_factory(observe, [](const std::string& chat) {
         publish({{"type", "chat_removed"}, {"chat", chat}});
@@ -78,34 +128,60 @@ void follow_runtime() {
 }
 } // namespace
 
-std::shared_ptr<EventChannel> connect_frontend() {
+std::shared_ptr<EventChannel> connect_frontend(const std::string& client) {
     static std::once_flag followed;
     std::call_once(followed, follow_runtime);
     auto channel = std::make_shared<EventChannel>();
     std::lock_guard<std::mutex> lock(mutex);
-    if (connected)
-        connected->finish();
-    connected = channel;
+    // The same client reconnecting replaces itself and keeps what it shows.
+    for (auto it = connected.begin(); it != connected.end();)
+        if (it->client == client) {
+            it->channel->finish();
+            it = connected.erase(it);
+        } else
+            ++it;
+    connected.push_back({channel, client});
     // Changes published from here on wait for the mutex, so they follow this.
-    connected->push({{"type", "runs"}, {"runs", RunRegistry::instance().snapshot_json().at("runs")}});
+    channel->push({{"type", "runs"}, {"runs", RunRegistry::instance().snapshot_json().at("runs")}});
+    started = true;
+    for (const auto& event : startup)
+        channel->push(event);
     for (auto& event : early)
-        connected->push(std::move(event));
+        channel->push(std::move(event));
     early.clear();
     return channel;
 }
 
+void focus_frontend(const std::string& client, const std::string& chat) {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (chat.empty())
+        focus_by_client.erase(client);
+    else
+        focus_by_client[client] = chat;
+}
+
 void disconnect_frontend(const std::shared_ptr<EventChannel>& channel) {
     std::lock_guard<std::mutex> lock(mutex);
-    if (connected == channel)
-        connected.reset();
+    connected.erase(std::remove_if(connected.begin(), connected.end(),
+                                   [&](const Frontend& frontend) {
+                                       return frontend.channel == channel;
+                                   }),
+                    connected.end());
+    // A client gone for good shows nothing; one that reconnected keeps its chat.
+    for (auto it = focus_by_client.begin(); it != focus_by_client.end();)
+        if (std::none_of(connected.begin(), connected.end(), [&](const Frontend& frontend) {
+                return frontend.client == it->first;
+            }))
+            it = focus_by_client.erase(it);
+        else
+            ++it;
 }
 
 void close_frontend_events() {
     std::lock_guard<std::mutex> lock(mutex);
-    if (connected) {
-        connected->finish();
-        connected.reset();
-    }
+    for (auto& frontend : connected)
+        frontend.channel->finish();
+    connected.clear();
 }
 
 } // namespace nebula::http

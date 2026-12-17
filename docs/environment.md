@@ -49,6 +49,8 @@ uses only its stored browser sign-in, and Claude Code owns its own login.
 | `NUBOLS_MODELS_FETCH` | Set to `0` to stop the daily background refresh of the models.dev context-window catalog. |
 | `NUBOLS_MODELS_URL` | Catalog URL for that refresh, such as an internal mirror; defaults to `https://models.dev/api.json`. |
 | `NUBOLS_COMMAND_LOGS` | Set to `0` to stop keeping the full output of long agent shell commands. By default, output beyond the 16 KiB preview is kept in `<nubols-dir>/logs/commands/` (owner-only), deleted with the chat that refers to it, and swept after 30 days. |
+| `NUBOLS_PRIVATE_RUNTIME` | Set to `1` to give a terminal a runtime of its own instead of [sharing the local runtime](connections.md#the-shared-local-runtime). |
+| `NUBOLS_SHARED_RUNTIME_IDLE_SECONDS` | How long the shared local runtime stays after its last frontend closes and its last turn ends; default 30. |
 | `NUBOLS_HTTP_PORT` | Process-only HTTP port override, 1–65535; does not modify saved configuration. |
 | `NUBOLS_HTTP_BIND` | HTTP bind address; default is loopback. |
 | `NUBOLS_HTTP_TOKEN` | HTTP bearer token override; otherwise use the protected token file. |

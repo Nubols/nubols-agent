@@ -114,8 +114,7 @@ InteractiveTurn start_interactive_turn(const std::string& chat, const json& mess
             throw std::invalid_argument("The chat has nothing to answer");
         std::tie(turn.chat, revision) = publish(chat, snapshot.messages);
         turn.published = true;
-        if (active_chat() == chat)
-            set_active_chat(turn.chat);
+        follow_chat_rename(chat, turn.chat);
     } else if (revision != expected)
         throw ChatHistoryConflict();
 

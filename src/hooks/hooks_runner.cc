@@ -30,6 +30,11 @@
 // ── Globals ───────────────────────────────────────────────────────────────────
 
 static bool g_serve_mode = false;
+static bool g_follow_focus = false;
+
+void set_hooks_follow_focus(bool follow) {
+    g_follow_focus = follow;
+}
 void drop_waiting_notice(const std::string& key);
 void set_serve_mode(bool serve) {
     g_serve_mode = serve;
@@ -360,7 +365,7 @@ json queued_work(const std::string& chat_name) {
 // ── Default session resolution ────────────────────────────────────────────────
 
 static std::string get_default_session_name() {
-    if (g_serve_mode)
+    if (g_serve_mode && !g_follow_focus)
         return "default";
     std::string a = active_chat();
     return a.empty() ? "default" : a;
@@ -548,8 +553,7 @@ void hook_worker_run() {
                         } catch (const ChatHistoryConflict&) {
                         }
                     }
-                    if (active_chat() == target_chat)
-                        set_active_chat(named_chat);
+                    follow_chat_rename(target_chat, named_chat);
                     alias_hook_chat(target_chat, named_chat, ticket.state);
                     target_chat = named_chat;
                     cguard.unlock();
