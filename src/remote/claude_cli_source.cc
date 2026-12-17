@@ -772,6 +772,8 @@ class ClaudeCliSource final : public EventSource {
             }
             last_output = std::chrono::steady_clock::now();
             const std::string type = line->value("type", "");
+            nebula::debug::write("claude.protocol.received",
+                                 {{"session", current_run_session_name()}, {"type", type}, {"held_calls", session.held.size()}});
             observe_limits(*line, status);
             if (type == "rate_limit_event") {
                 const auto info = line->value("rate_limit_info", json{});
@@ -913,6 +915,7 @@ class ClaudeCliSource final : public EventSource {
             // The step's status line rides on its last result. Sent as input
             // mid-turn, Claude Code would present it as a message from the user.
             std::string status;
+            json notices = json::array();
             for (size_t i = session->seen.size(); i < messages.size(); ++i) {
                 const auto& message = messages[i];
                 const auto role = message.value("role", "");
@@ -920,11 +923,18 @@ class ClaudeCliSource final : public EventSource {
                     results.emplace_back(message.value("id", ""), message.value("result", json::object()));
                 else if (role == "event" && message.value("event", "") == "status")
                     status = message_text(message);
-                else if (role == "user" || role == "event") {
+                else if (role == "event") {
+                    append_user_content(notices, message);
+                } else if (role == "user") {
                     append_user_content(input, message);
                 }
             }
             if (session->in_turn && !results.empty()) {
+                // Notices belong between steps. Include them with the last
+                // result so they cannot interrupt outstanding tool calls or
+                // queue a second Claude turn while this one is still active.
+                for (const auto& notice : notices)
+                    status += "\n" + notice.value("text", "");
                 for (size_t r = 0; r < results.size(); ++r)
                     session->answer(results[r].first, results[r].second, r + 1 == results.size() ? status : "");
                 if (!input.empty()) {
@@ -932,7 +942,9 @@ class ClaudeCliSource final : public EventSource {
                     session->send_user(input, true);
                 }
                 continued = true;
-            } else if (!session->in_turn && !input.empty()) {
+            } else if (!session->in_turn && (!input.empty() || !notices.empty())) {
+                for (const auto& notice : notices)
+                    input.push_back(notice);
                 // A new turn: the status line leads the user's message.
                 if (!status.empty())
                     input.insert(input.begin(), json{{"type", "text"}, {"text", status}});
