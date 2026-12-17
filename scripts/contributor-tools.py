@@ -102,7 +102,9 @@ def main():
     for source in selected:
         if source not in entries:
             raise RuntimeError(f"No compile command for {source}")
-    jobs = int(os.environ.get("LINT_JOBS", "2"))
+    # Six clang-tidy processes peak near 4 GB: a full lint takes ~4 minutes
+    # instead of ~9 with two.
+    jobs = int(os.environ.get("LINT_JOBS", str(min(6, os.cpu_count() or 2))))
     if jobs < 1:
         raise RuntimeError("LINT_JOBS must be positive")
     failed = False

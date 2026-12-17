@@ -46,4 +46,29 @@ with tempfile.TemporaryDirectory(prefix="nubols-release-coordinator-") as direct
                              "--notes-file", str(root / "notes.md")],
                             text=True, capture_output=True)
     assert result.returncode != 0 and "rehearsal-only" in result.stderr, result.stderr
-print("PASS: candidate integrity and dirty draft refusal")
+
+# A passed check is skipped on the same clean tree, run again on another tree,
+# and never recorded or skipped for a dirty one or under NUBOLS_RECHECK.
+with tempfile.TemporaryDirectory(prefix="nubols-release-stamps-") as directory:
+    ran = []
+    state = {"tree": "tree-a", "dirty": ""}
+    release.STAMPS = Path(directory) / "stamps"
+    release.run = lambda *args: ran.append(args)
+    release.git = lambda *args: state["dirty"] if args[0] == "status" else state["tree"]
+    release.check("agent-test", "make", "test")
+    release.check("agent-test", "make", "test")
+    assert len(ran) == 1, ran
+    state["tree"] = "tree-b"
+    release.check("agent-test", "make", "test")
+    assert len(ran) == 2, ran
+    state["dirty"] = " M src/main.cc"
+    release.check("agent-test", "make", "test")
+    release.check("agent-test", "make", "test")
+    assert len(ran) == 4, ran
+    state["dirty"] = ""
+    import os
+    os.environ["NUBOLS_RECHECK"] = "1"
+    release.check("agent-test", "make", "test")
+    del os.environ["NUBOLS_RECHECK"]
+    assert len(ran) == 5, ran
+print("PASS: candidate integrity, dirty draft refusal and per-tree check stamps")
