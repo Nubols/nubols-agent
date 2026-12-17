@@ -6,14 +6,31 @@ Nubols separates the **terminal frontend** (the TUI you type in) from the **runt
 
 | Command | Behavior |
 |---|---|
-| `nubols` | Starts the TUI with a local runtime and automatically reconnects any saved Cloud connection. |
+| `nubols` | Starts the TUI on the shared local runtime (see below) and automatically reconnects any saved Cloud connection. |
 | `nubols --client` | Starts the TUI **without** spawning a local runtime. Reconnects a saved Cloud session if available, or opens the **No runtime connected** setup menu. |
 | `nubols --runtime <target> [--cwd <path>]` | Starts directly on a specific runtime (`local`, `cloud`, `user@server`, `https://host`, or a saved connection name) in `<path>`. |
 | `nubols connect <target> [--cwd <path>] [--name <name>]` | Connects to `cloud`, `user@server`, `https://host`, or a saved connection name and remembers it. |
 | `nubols connections [list\|rename old new\|remove name]` | Lists, renames, or removes saved connections. |
 | `nubols --serve` | Runs a headless HTTP runtime without the TUI (for servers or containers). |
+| `nubols --local-runtime` | For a host app such as Nubols Desktop: joins the shared local runtime (starting it if needed), prints its address and token as one JSON line, and keeps it in use until its standard input closes. |
 | `nubols --batch "<request>"` | Runs a single non-interactive task and exits. |
 | `nubols doctor` | Runs local installation, provider, sandbox, and catalog checks and exits. |
+
+## The Shared Local Runtime
+
+Every terminal and Nubols Desktop on this computer use one local runtime, so
+they show the same chats, running turns, terminals and saved connections. The
+first one that needs it starts it as a process of its own; the others join it.
+Each frontend holds it while open, and it ends 30 seconds after the last one
+closes, once no turn is running. Closing the terminal that started it does not
+stop it while the app or another terminal still uses it.
+
+It is found through `runtime.json` in its `.nubols` directory (owner-only):
+a loopback port and a token made for that run. One runs per `.nubols`
+directory, so `--nubols-dir` gives a separate one. Each terminal's new chats
+start in the folder it was opened in. `NUBOLS_PRIVATE_RUNTIME=1` gives a
+terminal a runtime of its own instead, as before. Windows terminals keep one of
+their own for now.
 
 ## Connecting to Runtimes
 
@@ -58,7 +75,9 @@ You will be prompted for the runtime token (masked, never written to command his
 
 ## Client State vs Runtime State
 
-- **`~/.config/nubols/`** — Machine-local **client** state:
+- **`~/.config/nubols/`** — Machine-local **client** state, shared by the
+  terminal and Nubols Desktop (the app reaches it through the shared runtime's
+  `/connections` routes):
   - `connections/<name>.json` (`0600`): saved SSH and HTTPS targets.
   - `cloud.json` (`0600`): saved Cloud device session and auto-connect preference.
 - **`~/.nubols/`** — **Runtime** state (overridable with `--nubols-dir`):

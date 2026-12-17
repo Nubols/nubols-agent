@@ -1,4 +1,5 @@
 #include "tui/live_runs.hpp"
+#include "tui/chat.hpp"
 #include "tui/background_view.hpp"
 #include "tui/runtime.hpp"
 
@@ -70,7 +71,7 @@ void read_feed() {
             std::lock_guard<std::mutex> lock(mutex);
             if (!following)
                 return;
-            stream = feed = runtime().stream("/frontend/events");
+            stream = feed = runtime().stream("/frontend/events", {{"client", frontend_client()}});
         }
         try {
             stream->run([&](const json& event) {

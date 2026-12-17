@@ -2,6 +2,8 @@
 #include "tui/runtime.hpp"
 
 #include <mutex>
+#include <random>
+#include <sstream>
 
 extern "C" {
 #include "linenoise.h"
@@ -28,8 +30,25 @@ void follow_open_chat(const std::string& chat) {
     open_name = chat;
 }
 
+const std::string& frontend_client() {
+    // This terminal among the frontends of a shared runtime.
+    static const std::string id = [] {
+        std::random_device device;
+        std::ostringstream out;
+        out << "tui-" << std::hex << device() << device();
+        return out.str();
+    }();
+    return id;
+}
+
 void show_chat(const std::string& chat) {
-    runtime().put("/frontend/focus", {{"chat", chat}});
+    // The runtime sends hooks for this chat to this terminal, also when other
+    // terminals or the app share it.
+    try {
+        runtime().put("/frontend/focus", {{"chat", chat}, {"client", frontend_client()}});
+    } catch (const RuntimeError&) {
+        // A chat the runtime no longer knows: nothing to send there.
+    }
     follow_open_chat(chat);
 }
 
@@ -37,8 +56,32 @@ bool unsaved_chat(const std::string& chat) {
     return chat.rfind("__nebula_untitled_", 0) == 0;
 }
 
+namespace {
+std::string& folder_opened_in() {
+    static std::string folder;
+    return folder;
+}
+} // namespace
+
+void set_local_folder(const std::string& folder) {
+    folder_opened_in() = folder;
+}
+
+const std::string& local_folder() {
+    return folder_opened_in();
+}
+
 std::string new_unsaved_chat() {
-    return runtime().post("/chats/transient").at("chat");
+    std::string chat = runtime().post("/chats/transient").at("chat");
+    // The shared local runtime serves other folders too: a new chat here starts
+    // where this terminal was opened.
+    if (active == "local" && !local_folder().empty()) {
+        try {
+            runtime().put(route({"chat", chat, "cwd"}), {{"path", local_folder()}});
+        } catch (const RuntimeError&) {
+        }
+    }
+    return chat;
 }
 
 json chat_info(const std::string& chat, const std::string& agent) {

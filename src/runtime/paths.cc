@@ -86,6 +86,12 @@ void configure_paths(const PathOverrides& overrides) {
     g_configured = true;
 }
 
+fs::path resolve_nebula_dir(const std::string& override_dir) {
+    const fs::path cwd = fs::current_path();
+    const std::string value = !override_dir.empty() ? override_dir : env_value("NUBOLS_DIR");
+    return value.empty() ? default_nebula_dir(cwd) : absolute_from(value, cwd);
+}
+
 fs::path workspace_root() {
     return paths_snapshot().workspace;
 }

@@ -14,3 +14,7 @@ int run_server(const CliOptions& cli);
 // listens to `owner` once it is ready. Stops when the owner sends a byte; ends
 // at once when the owner dies.
 int run_private_runtime(const CliOptions& cli, int owner);
+// The local runtime frontends share (see cli/shared_runtime.hpp). Returns
+// kSharedRuntimeAlreadyRunning when another holds its directory.
+int run_shared_runtime(const CliOptions& cli);
+constexpr int kSharedRuntimeAlreadyRunning = 3;

@@ -454,6 +454,9 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
     std::map<std::string, std::string> project_by_rt;
     auto make_query = [&](const std::string& rt_id) {
         nebula::client::Query query = {{"view", "selection"}, {"details", "false"}};
+        // The shared local runtime serves other folders too: this terminal's project.
+        if (rt_id == "local" && !tui::local_folder().empty())
+            query.emplace_back("cwd", tui::local_folder());
         if (!options.all)
             query.emplace_back("scope", "project");
         if (options.saved_only)
@@ -679,7 +682,11 @@ std::string choose_continue_chat() {
             return "";
         const std::string name = chosen->at("name");
         try {
-            const auto opened = tui::runtime().post(route({"chat", name, "resume"}));
+            // A chat with no folder yet takes this terminal's.
+            json resume = json::object();
+            if (tui::active == "local" && !tui::local_folder().empty())
+                resume["cwd"] = tui::local_folder();
+            const auto opened = tui::runtime().post(route({"chat", name, "resume"}), resume);
             if (opened.value("legacy", false))
                 std::cout << "Legacy chat has no reliable directory; using " << opened.value("cwd", "") << "\n";
             return name;
@@ -881,7 +888,10 @@ void register_builtin_commands() {
                  std::string default_dir;
                  try {
                      const auto& client = *tui::runtime_connections.at(target_rt).client;
-                     default_dir = client.get("/chats", {{"view", "selection"}, {"details", "false"}}).value("runtime_project", "");
+                     nebula::client::Query query = {{"view", "selection"}, {"details", "false"}};
+                     if (target_rt == "local" && !tui::local_folder().empty())
+                         query.emplace_back("cwd", tui::local_folder());
+                     default_dir = client.get("/chats", query).value("runtime_project", "");
                  } catch (const std::exception&) {
                  }
                  if (!default_dir.empty())
@@ -964,7 +974,7 @@ void register_builtin_commands() {
                           }
 
                           const auto info = tui::runtime().post(route({"frontend", "chats", chosen, "open"}));
-                          tui::follow_open_chat(chosen);
+                          tui::show_chat(chosen);
                           tui::discard_pending_hook_renders(chosen);
                           tui::print_status("Chat", chosen, "opened");
                           print_resume_context(view);
@@ -1041,7 +1051,7 @@ void register_builtin_commands() {
                           }
                           if (open_chat() == args) {
                               view.clear();
-                              tui::follow_open_chat("");
+                              tui::show_chat("");
                           }
                           tui::print_status("Chat", args, "deleted");
                           return CommandResult::Continue;

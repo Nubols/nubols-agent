@@ -289,6 +289,11 @@ hangup_save_test: nubols
 continue_test: nubols
 	python3 tests/continue_test.py ./nubols
 
+.PHONY: shared_runtime_test
+test: shared_runtime_test
+shared_runtime_test: nubols
+	python3 tests/shared_runtime_test.py ./nubols
+
 .PHONY: architecture-test
 test: architecture-test
 architecture-test:

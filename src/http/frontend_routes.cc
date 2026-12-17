@@ -312,12 +312,16 @@ void start_turn(const httplib::Request& req, httplib::Response& res, const std::
 } // namespace
 
 void nebula::http::setup_frontend_routes(httplib::Server& svr, const std::shared_ptr<StreamSlots>& stream_slots) {
-    svr.Get("/frontend/events", [stream_slots](const httplib::Request&, httplib::Response& res) {
+    // `client` names this frontend among others following the same runtime.
+    svr.Get("/frontend/events", [stream_slots](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
+        const std::string client = req.get_param_value("client");
+        if (client.size() > 128)
+            return fail(res, 400, "client is too long");
         auto slot = stream_slots->acquire(res);
         if (!slot)
             return;
-        auto channel = connect_frontend();
+        auto channel = connect_frontend(client);
         res.set_header("Cache-Control", "no-cache");
         res.set_header("X-Accel-Buffering", "no");
         res.set_chunked_content_provider(
@@ -346,10 +350,12 @@ void nebula::http::setup_frontend_routes(httplib::Server& svr, const std::shared
         if (!body.is_object() || !body.contains("chat") || !body["chat"].is_string())
             return fail(res, 400, "chat must be a string");
         const std::string chat = body["chat"];
+        if (!chat.empty() && !known_chat(chat))
+            return fail(res, 404, "chat not found");
+        if (body.contains("client") && body["client"].is_string() && !body["client"].get<std::string>().empty())
+            focus_frontend(body["client"], chat);
         if (chat.empty())
             clear_active_chat();
-        else if (!known_chat(chat))
-            return fail(res, 404, "chat not found");
         else
             set_active_chat(chat);
         reply(res, {{"ok", true}});

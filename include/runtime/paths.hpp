@@ -18,6 +18,9 @@ void configure_paths(const PathOverrides& overrides = {});
 
 std::filesystem::path workspace_root();
 std::filesystem::path nebula_root();
+// The .nubols directory these options name, before configure_paths: the
+// override, then NUBOLS_DIR, then ~/.nubols.
+std::filesystem::path resolve_nebula_dir(const std::string& override_dir = "");
 
 std::string capability_cwd(const std::string& cwd = "");
 std::vector<std::string> capability_directories(const std::string& cwd = "");

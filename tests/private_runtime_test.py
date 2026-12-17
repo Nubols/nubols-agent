@@ -76,7 +76,8 @@ def run(how):
         write_config(state / 'config.json', json.dumps({'model': 'mock-model', 'provider': 'mock',
                                                         'url': f'http://127.0.0.1:{provider.server_port}/agent'}))
         env = {k: v for k, v in os.environ.items() if not k.startswith('NUBOLS_')}
-        env.update(HOME=directory, TERM='xterm-256color')
+        # The terminal's own runtime, not the shared one (shared_runtime_test).
+        env.update(HOME=directory, TERM='xterm-256color', NUBOLS_PRIVATE_RUNTIME='1')
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 100, 0, 0))
         process = subprocess.Popen([binary, '--workspace', directory, '--nubols-dir', str(state)],
