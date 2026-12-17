@@ -54,6 +54,11 @@ with tempfile.TemporaryDirectory(prefix='nubols-send-message-') as directory:
         'url': f'http://127.0.0.1:{provider.server_port}/agent'}))
     env = {k: v for k, v in os.environ.items() if not k.startswith('NUBOLS_')}
     env.update(HOME=directory, NUBOLS_MODELS_FETCH='0', NUBOLS_HTTP_TOKEN='send-message-test', NUBOLS_HTTP_PORT=str(port))
+    fixture = Path(__file__).parent / 'fixtures/claude_cli_fixture.py'
+    cli = root / 'claude-fixture'
+    cli.write_text('#!/bin/sh\nexec python3 "' + str(fixture.resolve()) + '" "$@"\n')
+    cli.chmod(0o755)
+    env.update(NUBOLS_CLAUDE_CODE=str(cli), CLAUDE_NOTICE_FIXTURE='1')
     process = subprocess.Popen([binary, '--serve', '--workspace', directory, '--nubols-dir', str(state)],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, cwd=directory)
 
@@ -126,7 +131,26 @@ with tempfile.TemporaryDirectory(prefix='nubols-send-message-') as directory:
             result = [x for x in listed[-1] if x.get('role') == 'tool_result' and x.get('name') == 'list_sessions' and x not in seen][-1]
             seen.append(result)
             sessions = result['result']['sessions']
-            assert 'EC_Math' in sessions and 'Sender' not in sessions, (prompt, result)
+            assert {'id': 'EC_Math', 'title': 'Calculus Notes'} in sessions and all(x['id'] != 'Sender' for x in sessions), (prompt, result)
+        # A notice arriving while Claude awaits a tool result belongs in that
+        # result. Queueing it as a new user turn can strand its continuation.
+        request('/chat/EC_Math/model', {'model': 'claude-agent/sonnet'}, method='PUT')
+        request('/chat/EC_Math/security-mode', {'mode': 'full'}, method='PUT')
+        pending = []
+        def claude_turn():
+            try:
+                pending.append(request('/chat/EC_Math', {'message': 'NOTICE_TEST', 'model': 'claude-agent/sonnet', 'security_mode': 'full'}))
+            except Exception as error:
+                pending.append(error)
+        thread = threading.Thread(target=claude_turn)
+        thread.start()
+        time.sleep(.5)
+        send('Sender', 'please send')
+        thread.join(15)
+        assert not thread.is_alive(), 'Claude continuation stalled after a session notice'
+        assert pending and not isinstance(pending[0], Exception), pending
+        history = request('/chat/EC_Math')
+        assert 'notice-ok' in json.dumps(history), json.dumps(history)[-800:]
         print('PASS: send_message is off by default, resolves a visible or renamed title, lists sessions by name, wakes the target, and lists close matches')
     finally:
         process.terminate()

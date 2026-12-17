@@ -556,6 +556,8 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
         });
     };
     auto notice_received = [&](const json& message) {
+        if (!first_live_notice(message))
+            return;
         publish([&, message] {
             render_notice_message(message);
         });

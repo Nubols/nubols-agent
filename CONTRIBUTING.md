@@ -44,7 +44,7 @@ diff, and commit formatting changes together with the style file.
 `make compilation-database` generates ignored `compile_commands.json` from
 Make's actual source and test compiler invocations, including generated-header
 include paths. `make lint` runs focused correctness and performance checks with
-two workers. Set `LINT_JOBS` to limit analysis concurrency or `LINT_FILES` to
+up to six workers (about 4 GB of memory). Set `LINT_JOBS` to limit analysis concurrency or `LINT_FILES` to
 review specific translation units. Lint never automatically applies fixes.
 Investigate each finding against ownership, callbacks and callers before
 changing code. Diagnostics from third-party headers are outside our header

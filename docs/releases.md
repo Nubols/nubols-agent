@@ -21,7 +21,7 @@ Each release holds:
 ```
 install.sh
 install.ps1                      Windows: installs native nubols.exe (or WSL with NUBOLS_WSL=1)
-latest.txt                       the version, for example 0.3.1
+latest.txt                       the version, for example 0.3.2
 SHA256SUMS                       one line per archive
 nubols-linux-x86_64.tar.gz       built on Ubuntu 22.04, runs on 22.04 and newer
 nubols-windows-x86_64.zip        standalone native Windows x86_64 nubols.exe (zero third-party DLLs)
@@ -44,8 +44,13 @@ python3 scripts/release.py prepare --output /tmp/nubols-candidate
 python3 scripts/release.py rehearse --candidate /tmp/nubols-candidate
 ```
 
-Preparation runs tests, formatting and lint, then builds the candidate and an
-older, explicitly test-only fixture. Rehearsal checks real install, update,
+Preparation runs the format check, lint and tests, quickest first, then builds
+the candidate and an older, explicitly test-only fixture. A check that passed
+on a clean checkout is recorded under its source tree in
+`~/.cache/nubols-checks`, so preparing the same tree again (for example the
+squash-merged release commit after its branch passed `release.py check`) skips
+it. Set `NUBOLS_RECHECK=1` to run every check anyway, and `NUBOLS_BUILD_JOBS`
+(default 4) for the candidate's compile jobs. Rehearsal checks real install, update,
 rollback, retained sessions, interrupted downloads and uninstall in an isolated
 HOME. Evidence and artifacts stay outside the source repository.
 `--allow-dirty` permits a local rehearsal but blocks uploading a draft.

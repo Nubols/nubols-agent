@@ -96,9 +96,14 @@ json run(const json& args, const ToolContext& context) {
     const std::string sender = visible_title(from);
     std::string content = "Message from session \"" + sender + "\"\n" + message + "\n\n" + "Sent by session \"" + from +
                           "\". If you have the send_message tool, you can reply with it to that session.";
-    post_session_notice(
-        target.chat,
-        {{"role", "event"}, {"event", "message"}, {"source", key}, {"from", from}, {"ok", true}, {"content", std::move(content)}});
+    post_session_notice(target.chat, {{"role", "event"},
+                                      {"event", "message"},
+                                      {"source", key},
+                                      {"from", from},
+                                      {"sender_title", sender},
+                                      {"display_content", message},
+                                      {"ok", true},
+                                      {"content", std::move(content)}});
     return {{"ok", true}, {"session", target.chat}, {"title", visible_title(target.chat)}};
 }
 } // namespace
@@ -108,18 +113,10 @@ void register_send_message_tool() {
                    "Send a message to another session. It arrives there like a hook: the session reads it between its steps, or "
                    "starts a turn for it when idle, and learns which session sent it so it can reply with this tool. Nothing comes "
                    "back from the call itself; a reply, if any, arrives later as a message to this session.\n\n"
-                   "`session` is the session's name, which is not always the title the user sees in the sidebar. A name is made "
-                   "once, from the session's first title: spaces become underscores, the characters < > : \" / \\ | ? * % _ "
-                   "become %XX codes, and _2, _3... is added when the name is taken. Renaming a session later changes only its "
-                   "title. For example:\n"
-                   "- first titled \"EC Math\": name EC_Math\n"
-                   "- first titled \"Q3 Report: EU/US sales\": name Q3_Report%3A_EU%2FUS_sales\n"
-                   "- a second session first titled \"EC Math\": name EC_Math_2 (both may show \"EC Math\")\n"
-                   "- EC_Math renamed to \"Calculus Homework\": still named EC_Math, shown as \"Calculus Homework\"\n"
-                   "Pass the title exactly as the user wrote it (\"Calculus Homework\"), or the name if you know it (from "
-                   "list_sessions, or a message's sender): either is matched, without regard to case. If the session is not "
-                   "found, or two sessions share that title, the error lists the candidates by name; ask the user which one "
-                   "rather than guessing.",
+                   "Pass the target's visible title or stable id from list_sessions or an incoming message. "
+                   "Titles are matched without regard to case. If several sessions share a title, use the exact id. "
+                   "Renaming a session changes its title while its id stays stable. If no unique match exists, "
+                   "inspect the suggested candidates instead of guessing.",
                    {{"type", "object"},
                     {"properties",
                      {{"session",
@@ -147,7 +144,7 @@ json list_sessions(const json& args, const ToolContext& context) {
     json names = json::array();
     for (const auto& entry : select_chats(selection))
         if (entry.name != context.session_name && entry.kind != "subagent" && !entry.transient)
-            names.push_back(entry.name);
+            names.push_back({{"id", entry.name}, {"title", visible_title(entry.name)}});
     json out = {{"sessions", std::move(names)}};
     if (!all)
         out["project"] = selection.project;
@@ -157,9 +154,9 @@ json list_sessions(const json& args, const ToolContext& context) {
 
 void register_list_sessions_tool() {
     register_tool({"list_sessions",
-                   "List the names of other sessions, most recent first, to send one a message with send_message. These are "
-                   "names, not the titles shown in the sidebar (see send_message: a session renamed to \"Calculus Homework\" may "
-                   "be named EC_Math). Subagent sessions and this session are left out.",
+                   "List other sessions as {id, title}, most recent first, to send a message with send_message. "
+                   "Use the title to identify the conversation and the id to address it unambiguously. "
+                   "Subagent sessions and this session are left out.",
                    {{"type", "object"},
                     {"properties",
                      {{"all",

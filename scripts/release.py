@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -17,6 +18,36 @@ def run(*args):
 
 def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
+
+
+# A check that passed is recorded under the source tree it ran on, so a later
+# step on the same tree (the release branch, its squash-merged main commit, the
+# deploy) does not run it again. NUBOLS_RECHECK=1 runs everything anyway.
+STAMPS = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "nubols-checks"
+
+
+def stamp(name):
+    if os.environ.get("NUBOLS_RECHECK") or git("status", "--porcelain", "--untracked-files=normal"):
+        return None
+    return STAMPS / (name + "-" + git("rev-parse", "HEAD^{tree}"))
+
+
+def check(name, *args):
+    path = stamp(name)
+    if path and path.exists():
+        print(f"SKIP: {name} already passed on this source tree")
+        return
+    run(*args)
+    if path:
+        STAMPS.mkdir(parents=True, exist_ok=True)
+        path.write_text(git("rev-parse", "HEAD") + "\n")
+
+
+def checks():
+    # Quickest first, so a formatting or lint finding stops the release early.
+    check("agent-format", "make", "format-check")
+    check("agent-lint", "make", "lint")
+    check("agent-test", "make", "-j2", "test")
 
 
 def candidate_at(path):
@@ -46,6 +77,7 @@ def candidate_at(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("check", help="Format check, lint and tests, skipped for a tree that already passed")
     prepare = commands.add_parser("prepare", help="Validate and build a local Linux candidate")
     prepare.add_argument("--output", type=Path, required=True)
     prepare.add_argument("--allow-dirty", action="store_true", help="Rehearsal only; cannot create a GitHub draft")
@@ -56,12 +88,12 @@ def main():
     draft.add_argument("--repository", required=True, help="Public release destination OWNER/REPO")
     draft.add_argument("--notes-file", type=Path, required=True)
     args = parser.parse_args()
-    if args.command == "prepare":
+    if args.command == "check":
+        checks()
+    elif args.command == "prepare":
         if not args.allow_dirty and git("status", "--porcelain", "--untracked-files=normal"):
             parser.error("Source is dirty; commit before preparing, or use --allow-dirty for rehearsal only")
-        run("make", "-j2", "test")
-        run("make", "format-check")
-        run("make", "lint")
+        checks()
         options = ["--allow-dirty"] if args.allow_dirty else []
         run(sys.executable, "scripts/release-linux.py", "--output", args.output,
             "--with-upgrade-fixture", *options)
