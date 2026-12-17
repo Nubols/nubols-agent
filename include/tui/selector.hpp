@@ -127,9 +127,9 @@ enum class BrowserAuthPoll { Pending, Done, Failed };
 enum class BrowserAuthStatus { Done, Cancelled, TimedOut, Failed };
 
 struct BrowserAuthOptions {
-    std::string title;       // e.g. "ChatGPT sign-in"
-    std::string url;         // full authorization URL (always printed for headless/fallback)
-    std::string code;        // optional device code (e.g. "ABCD-1234")
+    std::string title; // e.g. "ChatGPT sign-in"
+    std::string url;   // full authorization URL (always printed for headless/fallback)
+    std::string code;  // optional device code (e.g. "ABCD-1234")
     std::string wait_label = "Waiting for sign-in";
     int poll_interval_ms = 250;
     int timeout_seconds = 300;

@@ -1,7 +1,7 @@
 #include "config/hooks.hpp"
 #include "nebulad/template.hpp"
-#include "platform/tls.hpp"
 #include "nebulad/work_queue.hpp"
+#include "platform/tls.hpp"
 #include "runtime/execution/background_events.hpp"
 #include "runtime/execution/hook_sources.hpp"
 

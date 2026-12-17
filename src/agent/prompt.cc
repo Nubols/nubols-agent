@@ -1,7 +1,7 @@
 #include "agent/prompt.hpp"
-#include "platform/process.hpp"
 #include "config/config.hpp"
 #include "config/rules.hpp"
+#include "platform/process.hpp"
 #include "runtime/configuration/tool_catalog.hpp"
 #include "runtime/runtime_info.hpp"
 #include "tools/registry.hpp"

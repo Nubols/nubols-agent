@@ -1,9 +1,9 @@
 #include "tools/files.hpp"
 #include "tools/registry.hpp"
 
+#include "util/glob.hpp"
 #include <algorithm>
 #include <filesystem>
-#include "util/glob.hpp"
 #include <string>
 #include <vector>
 

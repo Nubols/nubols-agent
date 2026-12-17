@@ -8,8 +8,8 @@
 #include "httplib.h"
 #include "runtime/execution/background_events.hpp"
 
-#include <memory>
 #include "util/crypto.hpp"
+#include <memory>
 
 #include <algorithm>
 #include <atomic>

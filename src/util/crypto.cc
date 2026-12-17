@@ -6,19 +6,19 @@
 #include <memory>
 
 #ifdef NUBOLS_USE_MBEDTLS
-#include <mbedtls/base64.h>
-#include <mbedtls/ctr_drbg.h>
-#include <mbedtls/entropy.h>
-#include <mbedtls/md.h>
-#include <mbedtls/rsa.h>
-#include <mbedtls/sha256.h>
+#    include <mbedtls/base64.h>
+#    include <mbedtls/ctr_drbg.h>
+#    include <mbedtls/entropy.h>
+#    include <mbedtls/md.h>
+#    include <mbedtls/rsa.h>
+#    include <mbedtls/sha256.h>
 #else
-#include <openssl/bn.h>
-#include <openssl/core_names.h>
-#include <openssl/evp.h>
-#include <openssl/param_build.h>
-#include <openssl/rand.h>
-#include <openssl/sha.h>
+#    include <openssl/bn.h>
+#    include <openssl/core_names.h>
+#    include <openssl/evp.h>
+#    include <openssl/param_build.h>
+#    include <openssl/rand.h>
+#    include <openssl/sha.h>
 #endif
 
 namespace nebula::util {
@@ -38,7 +38,8 @@ std::optional<std::array<unsigned char, kSha256DigestLength>> sha256_file(const 
     int rc = mbedtls_sha256_starts(&ctx, 0);
     std::array<char, 8192> buffer{};
     while (rc == 0 && (input.read(buffer.data(), buffer.size()) || input.gcount()))
-        rc = mbedtls_sha256_update(&ctx, reinterpret_cast<const unsigned char*>(buffer.data()), static_cast<std::size_t>(input.gcount()));
+        rc = mbedtls_sha256_update(&ctx, reinterpret_cast<const unsigned char*>(buffer.data()),
+                                   static_cast<std::size_t>(input.gcount()));
     std::array<unsigned char, kSha256DigestLength> digest{};
     if (rc == 0 && !input.bad())
         rc = mbedtls_sha256_finish(&ctx, digest.data());
@@ -163,8 +164,8 @@ std::optional<std::string> base64_decode_bytes(const char* data, std::size_t siz
     if (size % 4 != 0)
         return std::nullopt;
     std::string out(size / 4 * 3 + 1, '\0');
-    const int written =
-        EVP_DecodeBlock(reinterpret_cast<unsigned char*>(out.data()), reinterpret_cast<const unsigned char*>(data), static_cast<int>(size));
+    const int written = EVP_DecodeBlock(reinterpret_cast<unsigned char*>(out.data()), reinterpret_cast<const unsigned char*>(data),
+                                        static_cast<int>(size));
     if (written < 0)
         return std::nullopt;
     std::size_t padding = 0;
@@ -179,7 +180,8 @@ bool verify_rsa_sha256(const std::vector<unsigned char>& modulus, const std::vec
     if (modulus.size() < 256 || modulus.size() > 1024 || exponent.empty() || exponent.size() > 8 || signature.size() != modulus.size())
         return false;
     const std::unique_ptr<BIGNUM, decltype(&BN_free)> n(BN_bin2bn(modulus.data(), static_cast<int>(modulus.size()), nullptr), BN_free);
-    const std::unique_ptr<BIGNUM, decltype(&BN_free)> e(BN_bin2bn(exponent.data(), static_cast<int>(exponent.size()), nullptr), BN_free);
+    const std::unique_ptr<BIGNUM, decltype(&BN_free)> e(BN_bin2bn(exponent.data(), static_cast<int>(exponent.size()), nullptr),
+                                                        BN_free);
     const std::unique_ptr<OSSL_PARAM_BLD, decltype(&OSSL_PARAM_BLD_free)> builder(OSSL_PARAM_BLD_new(), OSSL_PARAM_BLD_free);
     if (!n || !e || !builder || OSSL_PARAM_BLD_push_BN(builder.get(), OSSL_PKEY_PARAM_RSA_N, n.get()) != 1 ||
         OSSL_PARAM_BLD_push_BN(builder.get(), OSSL_PKEY_PARAM_RSA_E, e.get()) != 1)

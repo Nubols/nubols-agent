@@ -2,7 +2,7 @@
 #include "platform/process.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
 
@@ -48,17 +48,17 @@ HostInfo host_info() {
     GetNativeSystemInfo(&sys);
     const char* arch = "unknown";
     switch (sys.wProcessorArchitecture) {
-        case PROCESSOR_ARCHITECTURE_AMD64:
-            arch = "x86_64";
-            break;
-        case PROCESSOR_ARCHITECTURE_ARM64:
-            arch = "arm64";
-            break;
-        case PROCESSOR_ARCHITECTURE_INTEL:
-            arch = "x86";
-            break;
-        default:
-            break;
+    case PROCESSOR_ARCHITECTURE_AMD64:
+        arch = "x86_64";
+        break;
+    case PROCESSOR_ARCHITECTURE_ARM64:
+        arch = "arm64";
+        break;
+    case PROCESSOR_ARCHITECTURE_INTEL:
+        arch = "x86";
+        break;
+    default:
+        break;
     }
     return {"Windows", arch};
 }
@@ -115,7 +115,8 @@ struct ExclusiveFileLock::Impl {
     }
 };
 
-ExclusiveFileLock::ExclusiveFileLock(const std::string& target, std::chrono::milliseconds timeout, const std::function<bool()>& stopped)
+ExclusiveFileLock::ExclusiveFileLock(const std::string& target, std::chrono::milliseconds timeout,
+                                     const std::function<bool()>& stopped)
     : impl_(std::make_unique<Impl>()) {
     if (stopped && stopped())
         return;
@@ -184,7 +185,9 @@ bool atomic_write_file(const std::string& path,
 
     bool ok = false;
     try {
-        ok = writer([handle](const char* data, std::size_t size) { return write_all_handle(handle, data, size); });
+        ok = writer([handle](const char* data, std::size_t size) {
+            return write_all_handle(handle, data, size);
+        });
     } catch (...) {
         CloseHandle(handle);
         fs::remove(tmp, ec);

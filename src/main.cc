@@ -4,6 +4,7 @@
 #include "cli/doctor.hpp"
 #include "cli/options.hpp"
 #include "cli/runtime_host.hpp"
+#include "cli/shared_runtime.hpp"
 #include "cli/update.hpp"
 #include "platform/terminal.hpp"
 #include "runtime/execution/command_owner.hpp"
@@ -28,6 +29,22 @@ static int run_cli(int argc, char** argv) {
         nebula::configure_allocator();
         const CliOptions cli = parse_cli_options(static_cast<int>(shifted.size()), shifted.data());
         return run_private_runtime(cli, -1);
+    }
+    // The shared local runtime, and the command a host attaches to it with.
+    if (argc >= 2 && (std::string(argv[1]) == "--internal-shared-runtime" || std::string(argv[1]) == "--local-runtime")) {
+        const bool host = std::string(argv[1]) == "--internal-shared-runtime";
+        std::vector<char*> shifted;
+        shifted.reserve(static_cast<std::size_t>(argc));
+        shifted.push_back(argv[0]);
+        for (int i = 2; i < argc; ++i)
+            shifted.push_back(argv[i]);
+        nebula::configure_allocator();
+        const CliOptions cli = parse_cli_options(static_cast<int>(shifted.size()), shifted.data());
+        if (!cli.error.empty()) {
+            std::cerr << "nubols: " << cli.error << "\n";
+            return 2;
+        }
+        return host ? run_shared_runtime(cli) : attach_local_runtime(cli);
     }
     nebula::platform::enable_virtual_terminal();
     if (argc >= 2 && std::string(argv[1]) == "update")

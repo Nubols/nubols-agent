@@ -1,9 +1,11 @@
 #include "platform/process.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
 #endif
+// windows.h first: shellapi.h depends on it.
 #include <windows.h>
+
 #include <shellapi.h>
 
 #include <csignal>
@@ -12,6 +14,26 @@
 #include <vector>
 
 namespace nebula::platform {
+
+// Not yet on Windows: terminals there keep a runtime of their own.
+long long spawn_detached(const std::vector<std::string>&, const std::string&, const std::string&) {
+    return -1;
+}
+
+long long hold_loopback_request(int, const std::string&) {
+    return -1;
+}
+
+void release_held_request(long long) {}
+
+bool shares_local_runtime() {
+    return false;
+}
+
+int detached_exit_status(long long) {
+    return 128;
+}
+
 namespace {
 
 std::string wide_to_utf8(const std::wstring& input) {

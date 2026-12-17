@@ -51,7 +51,8 @@ void settle_locked(const std::string& key, std::vector<std::string>* newly = nul
 } // namespace
 
 bool is_session_notice_source(const std::string& source) {
-    return source.rfind("terminal:", 0) == 0 || source.rfind("message:", 0) == 0 || (source.rfind("subagent:", 0) == 0 && source.find('#') != std::string::npos);
+    return source.rfind("terminal:", 0) == 0 || source.rfind("message:", 0) == 0 ||
+           (source.rfind("subagent:", 0) == 0 && source.find('#') != std::string::npos);
 }
 
 void post_session_notice(const std::string& chat, json message) {

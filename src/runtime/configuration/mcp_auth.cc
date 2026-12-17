@@ -1,9 +1,10 @@
 #include "runtime/configuration/mcp_auth.hpp"
-#include "platform/tls.hpp"
 #include "config/env.hpp"
+#include "platform/tls.hpp"
 #include "runtime/configuration/credential_store.hpp"
 #include "runtime/execution/background_events.hpp"
 #include "runtime/paths.hpp"
+#include "util/crypto.hpp"
 #include "util/json_io.hpp"
 #include <algorithm>
 #include <cctype>
@@ -12,7 +13,6 @@
 #include <filesystem>
 #include <map>
 #include <mutex>
-#include "util/crypto.hpp"
 #include <stdexcept>
 #include <sys/stat.h>
 

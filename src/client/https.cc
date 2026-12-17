@@ -1,6 +1,6 @@
 #include "client/https.hpp"
-#include "platform/tls.hpp"
 #include "client/runtime_client.hpp"
+#include "platform/tls.hpp"
 #include <cstdlib>
 #include <curl/curl.h>
 #include <exception>

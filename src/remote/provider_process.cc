@@ -22,9 +22,13 @@ std::string remote::run_provider_process(std::vector<std::string> command, const
     const auto timeout_ms = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(timeout).count());
     constexpr std::size_t kMaxOutput = 8 * 1024 * 1024;
     const auto out = nebula::platform::run_command_capture(
-        opts, input, timeout_ms, kMaxOutput, [stop_flag] { return stop_flag && stop_flag->load(); },
-        on_output ? std::function<void(const char*, std::size_t)>(
-                        [&on_output](const char* data, std::size_t size) { on_output(std::string(data, size)); })
+        opts, input, timeout_ms, kMaxOutput,
+        [stop_flag] {
+            return stop_flag && stop_flag->load();
+        },
+        on_output ? std::function<void(const char*, std::size_t)>([&on_output](const char* data, std::size_t size) {
+            on_output(std::string(data, size));
+        })
                   : std::function<void(const char*, std::size_t)>{});
 
     if (out.spawn_failed || out.timed_out || out.cancelled || out.truncated)

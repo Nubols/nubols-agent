@@ -7,11 +7,14 @@
 #include "config/skills.hpp"
 #include "hooks/hooks_runner.hpp"
 #include "http/frontend_events.hpp"
+#include "http/connections_routes.hpp"
+#include "http/response.hpp"
 #include "http/frontend_view.hpp"
 #include "http/hook_sources.hpp"
 #include "http/http_server.hpp"
 #include "http/private_listener.hpp"
 #include "http/security.hpp"
+#include "platform/fs.hpp"
 #include "platform/process.hpp"
 #include "remote/model_registry.hpp"
 #include "runtime/configuration/model_picker.hpp"
@@ -30,6 +33,9 @@
 #include "tui/session_print.hpp"
 #include "util/debug_log.hpp"
 
+#include <algorithm>
+#include <cerrno>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -39,7 +45,9 @@
 #include <memory>
 #include <mutex>
 #include <sstream>
+#include <system_error>
 #include <thread>
+#include <vector>
 
 namespace {
 void request_stop(int) {
@@ -287,5 +295,155 @@ int run_private_runtime(const CliOptions& cli, int owner) {
             shutdown_runtime(nullptr, threads);
             throw;
         }
+    });
+}
+
+namespace {
+// Every frontend's lease, as an open stream: a frontend that ends or crashes
+// drops its stream, and with it the lease.
+std::atomic<int> g_leases{0};
+
+void serve_leases(httplib::Server& server) {
+    server.Get("/runtime/attach", [](const httplib::Request&, httplib::Response& res) {
+        nebula::http::set_cors(res);
+        ++g_leases;
+        res.set_header("Cache-Control", "no-cache");
+        // Nothing is written: a frontend need not read it. A closed connection
+        // shows as a socket with nothing left to read.
+        res.set_chunked_content_provider(
+            "text/event-stream",
+            [](size_t, httplib::DataSink& sink) {
+                for (int i = 0; i < 5 && !g_stop; ++i)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                if (g_stop) {
+                    sink.done();
+                    return true;
+                }
+                return sink.is_writable();
+            },
+            [](bool) {
+                --g_leases;
+            });
+    });
+}
+
+std::chrono::seconds shared_idle_limit() {
+    if (const char* value = std::getenv("NUBOLS_SHARED_RUNTIME_IDLE_SECONDS"); value && *value) {
+        try {
+            return std::chrono::seconds(std::max(1, std::stoi(value)));
+        } catch (...) {
+        }
+    }
+    return std::chrono::seconds(30);
+}
+
+// Browsers may call it only from the desktop app; the token still decides.
+std::vector<std::string> shared_origins() {
+    std::vector<std::string> origins = {"tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"};
+    if (const char* extra = std::getenv("NUBOLS_HTTP_ALLOWED_ORIGINS"); extra && *extra) {
+        std::stringstream list(extra);
+        for (std::string origin; std::getline(list, origin, ',');)
+            if (!origin.empty() && origin != "*")
+                origins.push_back(origin);
+    }
+    return origins;
+}
+} // namespace
+
+int run_shared_runtime(const CliOptions& cli) {
+    namespace fs = std::filesystem;
+    const fs::path root = nebula::runtime::resolve_nebula_dir(cli.nebula_dir);
+    std::error_code ec;
+    fs::create_directories(root, ec);
+    const fs::path endpoint_file = root / "runtime.json";
+    // Held for the whole run: one shared runtime per directory.
+    std::unique_ptr<nebula::platform::ExclusiveFileLock> owner;
+    try {
+        owner = std::make_unique<nebula::platform::ExclusiveFileLock>(endpoint_file.string(), std::chrono::milliseconds(0),
+                                                                      std::function<bool()>{});
+    } catch (const std::system_error& error) {
+        if (error.code().value() == ETIMEDOUT)
+            return kSharedRuntimeAlreadyRunning;
+        throw;
+    }
+    stop_on_signals();
+    return run_host([&] {
+        load_runtime(cli);
+        nebula::http::install_frontend_events("When you tell the user about this terminal, mention they can watch or take it over "
+                                              "with /terminal {name} in the terminal, or in the Terminal panel of the app.");
+        load_skills();
+        load_ext_commands();
+        init_mcp_catalog();
+        if (const char* prefetch = std::getenv("NUBOLS_MODELS_PREFETCH"); !(prefetch && std::string(prefetch) == "0"))
+            nebula::runtime::prefetch_models();
+
+        HttpSecurityConfig security;
+        security.bind_address = "127.0.0.1";
+        security.bearer_token = random_http_token();
+        security.allowed_origins = shared_origins();
+        if (security.bearer_token.empty())
+            throw std::runtime_error("Cannot create the runtime token");
+        httplib::Server server;
+        setup_http_api(server, security);
+        nebula::http::setup_connections_routes(server);
+        serve_leases(server);
+        set_serve_mode(true);
+        set_hooks_follow_focus(true);
+        set_session_prompt_sink(push_session_event);
+        // As for a terminal's own runtime: its port changes every run.
+        configure_webhook_source(load_hooks(), nullptr);
+        const int port = server.bind_to_any_port(security.bind_address);
+        if (port <= 0)
+            throw std::runtime_error("Cannot open a local port for the runtime");
+
+        RuntimeThreads threads;
+        bool published = false;
+        try {
+            threads.hook_worker = std::thread(hook_worker_run);
+            threads.http_thread = std::thread([&] {
+                server.listen_after_bind();
+            });
+            server.wait_until_ready();
+            nebula::runtime::set_ready(true);
+            const std::string details = json{{"pid", nebula::platform::process_id()},
+                                             {"host", security.bind_address},
+                                             {"port", port},
+                                             {"token", security.bearer_token},
+                                             {"api_version", nebula::runtime::kApiVersion},
+                                             {"workspace", nebula::runtime::workspace_root().string()}}
+                                            .dump() +
+                                        "\n";
+            published = nebula::platform::atomic_write_file(
+                endpoint_file.string(),
+                [&](const std::function<bool(const char*, std::size_t)>& sink) {
+                    return sink(details.data(), details.size());
+                },
+                0600);
+            if (!published)
+                throw std::runtime_error("Cannot write " + endpoint_file.string());
+            nebula::debug::write("runtime.ready", {{"mode", "shared"}, {"port", port}});
+
+            // Ends once nobody holds a lease and nothing runs, for a while.
+            const auto limit = shared_idle_limit();
+            auto idle_since = std::chrono::steady_clock::now();
+            while (!g_stop) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                const auto now = std::chrono::steady_clock::now();
+                if (g_leases.load() > 0 || !RunRegistry::instance().snapshot().empty())
+                    idle_since = now;
+                else if (now - idle_since >= limit) {
+                    nebula::debug::write("runtime.idle_exit", {{"seconds", limit.count()}});
+                    break;
+                }
+            }
+        } catch (...) {
+            if (published)
+                fs::remove(endpoint_file, ec);
+            shutdown_runtime(&server, threads);
+            throw;
+        }
+        // Gone before it stops answering: a frontend then starts a new one.
+        fs::remove(endpoint_file, ec);
+        shutdown_runtime(&server, threads);
     });
 }

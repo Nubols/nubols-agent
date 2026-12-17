@@ -1,5 +1,5 @@
-#include "runtime/usage/usage.hpp"
 #include "platform/process.hpp"
+#include "runtime/usage/usage.hpp"
 #include "session/session.hpp"
 #include "util/file_lock.hpp"
 #include "util/json_io.hpp"

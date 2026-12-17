@@ -218,8 +218,8 @@ struct Terminal::Log {
         nebula::platform::restrict_dir_permissions(directory);
         static std::atomic<unsigned long> log_seq{0};
         for (int attempt = 0; attempt < 16; ++attempt) {
-            const auto candidate = directory / ("command-" + std::to_string(nebula::platform::process_id()) + "-" +
-                                                std::to_string(++log_seq));
+            const auto candidate =
+                directory / ("command-" + std::to_string(nebula::platform::process_id()) + "-" + std::to_string(++log_seq));
             if (nebula::platform::create_new_file(candidate, "", 0, 0600)) {
                 stream.open(candidate, std::ios::binary | std::ios::app);
                 if (stream.is_open()) {

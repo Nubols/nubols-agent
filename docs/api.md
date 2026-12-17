@@ -77,7 +77,7 @@ when the runtime can accept work.
 Authenticated runtime and protocol version discovery.
 
 ```json
-{"api_version":"1","name":"nubols","version":"0.2.5"}
+{"api_version":"1","name":"nubols","version":"0.3.0"}
 ```
 
 ### `GET /runtime/capabilities`
@@ -89,7 +89,7 @@ available in the running runtime.
 ```json
 {
   "name":"nubols",
-  "version":"0.2.5",
+  "version":"0.3.0",
   "api_version":"1",
   "features":{
     "chat_capability_selection":true,
@@ -197,6 +197,9 @@ the current transient chat is included. Each saved row includes
 
 - `scope=project` includes saved chats under the runtime's project and their
   children. Unsaved chats belong to the current project. The default is `all`.
+- `cwd` (an absolute, existing folder) names the client's own folder; its
+  project replaces the runtime's. Terminals sharing one local runtime each send
+  theirs.
 - `saved=true` excludes unsaved chats.
 - `details=false` (with `features.chat_navigation`) leaves out each row's model,
   settings sources and directories. It is much cheaper, for a list that
@@ -207,7 +210,8 @@ the current transient chat is included. Each saved row includes
 ### `POST /chat/:name/resume`
 
 Explicitly open a saved chat in its original directory. For a legacy chat
-without a reliable directory, adopt the runtime workspace and report
+without a reliable directory, adopt the body's optional `cwd` (an absolute,
+existing folder: the client's own) or else the runtime workspace, and report
 `legacy: true`. The response contains `chat`, `cwd` and `legacy`. Listing a
 chat never adopts a directory. An unknown chat returns 404. A missing saved
 directory returns 409 with `error` set to `directory_missing` and the saved
@@ -722,17 +726,38 @@ remains open across turns. Background subagents retain their existing events.
 
 ---
 
+## Shared local runtime
+
+The local runtime terminals and Nubols Desktop share (`nubols --local-runtime`,
+see [connections](connections.md#the-shared-local-runtime)) also serves:
+
+- `GET /runtime/attach`: a frontend's hold on the runtime. The runtime writes
+  nothing on it and keeps it open; the frontend need not read it. The runtime
+  ends a while after the last one closes, once nothing runs.
+- `GET /connections` lists the saved SSH and HTTPS connections
+  (`name`, `address`, `workspace`) and whether a Cloud session is saved.
+  `POST /connections` saves one (409 when the name is taken by another);
+  `DELETE /connections/:name` forgets it.
+- `GET /connections/cloud` returns the saved Cloud session with its device
+  token, or `{"cloud":null}`; `PUT` saves one (`origin`, `workspace_id`,
+  `token`, `url`) and `DELETE` forgets it.
+
+---
+
 ## Terminal frontend
 
 With `features.terminal_frontend`, these routes serve a frontend that shows one
-chat at a time and keeps its own screen. The Nubols TUI is one: it starts a
-runtime of its own and uses nothing else. Web clients normally need only the
+chat at a time and keeps its own screen. The Nubols TUI is one. Several can
+follow one runtime at once (terminals sharing the local runtime), each naming
+itself with a `client` of its choosing. Web clients normally need only the
 routes above.
 
 ### `GET /frontend/events`
 
-One SSE stream for everything besides the open chat's own events. A newer
-connection replaces it. It starts with `{"type":"runs","runs":[...]}` and then
+One SSE stream for everything besides the open chat's own events, for the
+frontend named by `?client=`. A newer connection with the same `client`
+replaces it; one without a `client` is the single frontend of old and follows
+the runtime's open chat. It starts with `{"type":"runs","runs":[...]}` and then
 sends:
 
 | `type` | Meaning |
@@ -748,7 +773,8 @@ running in the background.
 
 ### The open chat
 
-- `PUT /frontend/focus` `{"chat":"name"}` names the open chat; `""` closes it.
+- `PUT /frontend/focus` `{"chat":"name","client":"id"}` names the chat that
+  client shows, which is also the runtime's open chat; `""` closes it.
 - `POST /frontend/chats/:name/open` opens a chat with its saved agent, or with
   the optional `agent` and `security_mode`. Returns the chat's header and
   `agent_found`.

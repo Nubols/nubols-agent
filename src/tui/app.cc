@@ -1,8 +1,8 @@
+#include "tui/app.hpp"
 #include "platform/fs.hpp"
 #include "platform/process.hpp"
 #include "platform/subprocess.hpp"
 #include "platform/terminal.hpp"
-#include "tui/app.hpp"
 #include "tui/background_view.hpp"
 #include "tui/chat.hpp"
 #include "tui/colors.hpp"
@@ -110,17 +110,16 @@ static bool finished() {
 
 static char* edit_draft(const char* draft) {
     static unsigned long draft_seq = 0;
-    const auto filename =
-        std::filesystem::temp_directory_path() /
-        ("nubols-draft-" + std::to_string(nebula::platform::process_id()) + "-" + std::to_string(++draft_seq) + ".txt");
+    const auto filename = std::filesystem::temp_directory_path() / ("nubols-draft-" + std::to_string(nebula::platform::process_id()) +
+                                                                    "-" + std::to_string(++draft_seq) + ".txt");
     const std::string text = draft ? draft : "";
     if (!nebula::platform::create_new_file(filename, text.data(), text.size(), 0600))
         return nullptr;
     const char* editor = std::getenv("VISUAL");
     if (!editor || !*editor)
         editor = std::getenv("EDITOR");
-    const std::string chosen = (editor && *editor) ? std::string(editor)
-                                                   : (std::string(nebula::platform::os_name()) == "windows" ? "notepad.exe" : "vi");
+    const std::string chosen =
+        (editor && *editor) ? std::string(editor) : (std::string(nebula::platform::os_name()) == "windows" ? "notepad.exe" : "vi");
     const bool restore_screen = tui::conversation_screen_enabled();
     if (restore_screen)
         tui::set_conversation_screen(false);
@@ -233,7 +232,7 @@ static bool read_tui_input(std::string& input, bool& gap_ready, const std::strin
 static void change_open_chat(AppState& app, const std::string& chat) {
     tui::rename_foreground_events(app.chat_name, chat);
     app.chat_name = chat;
-    tui::follow_open_chat(chat);
+    tui::show_chat(chat);
 }
 
 // A new chat's generated title becomes its name between turns, never while
@@ -368,7 +367,7 @@ static void sync_chat_after_command(AppState& app, bool previous_empty) {
         app.view.clear();
         tui::runtime().post(route({"frontend", "chats", app.chat_name, "open"}),
                             app.agent.empty() ? json::object() : json{{"agent", app.agent}});
-        tui::follow_open_chat(app.chat_name);
+        tui::show_chat(app.chat_name);
         return;
     }
     if (current != app.chat_name) {
@@ -386,7 +385,7 @@ static void sync_chat_after_command(AppState& app, bool previous_empty) {
 }
 
 static void open_first_chat(AppState& app, const tui::Options& options) {
-    const std::string continued = options.force_new_chat ? std::string{}
+    const std::string continued = options.force_new_chat  ? std::string{}
                                   : options.continue_chat ? choose_continue_chat()
                                                           : tui::runtime_connections.at(tui::active).chat;
     app.chat_name = continued.empty() ? tui::new_unsaved_chat() : continued;
@@ -396,7 +395,7 @@ static void open_first_chat(AppState& app, const tui::Options& options) {
     if (!options.security_mode.empty())
         request["security_mode"] = options.security_mode;
     const auto info = tui::runtime().post(route({"frontend", "chats", app.chat_name, "open"}), request);
-    tui::follow_open_chat(app.chat_name);
+    tui::show_chat(app.chat_name);
     if (!options.initial_cwd.empty()) {
         try {
             tui::runtime().post(route({"chat", app.chat_name, "command"}), {{"line", "/cwd " + options.initial_cwd}});

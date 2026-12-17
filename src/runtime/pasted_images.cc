@@ -21,8 +21,8 @@ std::string store_pasted_image(const std::string& png) {
         return {};
     nebula::platform::restrict_dir_permissions(directory);
     for (int attempt = 0; attempt < 32; ++attempt) {
-        const auto path = directory / ("image-" + std::to_string(nebula::platform::process_id()) + "-" +
-                                       std::to_string(++g_image_seq) + ".png");
+        const auto path =
+            directory / ("image-" + std::to_string(nebula::platform::process_id()) + "-" + std::to_string(++g_image_seq) + ".png");
         if (nebula::platform::create_new_file(path, png.data(), png.size(), 0600))
             return path.string();
     }

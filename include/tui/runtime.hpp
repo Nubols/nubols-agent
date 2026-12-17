@@ -25,6 +25,9 @@ inline std::string new_chat_cwd;
 inline std::string selected_chat;
 inline std::function<void(const std::string&)> on_disconnect_runtime;
 inline std::function<bool()> on_reconnect_cloud;
+// Brings the connected runtimes in line with the saved ones, which other
+// frontends (the desktop app, another terminal) may have changed.
+inline std::function<void()> on_follow_saved;
 
 void connect_runtime(nebula::client::Endpoint endpoint);
 const nebula::client::RuntimeClient& runtime();

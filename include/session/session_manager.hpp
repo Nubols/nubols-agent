@@ -76,8 +76,7 @@ public:
     // Returns a snapshot of the session for chat_name, creating it when absent.
     // If the session is newly created, agent is applied; otherwise agent is ignored.
     // Callers never receive references into the manager's internal container.
-    Session get_or_create(const std::string& chat_name, std::optional<AgentDef> agent = std::nullopt,
-                          bool warm_mcps_async = false);
+    Session get_or_create(const std::string& chat_name, std::optional<AgentDef> agent = std::nullopt, bool warm_mcps_async = false);
 
     // Returns a stable value snapshot, or nullopt if the session does not exist.
     std::optional<Session> get(const std::string& chat_name) const;

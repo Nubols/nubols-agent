@@ -351,7 +351,8 @@ void nebula::http::setup_workspace_routes(httplib::Server& svr) {
         }
         const bool binary = content.find('\0') != std::string::npos || !valid_workspace_text(content);
         res.set_content(
-            json{{"path", relative.generic_string()}, {"content", binary ? "" : content}, {"size", content.size()}, {"binary", binary}}.dump(),
+            json{{"path", relative.generic_string()}, {"content", binary ? "" : content}, {"size", content.size()}, {"binary", binary}}
+                .dump(),
             "application/json");
     });
 

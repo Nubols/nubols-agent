@@ -134,7 +134,9 @@ int main() {
     int normal_requests = 0, compactions = 0, started = 0, ended = 0;
     TurnRequest loop(loop_history);
     loop.session_name = "long-turn";
-    loop.on_compaction_start = [&] { ++started; };
+    loop.on_compaction_start = [&] {
+        ++started;
+    };
     loop.on_compaction_end = [&](bool compacted) {
         require(compacted, "the compaction succeeded");
         ++ended;

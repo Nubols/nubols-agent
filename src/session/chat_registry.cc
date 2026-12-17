@@ -129,8 +129,8 @@ ChatEntry build_chat_entry(const std::string& name, bool saved, bool transient, 
 
 } // namespace
 
-static void append_saved_chat_entries(std::vector<ChatEntry>& out, std::set<std::string>& seen, const std::vector<std::string>& saved_names,
-                                      const std::string& active, ListingCache& cache) {
+static void append_saved_chat_entries(std::vector<ChatEntry>& out, std::set<std::string>& seen,
+                                      const std::vector<std::string>& saved_names, const std::string& active, ListingCache& cache) {
     for (const auto& name : saved_names) {
         out.push_back(build_chat_entry(name, true, false, active, cache));
         seen.insert(name);

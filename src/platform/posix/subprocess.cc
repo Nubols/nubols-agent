@@ -343,7 +343,8 @@ CommandOutput run_command_capture(const SubprocessOptions& base_options, const s
         }
         int slice_ms = 50;
         if (has_deadline) {
-            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+            const auto left =
+                std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
             if (left <= 0) {
                 out.timed_out = true;
                 proc->terminate(0);

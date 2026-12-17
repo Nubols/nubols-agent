@@ -137,7 +137,9 @@ SessionSummary load_session_summary(const std::string& chat_name);
 std::string resolve_session_cwd_string(const std::string& raw_cwd, const std::string& workspace_root);
 std::string discover_project_root(const std::string& cwd);
 SessionLocation session_location(const std::string& name);
-void ensure_session_location(const std::string& name);
+// Records where a chat with no saved folder works: `folder` when given (the
+// frontend's own, on a shared runtime), else this runtime's workspace.
+void ensure_session_location(const std::string& name, const std::string& folder = "");
 bool session_belongs_to_project(const SessionLocation& location, const std::string& project);
 std::vector<std::string> list_chats();
 bool chat_exists(const std::string& name);
@@ -196,6 +198,10 @@ long long message_timestamp_ms();
 std::string active_chat();
 void set_active_chat(const std::string& name);
 void clear_active_chat();
+// A transient chat took its name: whatever showed it follows (the open chat,
+// and the listener, which frontends use).
+void follow_chat_rename(const std::string& from, const std::string& to);
+void set_chat_rename_listener(std::function<void(const std::string& from, const std::string& to)> listener);
 bool has_scoped_active_chat();
 
 // Selects a chat for command code on the current thread without changing the

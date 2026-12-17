@@ -1,7 +1,7 @@
 #include "remote/codex_source.hpp"
-#include "platform/tls.hpp"
 #include "auth/codex_auth.hpp"
 #include "config/config.hpp"
+#include "platform/tls.hpp"
 #include "remote/codex_stream_parser.hpp"
 #include "remote/provider_headers.hpp"
 #include "remote/responses_source.hpp"

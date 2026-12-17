@@ -116,7 +116,10 @@ bool atomic_write_json(const std::string& path, const json& value, int indent, i
             output.flush();
             return output.good();
         },
-        permissions, [&path]() { backup_valid_json(path); });
+        permissions,
+        [&path]() {
+            backup_valid_json(path);
+        });
 }
 
 } // namespace nebula::json_io

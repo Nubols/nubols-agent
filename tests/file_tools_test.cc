@@ -61,7 +61,8 @@ int main() {
     // A missing file is reported as missing, even when its folder is missing too.
     const fs::path nowhere = temp.path / "no-such-dir" / "file.txt";
     json missing_file = handle_edit_file({{"path", (temp.path / "absent.txt").string()}, {"old_text", "x"}, {"new_text", "y"}});
-    require(missing_file.value("error", "").rfind("file does not exist: ", 0) == 0, "edit_file reports a missing file: " + missing_file.dump());
+    require(missing_file.value("error", "").rfind("file does not exist: ", 0) == 0,
+            "edit_file reports a missing file: " + missing_file.dump());
     json missing_both = handle_edit_file({{"path", nowhere.string()}, {"old_text", "x"}, {"new_text", "y"}});
     require(missing_both.value("error", "").rfind("file does not exist: ", 0) == 0,
             "a replacement in a missing folder reports the file, not the folder: " + missing_both.dump());

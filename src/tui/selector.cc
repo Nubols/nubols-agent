@@ -761,7 +761,8 @@ int select_rows(const std::string& prompt, const std::vector<LiveSelectRow>& row
         if (key == LiveKey::Down)
             selected = selected + 1 < static_cast<int>(rows.size()) ? selected + 1 : 0;
         if (selected != previous || width != terminal_cols() || height != terminal_rows()) {
-            rendered = render_live_rows(prompt, rows, selected, rendered.lines, rendered.viewport.begin, {}, footer_for(selected), hints);
+            rendered =
+                render_live_rows(prompt, rows, selected, rendered.lines, rendered.viewport.begin, {}, footer_for(selected), hints);
             width = terminal_cols();
             height = terminal_rows();
         }
@@ -973,8 +974,7 @@ LiveSelectResult live_select_rows(const std::string& prompt, const std::function
 
     while (true) {
         bool query_changed = false;
-        const LiveKey k =
-            searchable ? read_search_key(0, refresh_ms, query, query_changed) : read_live_key(0, refresh_ms);
+        const LiveKey k = searchable ? read_search_key(0, refresh_ms, query, query_changed) : read_live_key(0, refresh_ms);
         const bool changed_scope = k == LiveKey::Scope && toggle_scope && on_scope;
         if (changed_scope)
             current_prompt = on_scope();
@@ -1070,9 +1070,9 @@ LiveSelectResult live_select_rows(const std::string& prompt, const std::function
         if (reset || summary != next_summary || next_selected != selected || !same_rows(visible, next_visible) ||
             width != terminal_cols() || height != terminal_rows()) {
             summary = next_summary;
-            rendered = render_live_rows(frame_prompt(), next_visible, next_position, rendered.lines,
-                                        reset ? 0 : rendered.viewport.begin, summary, footer_for(next_selected), search.hints,
-                                        search.max_slots);
+            rendered =
+                render_live_rows(frame_prompt(), next_visible, next_position, rendered.lines, reset ? 0 : rendered.viewport.begin,
+                                 summary, footer_for(next_selected), search.hints, search.max_slots);
             width = terminal_cols();
             height = terminal_rows();
         }

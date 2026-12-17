@@ -33,6 +33,20 @@ It is not just a graphical wrapper around another coding CLI. The local runtime
 needs no Nubols account, Node.js, Python, Redis or database server. Supported
 provider bridges and optional tools have their own dependencies and access terms.
 
+| v0.3.0 release binary | Linux x86_64 | Windows x86_64 (native) |
+| --- | --- | --- |
+| Size | **5.0 MB**, links only libc, libstdc++ and zlib | **6.0 MB** `nubols.exe`, only built-in Windows DLLs |
+| Cold start (`--help`, median) | **1.3 ms** | **12 ms** (timed from PowerShell) |
+| Idle runtime (`--serve`) | **8.0 MB** RSS, 0.6 MB private heap | **9.3 MB** working set, 1.8 MB private |
+| Idle terminal UI | **6.4 MB** RSS; **6.5 MB** PSS with its local runtime | |
+
+Measured on 2026-12-16 on one x86_64 machine (Linux under WSL 2, and Windows 11
+on the same host), from the v0.3.0 release build with a fresh home
+directory. Numbers vary with hardware; they are a footprint, not a benchmark.
+
+Benchmarks are coming in v0.4.0: task results on current state-of-the-art
+benchmarks, comparing Nubols with other agent harnesses across models.
+
 | Recorded Linux workload | Runtime memory / coverage |
 | --- | --- |
 | Terminal tool-bearing soak | **18.7–20.9 MiB** warmed released RSS |

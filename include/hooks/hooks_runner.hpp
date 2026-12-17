@@ -42,3 +42,6 @@ void hook_worker_notify();
 // In serve mode the default session falls back to the fixed name "default"
 // instead of the TUI active chat.
 void set_serve_mode(bool serve);
+// Hooks for "the open chat" go to the chat a frontend last focused, not to
+// "default", in serve mode too (a runtime that terminals share).
+void set_hooks_follow_focus(bool follow);

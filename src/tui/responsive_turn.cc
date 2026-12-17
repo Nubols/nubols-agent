@@ -18,13 +18,13 @@
 #include "tui/turn_renderer.hpp"
 #include "util/tool_display.hpp"
 
+#include "platform/terminal.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <deque>
 #include <iostream>
 #include <map>
 #include <mutex>
-#include "platform/terminal.hpp"
 #include <sstream>
 #include <thread>
 extern "C" {
@@ -715,8 +715,7 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
         if (response_width != width) {
             response_rows = &document.rows_view(width);
             response_count = response_rows->size();
-            if (response_count > 0 &&
-                (document.trailing_empty() || (response_count == 1 && response_rows->front() == "\033[0m")))
+            if (response_count > 0 && (document.trailing_empty() || (response_count == 1 && response_rows->front() == "\033[0m")))
                 --response_count;
             response_width = width;
         }
@@ -1034,8 +1033,8 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
         previous_queue = previews;
         previous_dimensions = dimensions();
         if (approval && approval->input_prompt != dismissed_approval && presentation.empty() && !editor.bracketed_paste &&
-            now - last_typing >= std::chrono::seconds(2) && !linenoisePendingInput() && nebula::platform::wait_stdin_readable(0) == 0 &&
-            !cancel_requested) {
+            now - last_typing >= std::chrono::seconds(2) && !linenoisePendingInput() &&
+            nebula::platform::wait_stdin_readable(0) == 0 && !cancel_requested) {
             const std::string saved_draft(editor.buf, editor.len);
             const size_t position = editor.pos;
             tool_approval += capture_output([&] {

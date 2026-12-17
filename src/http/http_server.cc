@@ -919,7 +919,12 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
             res.set_content("invalid chat selection", "text/plain");
             return;
         }
-        const auto project = discover_project_root(nebula_workspace_root());
+        // A frontend in another folder of a shared runtime names its own.
+        const auto from = req.get_param_value("cwd");
+        std::error_code from_error;
+        const bool own_folder = !from.empty() && std::filesystem::path(from).is_absolute() &&
+                                std::filesystem::is_directory(from, from_error);
+        const auto project = discover_project_root(own_folder ? from : nebula_workspace_root());
         const ChatSelection options{req.get_param_value("current"), scope == "project" ? project : std::string{}, saved == "true",
                                     order == "recent"};
         auto selection = chat_selection_json(options, details != "false");
@@ -943,7 +948,8 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
             res.set_content(json{{"error", "directory_missing"}, {"cwd", location.cwd}}.dump(), "application/json");
             return;
         }
-        ensure_session_location(name);
+        const auto body = json::parse(req.body.empty() ? "{}" : req.body, nullptr, false);
+        ensure_session_location(name, body.is_object() ? body.value("cwd", std::string{}) : std::string{});
         res.set_content(json{{"chat", name}, {"cwd", load_session_cwd(name)}, {"legacy", !location.known}}.dump(), "application/json");
     });
 

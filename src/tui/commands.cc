@@ -17,6 +17,8 @@
 #include "tui/transcript.hpp"
 #include "tui/usage_view.hpp"
 
+#include "platform/process.hpp"
+#include "platform/terminal.hpp"
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -27,9 +29,6 @@
 #include <map>
 #include <mutex>
 #include <optional>
-#include "platform/process.hpp"
-#include "platform/process.hpp"
-#include "platform/terminal.hpp"
 #include <set>
 #include <sstream>
 #include <thread>
@@ -431,6 +430,8 @@ static std::vector<std::string> connected_runtime_ids() {
 }
 
 static std::optional<json> pick_chat(ChatPickerOptions& options) {
+    if (tui::on_follow_saved)
+        tui::on_follow_saved();
     const auto runtime_ids = connected_runtime_ids();
     size_t rt_idx = 0;
     for (size_t i = 0; i < runtime_ids.size(); ++i) {
@@ -455,6 +456,9 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
     std::map<std::string, std::string> project_by_rt;
     auto make_query = [&](const std::string& rt_id) {
         nebula::client::Query query = {{"view", "selection"}, {"details", "false"}};
+        // The shared local runtime serves other folders too: this terminal's project.
+        if (rt_id == "local" && !tui::local_folder().empty())
+            query.emplace_back("cwd", tui::local_folder());
         if (!options.all)
             query.emplace_back("scope", "project");
         if (options.saved_only)
@@ -474,7 +478,8 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
         return result;
     };
     auto fetch_sync = [&] {
-        const std::string rt_id = current_rt();
+        // A copy: runtime_ids can change while this refresh runs.
+        const std::string rt_id = current_rt(); // NOLINT(performance-unnecessary-copy-initialization)
         auto result = annotate(current_client().get("/chats", make_query(rt_id)), rt_id);
         project_by_rt[rt_id] = result.value("runtime_project", std::string{});
         return result;
@@ -505,7 +510,8 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
     std::vector<json> entries = selection.at("chats").get<std::vector<json>>();
     std::vector<json> painted = entries;
     auto load = [&] {
-        const std::string rt_id = current_rt();
+        // A copy: runtime_ids can change while this refresh runs.
+        const std::string rt_id = current_rt(); // NOLINT(performance-unnecessary-copy-initialization)
         const auto now = std::chrono::steady_clock::now();
         if (need_sync) {
             need_sync = false;
@@ -568,7 +574,8 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
         return rows;
     };
     auto prompt = [&] {
-        const std::string rt_id = current_rt();
+        // A copy: runtime_ids can change while this refresh runs.
+        const std::string rt_id = current_rt(); // NOLINT(performance-unnecessary-copy-initialization)
         const std::string proj = project_by_rt[rt_id].empty() ? "All chats" : project_by_rt[rt_id];
         return options.title + " " + (options.all ? "All chats" : proj) + " · Runtime " + runtime_display_name(rt_id) + " (" +
                std::to_string(rt_idx + 1) + "/" + std::to_string(runtime_ids.size()) + ")";
@@ -583,7 +590,8 @@ static std::optional<json> pick_chat(ChatPickerOptions& options) {
         auto matches = tui::filter_rows(shown, typed);
         if (typed.find_first_not_of(" \t") == std::string::npos)
             return matches;
-        const std::string rt_id = current_rt();
+        // A copy: runtime_ids can change while this refresh runs.
+        const std::string rt_id = current_rt(); // NOLINT(performance-unnecessary-copy-initialization)
         if (typed != searched_query || rt_id != searched_rt) {
             searched_query = typed;
             searched_rt = rt_id;
@@ -676,7 +684,11 @@ std::string choose_continue_chat() {
             return "";
         const std::string name = chosen->at("name");
         try {
-            const auto opened = tui::runtime().post(route({"chat", name, "resume"}));
+            // A chat with no folder yet takes this terminal's.
+            json resume = json::object();
+            if (tui::active == "local" && !tui::local_folder().empty())
+                resume["cwd"] = tui::local_folder();
+            const auto opened = tui::runtime().post(route({"chat", name, "resume"}), resume);
             if (opened.value("legacy", false))
                 std::cout << "Legacy chat has no reliable directory; using " << opened.value("cwd", "") << "\n";
             return name;
@@ -815,9 +827,9 @@ static void authenticate_mcp(const std::string& name) {
             return;
         }
         tui::runtime().post("/mcps/auth/callback", {{"state", state}, {"error", "cancelled"}});
-        std::cout << (answer ? "MCP login cancelled by the authorization server.\n"
-                             : wait_status == tui::BrowserAuthStatus::TimedOut ? "MCP login timed out.\n"
-                                                                               : "MCP login cancelled.\n");
+        std::cout << (answer                                            ? "MCP login cancelled by the authorization server.\n"
+                      : wait_status == tui::BrowserAuthStatus::TimedOut ? "MCP login timed out.\n"
+                                                                        : "MCP login cancelled.\n");
     } catch (const RuntimeError& error) {
         std::cout << error.what() << "\n";
     }
@@ -878,7 +890,10 @@ void register_builtin_commands() {
                  std::string default_dir;
                  try {
                      const auto& client = *tui::runtime_connections.at(target_rt).client;
-                     default_dir = client.get("/chats", {{"view", "selection"}, {"details", "false"}}).value("runtime_project", "");
+                     nebula::client::Query query = {{"view", "selection"}, {"details", "false"}};
+                     if (target_rt == "local" && !tui::local_folder().empty())
+                         query.emplace_back("cwd", tui::local_folder());
+                     default_dir = client.get("/chats", query).value("runtime_project", "");
                  } catch (const std::exception&) {
                  }
                  if (!default_dir.empty())
@@ -961,7 +976,7 @@ void register_builtin_commands() {
                           }
 
                           const auto info = tui::runtime().post(route({"frontend", "chats", chosen, "open"}));
-                          tui::follow_open_chat(chosen);
+                          tui::show_chat(chosen);
                           tui::discard_pending_hook_renders(chosen);
                           tui::print_status("Chat", chosen, "opened");
                           print_resume_context(view);
@@ -1038,7 +1053,7 @@ void register_builtin_commands() {
                           }
                           if (open_chat() == args) {
                               view.clear();
-                              tui::follow_open_chat("");
+                              tui::show_chat("");
                           }
                           tui::print_status("Chat", args, "deleted");
                           return CommandResult::Continue;
@@ -1172,47 +1187,48 @@ void register_builtin_commands() {
                           return CommandResult::Continue;
                       }});
 
-    register_command(
-        {"commands", "List user commands", [](ChatView& view, const std::string&) {
-             if (!nebula::platform::is_stdin_tty() || !nebula::platform::is_stdout_tty())
-                 return run_session_command("/commands", view);
-             const auto chat = open_chat();
-             if (chat.empty())
-                 return CommandResult::Continue;
-             const auto res = wait_for_command(chat, "/commands", false);
-             std::vector<tui::LiveSelectRow> rows;
-             std::vector<std::string> names;
-             for (const auto& item : res.value("output", json::array())) {
-                 if (item.value("kind", "") != "list")
-                     continue;
-                 const std::string name = item.value("label", "");
-                 const auto vals = item.value("values", json::array());
-                 const std::string desc = !vals.empty() && vals[0].is_string() ? vals[0].get<std::string>() : "";
-                 tui::LiveSelectRow row;
-                 row.title = "/" + name;
-                 row.suffix = desc;
-                 rows.push_back(std::move(row));
-                 names.push_back(name);
-             }
-             if (rows.empty()) {
-                 std::cout << tui::c(tui::kGray) << "No user commands found." << tui::c(tui::kReset) << "\n";
-                 return CommandResult::Continue;
-             }
-             size_t max_w = 12;
-             for (const auto& r : rows)
-                 max_w = std::max(max_w, r.title.size() + 2);
-             for (auto& r : rows) {
-                 const size_t pad = max_w > r.title.size() ? max_w - r.title.size() : 2;
-                 r.suffix = std::string(pad, ' ') + r.suffix;
-             }
-             const int idx = tui::select_rows("Commands", rows, false, {}, nullptr, {}, "Enter run · Esc to exit");
-             if (idx < 0)
-                 return CommandResult::Continue;
-             return run_session_command("/" + names[static_cast<size_t>(idx)], view);
-         }});
+    register_command({"commands", "List user commands", [](ChatView& view, const std::string&) {
+                          if (!nebula::platform::is_stdin_tty() || !nebula::platform::is_stdout_tty())
+                              return run_session_command("/commands", view);
+                          const auto chat = open_chat();
+                          if (chat.empty())
+                              return CommandResult::Continue;
+                          const auto res = wait_for_command(chat, "/commands", false);
+                          std::vector<tui::LiveSelectRow> rows;
+                          std::vector<std::string> names;
+                          for (const auto& item : res.value("output", json::array())) {
+                              if (item.value("kind", "") != "list")
+                                  continue;
+                              const std::string name = item.value("label", "");
+                              const auto vals = item.value("values", json::array());
+                              const std::string desc = !vals.empty() && vals[0].is_string() ? vals[0].get<std::string>() : "";
+                              tui::LiveSelectRow row;
+                              row.title = "/" + name;
+                              row.suffix = desc;
+                              rows.push_back(std::move(row));
+                              names.push_back(name);
+                          }
+                          if (rows.empty()) {
+                              std::cout << tui::c(tui::kGray) << "No user commands found." << tui::c(tui::kReset) << "\n";
+                              return CommandResult::Continue;
+                          }
+                          size_t max_w = 12;
+                          for (const auto& r : rows)
+                              max_w = std::max(max_w, r.title.size() + 2);
+                          for (auto& r : rows) {
+                              const size_t pad = max_w > r.title.size() ? max_w - r.title.size() : 2;
+                              r.suffix = std::string(pad, ' ') + r.suffix;
+                          }
+                          const int idx = tui::select_rows("Commands", rows, false, {}, nullptr, {}, "Enter run · Esc to exit");
+                          if (idx < 0)
+                              return CommandResult::Continue;
+                          return run_session_command("/" + names[static_cast<size_t>(idx)], view);
+                      }});
 
     register_command(
         {"connect", "Switch to this computer or a saved connection", [](ChatView&, const std::string& args) {
+             if (tui::on_follow_saved)
+                 tui::on_follow_saved();
              auto read_line_prompt = [](const char* prompt) -> std::optional<std::string> {
                  char* raw = linenoise(prompt);
                  if (!raw)
@@ -1305,7 +1321,8 @@ void register_builtin_commands() {
                          add_rows[1].suffix = "           Connect to user@server over SSH";
                          add_rows[2].title = "HTTPS";
                          add_rows[2].suffix = "         Connect to https://host with a runtime token";
-                         const int kind = tui::select_rows("Add connection", add_rows, false, {}, nullptr, {}, "Enter select · Esc back");
+                         const int kind =
+                             tui::select_rows("Add connection", add_rows, false, {}, nullptr, {}, "Enter select · Esc back");
                          if (kind < 0)
                              continue;
                          if (kind == 0) {
@@ -1356,8 +1373,8 @@ void register_builtin_commands() {
                              } else if (id == tui::active) {
                                  pending_drop = id;
                                  pending_next = fallback;
-                                 footer_note = "Disconnected " + rows.at(index).title + " · switching to " + runtime_display_name(fallback) +
-                                               " on exit.";
+                                 footer_note = "Disconnected " + rows.at(index).title + " · switching to " +
+                                               runtime_display_name(fallback) + " on exit.";
                              } else {
                                  if (tui::on_disconnect_runtime)
                                      tui::on_disconnect_runtime(id);
@@ -1446,55 +1463,55 @@ void register_builtin_commands() {
                           return run_session_command("/agent" + (args.empty() ? "" : " " + args), view);
                       }});
 
-    register_command(
-        {"agents", "List available agents", [](ChatView& view, const std::string& args) {
-             if (!args.empty() || !nebula::platform::is_stdin_tty() || !nebula::platform::is_stdout_tty())
-                 return run_session_command("/agents" + (args.empty() ? "" : " " + args), view);
-             const auto chat = open_chat();
-             const auto info = chat.empty() ? json::object() : tui::chat_info(chat, "session");
-             const std::string current = info.value("agent", std::string{});
-             const auto index = tui::runtime().get("/agents");
-             std::vector<tui::LiveSelectRow> rows;
-             std::vector<std::string> ids;
-             std::vector<std::string> descs;
-             {
-                 tui::LiveSelectRow def_row;
-                 def_row.title = "Default";
-                 if (current.empty() || current == "Default") {
-                     def_row.status = "[Current]";
-                     def_row.status_color = tui::c(tui::kWarn);
-                 }
-                 rows.push_back(std::move(def_row));
-                 ids.push_back("default");
-                 descs.push_back("General-purpose coding agent using your default model, tools, and security mode.");
-             }
-             for (const auto& entry : index.value("agents", json::array())) {
-                 const std::string name = entry.value("name", "");
-                 if (name.empty() || name == "default" || name == "Default")
-                     continue;
-                 tui::LiveSelectRow row;
-                 row.title = name;
-                 if (name == current) {
-                     row.status = "[Current]";
-                     row.status_color = tui::c(tui::kWarn);
-                 }
-                 rows.push_back(std::move(row));
-                 ids.push_back(name);
-                 const std::string desc = entry.value("description", "");
-                 descs.push_back(desc.empty() ? "Custom agent defined in agents/" + name + ".md" : desc);
-             }
-             auto footer = [&](int idx) -> std::string {
-                 return idx >= 0 && static_cast<size_t>(idx) < descs.size() ? descs[static_cast<size_t>(idx)] : std::string{};
-             };
-             const int picked = tui::select_rows(scoped_title("Agents"), rows, false, {}, nullptr, {},
-                                                 "Enter select · Esc to exit", footer);
-             if (picked < 0) {
-                 tui::print_status("Agent", "unchanged", "", tui::kGray);
-                 return CommandResult::Continue;
-             }
-             tui::print_status("Agent", rows[static_cast<size_t>(picked)].title);
-             return run_session_command("/agent " + ids[static_cast<size_t>(picked)], view, false);
-         }});
+    register_command({"agents", "List available agents", [](ChatView& view, const std::string& args) {
+                          if (!args.empty() || !nebula::platform::is_stdin_tty() || !nebula::platform::is_stdout_tty())
+                              return run_session_command("/agents" + (args.empty() ? "" : " " + args), view);
+                          const auto chat = open_chat();
+                          const auto info = chat.empty() ? json::object() : tui::chat_info(chat, "session");
+                          const std::string current = info.value("agent", std::string{});
+                          const auto index = tui::runtime().get("/agents");
+                          std::vector<tui::LiveSelectRow> rows;
+                          std::vector<std::string> ids;
+                          std::vector<std::string> descs;
+                          {
+                              tui::LiveSelectRow def_row;
+                              def_row.title = "Default";
+                              if (current.empty() || current == "Default") {
+                                  def_row.status = "[Current]";
+                                  def_row.status_color = tui::c(tui::kWarn);
+                              }
+                              rows.push_back(std::move(def_row));
+                              ids.push_back("default");
+                              descs.push_back("General-purpose coding agent using your default model, tools, and security mode.");
+                          }
+                          for (const auto& entry : index.value("agents", json::array())) {
+                              const std::string name = entry.value("name", "");
+                              if (name.empty() || name == "default" || name == "Default")
+                                  continue;
+                              tui::LiveSelectRow row;
+                              row.title = name;
+                              if (name == current) {
+                                  row.status = "[Current]";
+                                  row.status_color = tui::c(tui::kWarn);
+                              }
+                              rows.push_back(std::move(row));
+                              ids.push_back(name);
+                              const std::string desc = entry.value("description", "");
+                              descs.push_back(desc.empty() ? "Custom agent defined in agents/" + name + ".md" : desc);
+                          }
+                          auto footer = [&](int idx) -> std::string {
+                              return idx >= 0 && static_cast<size_t>(idx) < descs.size() ? descs[static_cast<size_t>(idx)]
+                                                                                         : std::string{};
+                          };
+                          const int picked = tui::select_rows(scoped_title("Agents"), rows, false, {}, nullptr, {},
+                                                              "Enter select · Esc to exit", footer);
+                          if (picked < 0) {
+                              tui::print_status("Agent", "unchanged", "", tui::kGray);
+                              return CommandResult::Continue;
+                          }
+                          tui::print_status("Agent", rows[static_cast<size_t>(picked)].title);
+                          return run_session_command("/agent " + ids[static_cast<size_t>(picked)], view, false);
+                      }});
 
     register_command({"security", "Set security mode: /security default|sandbox|full", [](ChatView& view, const std::string& args) {
                           std::string chat = open_chat();
@@ -1554,124 +1571,119 @@ void register_builtin_commands() {
              return run_session_command("/cwd" + (args.empty() ? "" : " " + args), view);
          }});
 
-    register_command({"config", "Configure global defaults", [](ChatView& view, const std::string& args) {
-                          if (!args.empty()) {
-                              const auto result = run_session_command("/config " + args, view);
-                              tui::set_thinking_hidden(tui::chat_info(open_chat()).value("hide_thinking", false));
-                              return result;
-                          }
-                          const auto chat = open_chat();
-                          if (chat.empty())
-                              return CommandResult::Continue;
-                          const auto settings = wait_for_command(chat, "/config", true).at("data");
-                          const auto compact_value =
-                              std::max(100000LL, settings.value("auto_compact_tokens", 250000LL) / 10000 * 10000);
-                          const auto budget_value = std::clamp(settings.value("token_budget_tokens", 1000000LL), 50000LL, 5000000LL);
-                          std::vector<tui::SettingRow> original(9);
-                          original[0].label = "Auto-compact";
-                          original[0].enabled = settings.value("auto_compact", true);
-                          original[0].numeric = true;
-                          original[0].value = compact_value;
-                          original[0].minimum = 100000;
-                          original[0].step = 10000;
-                          original[1].label = "Hooks";
-                          original[1].enabled = settings.value("hooks", true);
-                          original[2].label = "Token budget";
-                          original[2].enabled = settings.value("token_budget_enabled", false);
-                          original[2].numeric = true;
-                          original[2].value = budget_value;
-                          original[2].minimum = 50000;
-                          original[2].maximum = 5000000;
-                          original[2].step = 50000;
-                          original[3].label = "Scroll chat on turn end";
-                          original[3].enabled = settings.value("scroll_chat_on_turn_end", false);
-                          original[4].label = "Full conversation screen";
-                          original[4].enabled = settings.value("conversation_screen", false);
-                          original[5].label = "Security";
-                          original[5].choices = {"default", "sandbox", "full"};
-                          const auto security = settings.value("security_mode", "default");
-                          original[5].value = security == "full" ? 2 : security == "sandbox" ? 1 : 0;
-                          original[6].label = "Hide thinking";
-                          original[6].enabled = settings.value("hide_thinking", false);
-                          original[7].label = "Subagents";
-                          original[7].enabled = settings.value("subagents", false);
-                          original[8].label = "Send messages";
-                          original[8].enabled = settings.value("send_message", false);
-                          auto config_footer = [](const std::vector<tui::SettingRow>& current, int idx) -> std::string {
-                              switch (idx) {
-                              case 0:
-                                  return current[0].enabled
-                                             ? "Auto-compact triggers at " + std::to_string(current[0].value / 1000) +
-                                                   "k tokens, summarizing older messages to keep context lean and responses fast."
-                                             : "Off. Enable to summarize older messages automatically when the conversation gets long.";
-                              case 1:
-                                  return current[1].enabled
-                                             ? "Active. Configured hooks (file watchers, webhooks, cron, Telegram) can trigger turns."
-                                             : "Paused. Configured hooks will not trigger turns until re-enabled.";
-                              case 2:
-                                  return current[2].enabled
-                                             ? "Caps total tokens spent per turn or job at " + std::to_string(current[2].value / 1000) +
-                                                   "k tokens."
-                                             : "Off. Enable to set a maximum token cap per turn or job.";
-                              case 3:
-                                  return current[3].enabled ? "Automatically jumps to the bottom of the transcript when a turn finishes."
-                                                            : "Keeps your current scroll position when a turn finishes.";
-                              case 4:
-                                  return current[4].enabled
-                                             ? "Uses a dedicated full-screen scrollable view instead of normal terminal scrollback."
-                                             : "Uses normal terminal scrollback for the conversation.";
-                              case 5:
-                                  return current[5].value == 0
-                                             ? "Default permission mode for this runtime. Asks before edits and commands."
-                                             : current[5].value == 1
-                                                   ? "Sandbox mode for this runtime. Asks before edits and restricts writes to the workspace."
-                                                   : "Full access skips approvals and allows writes outside the workspace.";
-                              case 6:
-                                  return current[6].enabled
-                                             ? "Hides reasoning tokens for models that stream them, keeping replies and tools visible."
-                                             : "Shows reasoning tokens for models that stream them.";
-                              case 7:
-                                  return current[7].enabled
-                                             ? "Lets the agent delegate independent tasks to parallel subagents."
-                                             : "Off. The agent handles all work in the main conversation without subagents.";
-                              case 8:
-                                  return current[8].enabled
-                                             ? "Lets the agent send messages to other sessions, which can reply the same way."
-                                             : "Off. Sessions cannot message each other.";
-                              default:
-                                  return {};
-                              }
-                          };
-                          const auto selected = tui::settings_select(scoped_title("Global config"), original, config_footer,
-                                                                     "Enter toggle · ←/→ adjust · Esc to exit");
-                          std::string command = "/config";
-                          if (selected[0].enabled != original[0].enabled)
-                              command += std::string(" auto-compact ") + (selected[0].enabled ? "on" : "off");
-                          if (selected[1].enabled != original[1].enabled)
-                              command += std::string(" hooks ") + (selected[1].enabled ? "on" : "off");
-                          if (selected[2].enabled != original[2].enabled)
-                              command += std::string(" token-budget ") + (selected[2].enabled ? "on" : "off");
-                          if (selected[3].enabled != original[3].enabled)
-                              command += std::string(" scroll-chat-on-turn-end ") + (selected[3].enabled ? "on" : "off");
-                          if (selected[4].enabled != original[4].enabled)
-                              command += std::string(" conversation-screen ") + (selected[4].enabled ? "on" : "off");
-                          if (selected[5].value != original[5].value)
-                              command += " security " + selected[5].choices.at(static_cast<size_t>(selected[5].value));
-                          if (selected[6].enabled != original[6].enabled)
-                              command += std::string(" hide-thinking ") + (selected[6].enabled ? "on" : "off");
-                          if (selected[7].enabled != original[7].enabled)
-                              command += std::string(" subagents ") + (selected[7].enabled ? "on" : "off");
-                          if (selected[8].enabled != original[8].enabled)
-                              command += std::string(" send-message ") + (selected[8].enabled ? "on" : "off");
-                          if (selected[0].value != original[0].value)
-                              command += " compact-tokens " + std::to_string(selected[0].value);
-                          if (selected[2].value != original[2].value)
-                              command += " budget-tokens " + std::to_string(selected[2].value);
-                          if (command != "/config")
-                              run_session_command(command, view);
-                          tui::set_thinking_hidden(tui::chat_info(chat).value("hide_thinking", false));
-                          return CommandResult::Continue;
-                      }});
+    register_command(
+        {"config", "Configure global defaults", [](ChatView& view, const std::string& args) {
+             if (!args.empty()) {
+                 const auto result = run_session_command("/config " + args, view);
+                 tui::set_thinking_hidden(tui::chat_info(open_chat()).value("hide_thinking", false));
+                 return result;
+             }
+             const auto chat = open_chat();
+             if (chat.empty())
+                 return CommandResult::Continue;
+             const auto settings = wait_for_command(chat, "/config", true).at("data");
+             const auto compact_value = std::max(100000LL, settings.value("auto_compact_tokens", 250000LL) / 10000 * 10000);
+             const auto budget_value = std::clamp(settings.value("token_budget_tokens", 1000000LL), 50000LL, 5000000LL);
+             std::vector<tui::SettingRow> original(9);
+             original[0].label = "Auto-compact";
+             original[0].enabled = settings.value("auto_compact", true);
+             original[0].numeric = true;
+             original[0].value = compact_value;
+             original[0].minimum = 100000;
+             original[0].step = 10000;
+             original[1].label = "Hooks";
+             original[1].enabled = settings.value("hooks", true);
+             original[2].label = "Token budget";
+             original[2].enabled = settings.value("token_budget_enabled", false);
+             original[2].numeric = true;
+             original[2].value = budget_value;
+             original[2].minimum = 50000;
+             original[2].maximum = 5000000;
+             original[2].step = 50000;
+             original[3].label = "Scroll chat on turn end";
+             original[3].enabled = settings.value("scroll_chat_on_turn_end", false);
+             original[4].label = "Full conversation screen";
+             original[4].enabled = settings.value("conversation_screen", false);
+             original[5].label = "Security";
+             original[5].choices = {"default", "sandbox", "full"};
+             const auto security = settings.value("security_mode", "default");
+             original[5].value = security == "full" ? 2 : security == "sandbox" ? 1 : 0;
+             original[6].label = "Hide thinking";
+             original[6].enabled = settings.value("hide_thinking", false);
+             original[7].label = "Subagents";
+             original[7].enabled = settings.value("subagents", false);
+             original[8].label = "Send messages";
+             original[8].enabled = settings.value("send_message", false);
+             auto config_footer = [](const std::vector<tui::SettingRow>& current, int idx) -> std::string {
+                 switch (idx) {
+                 case 0:
+                     return current[0].enabled
+                                ? "Auto-compact triggers at " + std::to_string(current[0].value / 1000) +
+                                      "k tokens, summarizing older messages to keep context lean and responses fast."
+                                : "Off. Enable to summarize older messages automatically when the conversation gets long.";
+                 case 1:
+                     return current[1].enabled
+                                ? "Active. Configured hooks (file watchers, webhooks, cron, Telegram) can trigger turns."
+                                : "Paused. Configured hooks will not trigger turns until re-enabled.";
+                 case 2:
+                     return current[2].enabled
+                                ? "Caps total tokens spent per turn or job at " + std::to_string(current[2].value / 1000) + "k tokens."
+                                : "Off. Enable to set a maximum token cap per turn or job.";
+                 case 3:
+                     return current[3].enabled ? "Automatically jumps to the bottom of the transcript when a turn finishes."
+                                               : "Keeps your current scroll position when a turn finishes.";
+                 case 4:
+                     return current[4].enabled ? "Uses a dedicated full-screen scrollable view instead of normal terminal scrollback."
+                                               : "Uses normal terminal scrollback for the conversation.";
+                 case 5:
+                     return current[5].value == 0 ? "Default permission mode for this runtime. Asks before edits and commands."
+                            : current[5].value == 1
+                                ? "Sandbox mode for this runtime. Asks before edits and restricts writes to the workspace."
+                                : "Full access skips approvals and allows writes outside the workspace.";
+                 case 6:
+                     return current[6].enabled
+                                ? "Hides reasoning tokens for models that stream them, keeping replies and tools visible."
+                                : "Shows reasoning tokens for models that stream them.";
+                 case 7:
+                     return current[7].enabled ? "Lets the agent delegate independent tasks to parallel subagents."
+                                               : "Off. The agent handles all work in the main conversation without subagents.";
+                 case 8:
+                     return current[8].enabled ? "Lets the agent send messages to other sessions, which can reply the same way."
+                                               : "Off. Sessions cannot message each other.";
+                 default:
+                     return {};
+                 }
+             };
+             const auto selected = tui::settings_select(scoped_title("Global config"), original, config_footer,
+                                                        "Enter toggle · ←/→ adjust · Esc to exit");
+             std::string command = "/config";
+             if (selected[0].enabled != original[0].enabled)
+                 command += std::string(" auto-compact ") + (selected[0].enabled ? "on" : "off");
+             if (selected[1].enabled != original[1].enabled)
+                 command += std::string(" hooks ") + (selected[1].enabled ? "on" : "off");
+             if (selected[2].enabled != original[2].enabled)
+                 command += std::string(" token-budget ") + (selected[2].enabled ? "on" : "off");
+             if (selected[3].enabled != original[3].enabled)
+                 command += std::string(" scroll-chat-on-turn-end ") + (selected[3].enabled ? "on" : "off");
+             if (selected[4].enabled != original[4].enabled)
+                 command += std::string(" conversation-screen ") + (selected[4].enabled ? "on" : "off");
+             if (selected[5].value != original[5].value)
+                 command += " security " + selected[5].choices.at(static_cast<size_t>(selected[5].value));
+             if (selected[6].enabled != original[6].enabled)
+                 command += std::string(" hide-thinking ") + (selected[6].enabled ? "on" : "off");
+             if (selected[7].enabled != original[7].enabled)
+                 command += std::string(" subagents ") + (selected[7].enabled ? "on" : "off");
+             if (selected[8].enabled != original[8].enabled)
+                 command += std::string(" send-message ") + (selected[8].enabled ? "on" : "off");
+             if (selected[0].value != original[0].value)
+                 command += " compact-tokens " + std::to_string(selected[0].value);
+             if (selected[2].value != original[2].value)
+                 command += " budget-tokens " + std::to_string(selected[2].value);
+             if (command != "/config")
+                 run_session_command(command, view);
+             tui::set_thinking_hidden(tui::chat_info(chat).value("hide_thinking", false));
+             return CommandResult::Continue;
+         }});
 
     register_command({"skills", "Select skills exposed in this session", [](ChatView&, const std::string&) {
                           std::string chat = open_chat();
@@ -1689,9 +1701,9 @@ void register_builtin_commands() {
                           std::vector<std::string> descs;
                           if (skills.contains("descriptions") && skills["descriptions"].is_array())
                               descs = skills["descriptions"].get<std::vector<std::string>>();
-                          const auto selected = tui::multi_select(scoped_title("Skills"), names,
-                                                                  checked_state(names, skills.at("selected")), descs,
-                                                                  "Enter toggle · Esc to exit");
+                          const auto selected =
+                              tui::multi_select(scoped_title("Skills"), names, checked_state(names, skills.at("selected")), descs,
+                                                "Enter toggle · Esc to exit");
                           const auto enabled = checked_names(names, selected);
                           tui::runtime().put(route({"chat", chat, "capabilities"}), {{"skills", enabled}});
                           tui::print_status("Skills", std::to_string(enabled.size()) + " enabled");
@@ -1718,9 +1730,9 @@ void register_builtin_commands() {
                           std::vector<std::string> descs;
                           if (mcps.contains("descriptions") && mcps["descriptions"].is_array())
                               descs = mcps["descriptions"].get<std::vector<std::string>>();
-                          const auto selected = tui::multi_select(scoped_title("MCP servers"), names,
-                                                                  checked_state(names, mcps.at("selected")), descs,
-                                                                  "Enter toggle · Esc to exit");
+                          const auto selected =
+                              tui::multi_select(scoped_title("MCP servers"), names, checked_state(names, mcps.at("selected")), descs,
+                                                "Enter toggle · Esc to exit");
                           const auto enabled = checked_names(names, selected);
                           tui::runtime().put(route({"chat", chat, "capabilities"}), {{"mcps", enabled}});
                           tui::print_status("MCPs", std::to_string(enabled.size()) + " enabled");
@@ -1920,8 +1932,8 @@ void register_builtin_commands() {
                      std::cout << "Antigravity is not signed in. Run /auth antigravity to try again.\n";
                  return CommandResult::Continue;
              }
-             auto auth_api_key = [&](const char* path, const std::string& existing_prefix, const char* help_line,
-                                     const char* prompt, const char* save_error, const char* saved_msg) {
+             auto auth_api_key = [&](const char* path, const std::string& existing_prefix, const char* help_line, const char* prompt,
+                                     const char* save_error, const char* saved_msg) {
                  const auto source = key_source(path);
                  if (!source.empty() && keep_existing(existing_prefix + " (" + source + ")."))
                      return CommandResult::Continue;
@@ -1938,8 +1950,8 @@ void register_builtin_commands() {
                  return CommandResult::Continue;
              };
              if (args == "opencode")
-                 return auth_api_key("/auth/opencode", "An OpenCode Go key is already configured", nullptr, "OpenCode API key: ",
-                                     "Could not save the OpenCode API key.",
+                 return auth_api_key("/auth/opencode", "An OpenCode Go key is already configured", nullptr,
+                                     "OpenCode API key: ", "Could not save the OpenCode API key.",
                                      "OpenCode API key saved. Use /models to choose an OpenCode model.");
              if (args == "firecrawl")
                  return auth_api_key("/auth/firecrawl", "A Firecrawl key is already configured",
@@ -1948,8 +1960,8 @@ void register_builtin_commands() {
                                      "Firecrawl API key saved. Web search and fetch will use it.");
              if (args == "openrouter")
                  return auth_api_key("/auth/openrouter", "An OpenRouter key is already configured",
-                                     "Create an API key at https://openrouter.ai/settings/keys.", "OpenRouter API key: ",
-                                     "Could not save the OpenRouter API key.",
+                                     "Create an API key at https://openrouter.ai/settings/keys.",
+                                     "OpenRouter API key: ", "Could not save the OpenRouter API key.",
                                      "OpenRouter API key saved. Use /models to choose an OpenRouter model.");
              if (args == "ollama") {
                  // Ollama has no sign-in: report whether the server answers.
@@ -2177,13 +2189,14 @@ void register_builtin_commands() {
                               };
                               const int def_idx = find_idx(inherited);
                               const int cur_idx = current.empty() ? def_idx : find_idx(current);
-                              const auto result = tui::effort_slider_select(scoped_title("Effort"), labels, descriptions, cur_idx, def_idx);
+                              const auto result =
+                                  tui::effort_slider_select(scoped_title("Effort"), labels, descriptions, cur_idx, def_idx);
                               if (result.index < 0 || result.index >= static_cast<int>(values.size())) {
                                   tui::print_status("Effort", "unchanged", "", tui::kGray);
                                   return CommandResult::Continue;
                               }
-                              const std::string picked_val = values[static_cast<size_t>(result.index)];
-                              const std::string picked_label = labels[static_cast<size_t>(result.index)];
+                              const std::string& picked_val = values[static_cast<size_t>(result.index)];
+                              const std::string& picked_label = labels[static_cast<size_t>(result.index)];
                               if (result.set_default) {
                                   try {
                                       tui::runtime().patch("/configuration/defaults", {{"reasoning_effort", picked_val}});

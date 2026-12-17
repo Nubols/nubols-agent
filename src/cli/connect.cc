@@ -1,4 +1,6 @@
 #include "cli/connect.hpp"
+#include "cli/shared_runtime.hpp"
+#include "tui/chat.hpp"
 #include "cli/private_runtime.hpp"
 #include "client/connections.hpp"
 #include "client/https.hpp"
@@ -230,19 +232,37 @@ int manage_connections(int argc, char** argv) {
 namespace {
 struct Terminal {
     std::unique_ptr<PrivateRuntime> local;
+    // The shared local runtime, held while this terminal uses it.
+    std::unique_ptr<SharedRuntimeLease> shared;
     std::map<std::string, std::unique_ptr<Tunnel>> tunnels;
     CliOptions cli_defaults;
     tui::Options start;
     void open_local(const CliOptions& cli) {
         cli_defaults = cli;
-        local = std::make_unique<PrivateRuntime>(cli);
-        auto ready = local->wait_until_ready();
-        if (!ready)
-            throw std::runtime_error("Cannot start local runtime");
-        std::error_code ec;
-        std::filesystem::current_path(ready->workspace, ec);
-        tui::active = "local";
-        tui::connect_runtime(ready->endpoint);
+        std::string warning;
+        if (share_local_runtime()) {
+            // Other terminals and the desktop app may already use it.
+            auto endpoint = ensure_shared_runtime(cli);
+            shared = std::make_unique<SharedRuntimeLease>(endpoint);
+            std::error_code ec;
+            auto folder = cli.workspace_root.empty() ? std::filesystem::current_path(ec)
+                                                     : std::filesystem::absolute(cli.workspace_root, ec);
+            if (!cli.workspace_root.empty())
+                std::filesystem::current_path(folder, ec);
+            tui::set_local_folder(folder.lexically_normal().string());
+            tui::active = "local";
+            tui::connect_runtime(std::move(endpoint));
+        } else {
+            local = std::make_unique<PrivateRuntime>(cli);
+            auto ready = local->wait_until_ready();
+            if (!ready)
+                throw std::runtime_error("Cannot start local runtime");
+            std::error_code ec;
+            std::filesystem::current_path(ready->workspace, ec);
+            tui::active = "local";
+            tui::connect_runtime(ready->endpoint);
+            warning = ready->warning;
+        }
         // Restore saved Cloud connection silently if previously connected.
         if (auto cloud_ep = try_saved_cloud(true)) {
             tui::active = "cloud";
@@ -250,7 +270,7 @@ struct Terminal {
             tui::runtime_connections.at("cloud").address = "cloud";
             tui::active = "local";
         }
-        start = {cli.agent_name, cli.security_mode, cli.continue_chat, ready->warning};
+        start = {cli.agent_name, cli.security_mode, cli.continue_chat, warning};
     }
     int open_remote_target(const std::string& target, const std::string& workspace = {}, const std::string& name = {},
                            bool continue_chat = false, bool background = false) {
@@ -284,7 +304,7 @@ struct Terminal {
         for (;;) {
             std::vector<tui::LiveSelectRow> rows;
             std::vector<std::string> actions;
-            auto add = [&](std::string action, std::string title, std::string desc) {
+            auto add = [&](std::string action, std::string title, const std::string& desc) {
                 tui::LiveSelectRow row;
                 row.title = std::move(title);
                 row.suffix = std::string(26 > row.title.size() ? 26 - row.title.size() : 2, ' ') + desc;
@@ -446,8 +466,10 @@ int Terminal::run() {
             set_cloud_auto_connect(false);
         tui::runtime_connections.erase(id);
         tunnels.erase(id);
-        if (id == "local")
+        if (id == "local") {
             local.reset();
+            shared.reset();
+        }
     };
     tui::on_reconnect_cloud = [&]() -> bool {
         auto cached = try_saved_cloud(false);
@@ -461,10 +483,34 @@ int Terminal::run() {
         tui::active = prev;
         return true;
     };
+    // A Cloud sign-in that could not connect is not retried until it changes.
+    std::string unreachable_cloud;
+    tui::on_follow_saved = [&] {
+        const auto saved = load_cloud_session();
+        const bool wanted = saved && saved->auto_connect;
+        const bool connected = tui::runtime_connections.count("cloud") > 0;
+        if (wanted && !connected && saved->token != unreachable_cloud) {
+            auto endpoint = try_saved_cloud(true);
+            if (!endpoint) {
+                unreachable_cloud = saved->token;
+                return;
+            }
+            const std::string previous = tui::active;
+            tui::active = "cloud";
+            tui::connect_runtime(std::move(*endpoint));
+            tui::runtime_connections.at("cloud").address = "cloud";
+            tui::active = previous;
+        } else if (!wanted && connected && tui::active != "cloud") {
+            // Disconnected elsewhere. The runtime in use stays until the user leaves it.
+            tui::runtime_connections.erase("cloud");
+            tunnels.erase("cloud");
+        }
+    };
     struct ClearHooks {
         ~ClearHooks() {
             tui::on_disconnect_runtime = nullptr;
             tui::on_reconnect_cloud = nullptr;
+            tui::on_follow_saved = nullptr;
         }
     } clear_hooks;
     for (;;) {
@@ -497,8 +543,10 @@ int Terminal::run() {
                     set_cloud_auto_connect(false);
                 tui::runtime_connections.erase(drop);
                 tunnels.erase(drop);
-                if (drop == "local")
+                if (drop == "local") {
                     local.reset();
+                    shared.reset();
+                }
             }
         } catch (const std::exception& e) {
             std::cerr << "nubols: " << e.what() << "\n";
@@ -534,8 +582,8 @@ int client_terminal(const CliOptions& cli) {
         tui::active = "cloud";
         tui::connect_runtime(std::move(*cloud_ep));
         tui::runtime_connections.at("cloud").address = "cloud";
-        terminal.start = {cli.agent_name, cli.security_mode, cli.continue_chat, "", "cloud", true, !cli.workspace_root.empty(),
-                          cli.workspace_root};
+        terminal.start = {cli.agent_name, cli.security_mode,           cli.continue_chat, "", "cloud",
+                          true,           !cli.workspace_root.empty(), cli.workspace_root};
         return terminal.run();
     }
     if (!terminal.choose_initial_runtime(cli))
