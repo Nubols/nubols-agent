@@ -14,6 +14,8 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <mutex>
+#include <set>
 #include <sstream>
 #include <utility>
 
@@ -495,7 +497,48 @@ void render_event_message(const std::string& hook, const std::string& source, co
     render_event_input(input);
 }
 
+static bool is_session_message(const json& message) {
+    return message.value("event", "") == "message" || message.value("source", "").rfind("message:", 0) == 0;
+}
+
+// A message from another session: who sent it and what it says, without the
+// routing lines written for the agent.
+static void render_session_message(const json& message, bool blank_row) {
+    const std::string content = message.value("content", "");
+    std::string title = message.value("sender_title", "");
+    std::string body = message.value("display_content", "");
+    const std::string lead = "Message from session \"";
+    const auto first_line = content.find('\n');
+    if (title.empty() && content.rfind(lead, 0) == 0 && first_line != std::string::npos && first_line > lead.size())
+        title = content.substr(lead.size(), first_line - lead.size() - 1);
+    if (body.empty()) {
+        body = first_line == std::string::npos ? content : content.substr(first_line + 1);
+        const auto footer = body.rfind("\n\nSent by session \"");
+        if (footer != std::string::npos)
+            body.erase(footer);
+    }
+    render_event_message("", "", "Message from " + (title.empty() ? std::string("another session") : title) + "\n" + body, blank_row);
+}
+
+bool first_live_notice(const json& message) {
+    // A message to the open chat reaches the TUI twice: as the queued event
+    // that starts its turn, then as the notice that turn takes.
+    static std::mutex mutex;
+    static std::set<std::string> shown;
+    const std::string source = message.value("source", "");
+    const bool notice = source.rfind("terminal:", 0) == 0 || source.rfind("message:", 0) == 0 ||
+                        (source.rfind("subagent:", 0) == 0 && source.find('#') != std::string::npos);
+    if (!notice)
+        return true;
+    std::lock_guard<std::mutex> lock(mutex);
+    return shown.insert(source).second;
+}
+
 void render_notice_message(const json& message, bool blank_row) {
+    if (is_session_message(message)) {
+        render_session_message(message, blank_row);
+        return;
+    }
     // A finished terminal or subagent is a hook like any other: its headline
     // in the header, then what Nubols told the agent.
     render_event_message("", "", message.value("content", ""), blank_row);
@@ -503,7 +546,7 @@ void render_notice_message(const json& message, bool blank_row) {
 
 void render_event(const json& message, bool blank_row) {
     const std::string kind = message.value("event", "");
-    if (kind == "terminal" || kind == "subagent")
+    if (kind == "terminal" || kind == "subagent" || is_session_message(message))
         render_notice_message(message, blank_row);
     else
         render_event_message(message.value("hook", ""), message.value("source", ""), message.value("content", ""), blank_row);
@@ -664,7 +707,8 @@ void render_recent_messages(const json& messages, std::size_t count, bool full_u
                 std::cout << c(kGray) << "[Stopped - partial response saved]" << c(kReset) << "\n";
         } else if (role == "thinking") {
             render_thinking_message(msg.value("content", ""));
-        } else if (role == "event" && (msg.value("event", "") == "terminal" || msg.value("event", "") == "subagent")) {
+        } else if (role == "event" &&
+                   (msg.value("event", "") == "terminal" || msg.value("event", "") == "subagent" || is_session_message(msg))) {
             render_notice_message(msg);
         } else if (role == "event" && msg.value("event", "") == "run_error") {
             std::cout << c(kRed) << "[error] " << msg.value("content", "") << c(kReset) << "\n";
