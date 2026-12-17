@@ -660,6 +660,21 @@ void render_tool_result_body(const std::string& name, const json& args, const js
         std::cout << c(kGray) << "  Exit " << result["exit_code"] << c(kReset) << "\n";
         return;
     }
+    if (!error && name == "send_message" && result.is_object()) {
+        // Who it went to, by title, and what it said on one line.
+        const std::string fallback = args.is_object() ? args.value("session", "") : "";
+        const std::string title = result.value("title", fallback);
+        std::string message = args.is_object() ? args.value("message", "") : "";
+        for (char& ch : message)
+            if (ch == '\n' || ch == '\r' || ch == '\t')
+                ch = ' ';
+        const std::size_t width = static_cast<std::size_t>(nebula::platform::terminal_size().cols);
+        const auto budget = width > 14 ? width - 14 : 1;
+        std::cout << c(kGray) << "  title: " << clip_cells(title, budget) << c(kReset) << "\n";
+        if (!message.empty())
+            std::cout << c(kGray) << "  message: " << clip_cells(message, budget) << c(kReset) << "\n";
+        return;
+    }
     ToolPreview preview = format_tool_result(result);
     for (const auto& line : preview.lines)
         std::cout << c(kGray) << "  " << line << c(kReset) << "\n";
