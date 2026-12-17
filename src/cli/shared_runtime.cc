@@ -13,7 +13,6 @@
 #include <stdexcept>
 #include <thread>
 
-
 namespace fs = std::filesystem;
 using nebula::client::Endpoint;
 using nebula::client::RuntimeClient;

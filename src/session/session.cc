@@ -1125,8 +1125,8 @@ void ensure_session_location(const std::string& name, const std::string& folder)
     if (saved.contains("project_root") && fs::path(saved.value("cwd", "")).is_absolute())
         return;
     std::error_code ec;
-    const bool own = !folder.empty() && fs::path(folder).is_absolute() && fs::is_directory(folder, ec) &&
-                     !session_location(name).known;
+    const bool own =
+        !folder.empty() && fs::path(folder).is_absolute() && fs::is_directory(folder, ec) && !session_location(name).known;
     const std::string cwd = own ? fs::path(folder).lexically_normal().string() : load_session_cwd(name);
     update_session_doc(name, [&](json& doc) {
         // A new record starts with this runtime's folder, which `folder` replaces.

@@ -922,8 +922,8 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         // A frontend in another folder of a shared runtime names its own.
         const auto from = req.get_param_value("cwd");
         std::error_code from_error;
-        const bool own_folder = !from.empty() && std::filesystem::path(from).is_absolute() &&
-                                std::filesystem::is_directory(from, from_error);
+        const bool own_folder =
+            !from.empty() && std::filesystem::path(from).is_absolute() && std::filesystem::is_directory(from, from_error);
         const auto project = discover_project_root(own_folder ? from : nebula_workspace_root());
         const ChatSelection options{req.get_param_value("current"), scope == "project" ? project : std::string{}, saved == "true",
                                     order == "recent"};

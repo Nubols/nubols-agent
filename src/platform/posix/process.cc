@@ -1,11 +1,11 @@
 #include "platform/process.hpp"
 
+#include <arpa/inet.h>
 #include <csignal>
 #include <cstdlib>
-#include <poll.h>
-#include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>

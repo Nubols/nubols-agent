@@ -1,7 +1,6 @@
 #include "cli/connect.hpp"
-#include "cli/shared_runtime.hpp"
-#include "tui/chat.hpp"
 #include "cli/private_runtime.hpp"
+#include "cli/shared_runtime.hpp"
 #include "client/connections.hpp"
 #include "client/https.hpp"
 #include "linenoise.h"
@@ -9,6 +8,7 @@
 #include "platform/terminal.hpp"
 #include "runtime/runtime_info.hpp"
 #include "tui/app.hpp"
+#include "tui/chat.hpp"
 #include "tui/colors.hpp"
 #include "tui/runtime.hpp"
 #include "tui/selector.hpp"
@@ -245,8 +245,8 @@ struct Terminal {
             auto endpoint = ensure_shared_runtime(cli);
             shared = std::make_unique<SharedRuntimeLease>(endpoint);
             std::error_code ec;
-            auto folder = cli.workspace_root.empty() ? std::filesystem::current_path(ec)
-                                                     : std::filesystem::absolute(cli.workspace_root, ec);
+            auto folder =
+                cli.workspace_root.empty() ? std::filesystem::current_path(ec) : std::filesystem::absolute(cli.workspace_root, ec);
             if (!cli.workspace_root.empty())
                 std::filesystem::current_path(folder, ec);
             tui::set_local_folder(folder.lexically_normal().string());

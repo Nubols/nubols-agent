@@ -1,6 +1,6 @@
 #include "tui/live_runs.hpp"
-#include "tui/chat.hpp"
 #include "tui/background_view.hpp"
+#include "tui/chat.hpp"
 #include "tui/runtime.hpp"
 
 #include <atomic>

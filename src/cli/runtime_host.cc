@@ -6,13 +6,13 @@
 #include "config/mcp.hpp"
 #include "config/skills.hpp"
 #include "hooks/hooks_runner.hpp"
-#include "http/frontend_events.hpp"
 #include "http/connections_routes.hpp"
-#include "http/response.hpp"
+#include "http/frontend_events.hpp"
 #include "http/frontend_view.hpp"
 #include "http/hook_sources.hpp"
 #include "http/http_server.hpp"
 #include "http/private_listener.hpp"
+#include "http/response.hpp"
 #include "http/security.hpp"
 #include "platform/fs.hpp"
 #include "platform/process.hpp"
@@ -34,8 +34,8 @@
 #include "util/debug_log.hpp"
 
 #include <algorithm>
-#include <cerrno>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
