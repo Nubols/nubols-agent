@@ -1218,6 +1218,8 @@ private:
                     const std::string lower_title = ascii_lower(title);
                     if (lower_title.rfind("mcp tool ", 0) == 0 && title.size() > 9) {
                         tool_name = title.substr(9);
+                        if (args.contains("Arguments") && args["Arguments"].is_object())
+                            args = args["Arguments"];
                     } else if (tool_kind == "read") {
                         tool_name = "read_file";
                         if (!args.contains("path")) {
@@ -1296,10 +1298,17 @@ private:
                             output = update["rawOutput"].get<std::string>();
                         }
                         if (!output.empty()) {
-                            if (tool_name == "read_file")
+                            if (tool_name == "read_file") {
                                 result["content"] = output;
-                            else
-                                result["output"] = output;
+                            } else {
+                                const json parsed = json::parse(output, nullptr, false);
+                                if (parsed.is_object()) {
+                                    for (const auto& [k, v] : parsed.items())
+                                        result[k] = v;
+                                } else {
+                                    result["output"] = output;
+                                }
+                            }
                         }
                         return Event::external_tool_result(tool_name, args, result, call_id);
                     }
