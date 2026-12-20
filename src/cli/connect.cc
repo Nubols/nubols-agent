@@ -563,8 +563,10 @@ int Terminal::run() {
             start.initial_cwd = std::move(new_cwd);
         if (force_new)
             current.chat.clear();
-        if (!tui::selected_chat.empty())
+        if (!tui::selected_chat.empty()) {
             current.chat = std::exchange(tui::selected_chat, {});
+            start.show_resume_context = true;
+        }
     }
 }
 } // namespace

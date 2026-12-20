@@ -15,6 +15,7 @@ struct Options {
     bool show_banner = true;
     bool force_new_chat = false;
     std::string initial_cwd = {};
+    bool show_resume_context = false;
 };
 
 // A selection from /connect, consumed after the event feed closes.

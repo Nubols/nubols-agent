@@ -585,8 +585,12 @@ static int utf8CharWidth(uint32_t cp) {
                          (cp >= 0x25AA && cp <= 0x25AB) ||                 /* Small squares */
                          (cp >= 0x25B6 && cp <= 0x25C0) ||                 /* Play/reverse buttons */
                          (cp >= 0x25FB && cp <= 0x25FE) ||                 /* Squares */
-                         (cp >= 0x2600 && cp <= 0x26FF) ||                 /* Misc Symbols (sun, cloud, etc) */
-                         (cp >= 0x2700 && cp <= 0x27BF) ||                 /* Dingbats (❤, ✂, etc) */
+                         (cp >= 0x2600 && cp <= 0x26FF) ||                 /* Misc Symbols (sun, cloud, circles) */
+                         cp == 0x2705 || cp == 0x270A || cp == 0x270B ||   /* Dingbat emoji (✅ ✊ ✋) */
+                         cp == 0x2728 || cp == 0x274C || cp == 0x274E ||   /* ✨ ❌ ❎ */
+                         (cp >= 0x2753 && cp <= 0x2755) || cp == 0x2757 || /* ❓ ❔ ❕ ❗ */
+                         (cp >= 0x2795 && cp <= 0x2797) ||                 /* ➕ ➖ ➗ */
+                         cp == 0x27B0 || cp == 0x27BF ||                   /* ➰ ➿ */
                          (cp >= 0x2934 && cp <= 0x2935) ||                 /* Arrows */
                          (cp >= 0x2B05 && cp <= 0x2B07) ||                 /* Arrows */
                          (cp >= 0x2B1B && cp <= 0x2B1C) ||                 /* Squares */
@@ -598,9 +602,13 @@ static int utf8CharWidth(uint32_t cp) {
                          (cp >= 0xFE30 && cp <= 0xFE6F) ||                 /* CJK Compatibility Forms */
                          (cp >= 0xFF00 && cp <= 0xFF60) ||                 /* Fullwidth Forms */
                          (cp >= 0xFFE0 && cp <= 0xFFE6) ||                 /* Fullwidth Signs */
+                         cp == 0x1F004 || cp == 0x1F0CF ||                 /* Mahjong, Playing Card */
+                         cp == 0x1F18E || (cp >= 0x1F191 && cp <= 0x1F19A) || /* Enclosed Alphanumerics */
                          (cp >= 0x1F1E6 && cp <= 0x1F1FF) ||               /* Regional Indicators (flags) */
+                         (cp >= 0x1F201 && cp <= 0x1F251) ||               /* Enclosed Ideographic Supplement */
                          (cp >= 0x1F300 && cp <= 0x1F64F) ||               /* Misc Symbols and Emoticons */
                          (cp >= 0x1F680 && cp <= 0x1F6FF) ||               /* Transport and Map Symbols */
+                         (cp >= 0x1F7E0 && cp <= 0x1F7EB) || cp == 0x1F7F0 || /* Colored circles/squares (🟡 🟢) */
                          (cp >= 0x1F900 && cp <= 0x1F9FF) ||               /* Supplemental Symbols */
                          (cp >= 0x1FA00 && cp <= 0x1FAFF) ||               /* Chess, Extended-A */
                          (cp >= 0x20000 && cp <= 0x2FFFF)))                /* CJK Extension B and beyond */

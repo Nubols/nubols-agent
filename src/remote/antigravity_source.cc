@@ -1,6 +1,7 @@
 #include "remote/antigravity_source.hpp"
 
 #include "config/mcp.hpp"
+#include "httplib.h"
 #include "platform/fs.hpp"
 #include "platform/process.hpp"
 #include "platform/subprocess.hpp"
@@ -22,6 +23,8 @@
 #include <filesystem>
 #include <map>
 #include <mutex>
+#include <random>
+#include <set>
 #include <sstream>
 #include <thread>
 
@@ -468,8 +471,224 @@ CachedStatus probe_status() {
             std::chrono::steady_clock::now() + 5min};
 }
 
+std::mutex g_tool_runner_mutex;
+AntigravityToolRunner g_tool_runner;
+
+bool is_antigravity_native_tool(const std::string& name) {
+    static const std::set<std::string> kNative = {
+        "bash", "read_file", "edit_file", "search_files", "list_files", "web_fetch", "web_search",
+    };
+    return kNative.count(name) > 0;
+}
+
+// Collect active Nubols-specific tools (such as list_sessions, send_message,
+// subagent/terminal/skill/agent tools) that agy acp does not provide natively.
+// External MCP tools (containing "__") are already forwarded in mcpServers.
+json extract_nubols_mcp_tools(const json& request) {
+    json out = json::array();
+    if (!request.contains("tools") || !request["tools"].is_array())
+        return out;
+    for (const auto& tool : request["tools"]) {
+        if (!tool.is_object())
+            continue;
+        const std::string name = tool.value("name", "");
+        if (name.empty() || is_antigravity_native_tool(name) || name.find("__") != std::string::npos)
+            continue;
+        json schema = tool.contains("input_schema") && tool["input_schema"].is_object()
+                          ? tool["input_schema"]
+                          : (tool.contains("parameters") && tool["parameters"].is_object() ? tool["parameters"]
+                                                                                           : json{{"type", "object"}});
+        out.push_back({{"name", name}, {"description", tool.value("description", "")}, {"inputSchema", std::move(schema)}});
+    }
+    return out;
+}
+
+std::string random_hex_token() {
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::random_device rd;
+    std::string token;
+    token.reserve(32);
+    for (int i = 0; i < 8; ++i) {
+        const uint32_t v = rd();
+        for (int shift = 28; shift >= 0; shift -= 8) {
+            token.push_back(kHex[(v >> (shift + 4)) & 0xf]);
+            token.push_back(kHex[(v >> shift) & 0xf]);
+        }
+    }
+    return token.substr(0, 32);
+}
+
+// Lightweight loopback HTTP MCP server exposing Nubols' active tools to agy acp.
+class NubolsMcpBridge {
+public:
+    ~NubolsMcpBridge() {
+        stop();
+    }
+
+    bool start() {
+        if (running_)
+            return true;
+        token_ = random_hex_token();
+        server_.Post("/mcp", [this](const httplib::Request& req, httplib::Response& res) {
+            handle_post(req, res);
+        });
+        server_.Get("/mcp", [](const httplib::Request&, httplib::Response& res) {
+            res.status = 405;
+        });
+        server_.Delete("/mcp", [](const httplib::Request&, httplib::Response& res) {
+            res.status = 200;
+        });
+        port_ = server_.bind_to_any_port("127.0.0.1");
+        if (port_ <= 0)
+            return false;
+        running_ = true;
+        thread_ = std::thread([this] {
+            server_.listen_after_bind();
+        });
+        return true;
+    }
+
+    void stop() {
+        if (!running_)
+            return;
+        running_ = false;
+        server_.stop();
+        if (thread_.joinable())
+            thread_.join();
+        port_ = 0;
+    }
+
+    void update_turn(json tools, std::optional<RunContext> ctx) {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        tools_ = std::move(tools);
+        allowed_names_.clear();
+        for (const auto& t : tools_)
+            if (t.is_object() && t.contains("name") && t["name"].is_string())
+                allowed_names_.insert(t["name"].get<std::string>());
+        run_context_ = std::move(ctx);
+    }
+
+    json acp_server_entry() const {
+        return {
+            {"type", "http"},
+            {"name", "nubols"},
+            {"url", "http://127.0.0.1:" + std::to_string(port_) + "/mcp"},
+            {"headers", json::array({{{"name", "Authorization"}, {"value", "Bearer " + token_}}})},
+        };
+    }
+
+private:
+    void handle_post(const httplib::Request& req, httplib::Response& res) {
+        if (req.get_header_value("Authorization") != "Bearer " + token_) {
+            res.status = 401;
+            res.set_content(R"({"error":"unauthorized"})", "application/json");
+            return;
+        }
+        const json body = json::parse(req.body, nullptr, false);
+        if (!body.is_object()) {
+            res.status = 400;
+            res.set_content(R"({"jsonrpc":"2.0","error":{"code":-32700,"message":"Invalid JSON"},"id":null})",
+                            "application/json");
+            return;
+        }
+        if (!body.contains("id")) {
+            res.status = 202;
+            return;
+        }
+        const json& id = body["id"];
+        const std::string method = body.value("method", "");
+        if (method == "initialize") {
+            const auto params = body.value("params", json::object());
+            const std::string proto = params.value("protocolVersion", "2025-03-26");
+            res.set_content(json{{"jsonrpc", "2.0"},
+                                 {"id", id},
+                                 {"result",
+                                  {{"protocolVersion", proto},
+                                   {"capabilities", {{"tools", json::object()}}},
+                                   {"serverInfo", {{"name", "nubols"}, {"version", nebula::runtime::kVersion}}}}}}
+                                .dump(),
+                            "application/json");
+            return;
+        }
+        if (method == "ping") {
+            res.set_content(json{{"jsonrpc", "2.0"}, {"id", id}, {"result", json::object()}}.dump(), "application/json");
+            return;
+        }
+        if (method == "tools/list") {
+            json tools_copy;
+            {
+                std::lock_guard<std::mutex> lock(state_mutex_);
+                tools_copy = tools_;
+            }
+            res.set_content(json{{"jsonrpc", "2.0"}, {"id", id}, {"result", {{"tools", std::move(tools_copy)}}}}.dump(),
+                            "application/json");
+            return;
+        }
+        if (method == "tools/call") {
+            const auto params = body.value("params", json::object());
+            const std::string name = params.value("name", "");
+            const json args = params.contains("arguments") && params["arguments"].is_object() ? params["arguments"] : json::object();
+            bool allowed = false;
+            std::optional<RunContext> ctx;
+            {
+                std::lock_guard<std::mutex> lock(state_mutex_);
+                allowed = allowed_names_.count(name) > 0;
+                ctx = run_context_;
+            }
+            if (!allowed) {
+                res.set_content(json{{"jsonrpc", "2.0"},
+                                     {"id", id},
+                                     {"result",
+                                      {{"content", json::array({{{"type", "text"}, {"text", "Tool not active: " + name}}})},
+                                       {"isError", true}}}}
+                                    .dump(),
+                                "application/json");
+                return;
+            }
+            AntigravityToolRunner runner;
+            {
+                std::lock_guard<std::mutex> lock(g_tool_runner_mutex);
+                runner = g_tool_runner;
+            }
+            json result;
+            if (!runner) {
+                result = {{"error", "Tool runner unavailable"}};
+            } else if (ctx) {
+                RunContextScope scope(*ctx);
+                result = runner(name, args);
+            } else {
+                result = runner(name, args);
+            }
+            const bool is_error = result.is_object() && result.contains("error") && result["error"].is_string() &&
+                                  !result["error"].get<std::string>().empty();
+            res.set_content(json{{"jsonrpc", "2.0"},
+                                 {"id", id},
+                                 {"result",
+                                  {{"content", json::array({{{"type", "text"}, {"text", result.dump()}}})},
+                                   {"isError", is_error}}}}
+                                .dump(),
+                            "application/json");
+            return;
+        }
+        res.set_content(
+            json{{"jsonrpc", "2.0"}, {"id", id}, {"error", {{"code", -32601}, {"message", "Method not found"}}}}.dump(),
+            "application/json");
+    }
+
+    httplib::Server server_;
+    std::thread thread_;
+    std::string token_;
+    int port_ = 0;
+    bool running_ = false;
+    std::mutex state_mutex_;
+    json tools_ = json::array();
+    std::set<std::string> allowed_names_;
+    std::optional<RunContext> run_context_;
+};
+
 struct WarmSession {
     std::unique_ptr<AcpProcess> proc;
+    std::unique_ptr<NubolsMcpBridge> mcp_bridge;
     std::string executable;
     SecurityMode security_mode = SecurityMode::Default;
     bool supports_system_prompt_append = false;
@@ -675,11 +894,23 @@ private:
             if (!ctx)
                 security_mode_ = session->security_mode;
         }
-        const json mcp_servers = build_acp_mcp_servers(cwd, session);
-        const std::string mcp_fingerprint = mcp_servers.dump();
+        json mcp_servers = build_acp_mcp_servers(cwd, session);
+        const json nubols_tools = extract_nubols_mcp_tools(request_);
+        const std::string mcp_fingerprint = mcp_servers.dump() + "\n" + nubols_tools.dump();
 
         warm_ = get_warm_session(chat_key_);
         lock_ = std::unique_lock<std::mutex>(warm_->turn_mutex);
+        if (!nubols_tools.empty()) {
+            if (!warm_->mcp_bridge)
+                warm_->mcp_bridge = std::make_unique<NubolsMcpBridge>();
+            if (warm_->mcp_bridge->start()) {
+                std::optional<RunContext> captured_ctx;
+                if (ctx)
+                    captured_ctx = *ctx;
+                warm_->mcp_bridge->update_turn(nubols_tools, std::move(captured_ctx));
+                mcp_servers.push_back(warm_->mcp_bridge->acp_server_entry());
+            }
+        }
         const bool need_process =
             !warm_->proc || warm_->proc->ended() || warm_->executable != exe || warm_->security_mode != security_mode_;
         if (need_process) {
@@ -1089,6 +1320,11 @@ std::vector<RuntimeModelInfo> antigravity_models(const nlohmann::json& status) {
         return {};
     const std::lock_guard lock(status_mutex);
     return cached_status.models;
+}
+
+void set_antigravity_tool_runner(AntigravityToolRunner runner) {
+    std::lock_guard<std::mutex> lock(g_tool_runner_mutex);
+    g_tool_runner = std::move(runner);
 }
 
 std::unique_ptr<EventSource> make_antigravity_source(const nlohmann::json& request, const std::string& model,

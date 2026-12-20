@@ -425,7 +425,7 @@ static void open_first_chat(AppState& app, const tui::Options& options) {
     } else {
         tui::set_thinking_hidden(info.at("hide_thinking"));
     }
-    if (options.show_banner && (options.continue_chat || !continued.empty()))
+    if ((options.show_banner || options.show_resume_context) && (options.continue_chat || !continued.empty()))
         print_resume_context(app.view);
     if (!options.warning.empty())
         std::cerr << "nubols: warning: " << options.warning << "\n";

@@ -468,8 +468,10 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
     bool steer_closed_line = false;
     auto request_ended = [&](const std::string& text) {
         publish([&, text] {
-            thinking = false;
-            thinking_label = "Thinking";
+            if (preparing_tool.empty()) {
+                thinking = false;
+                thinking_label = "Thinking";
+            }
             renderer.finish(false, steer_closed_line ? "\n" : text);
             steer_closed_line = false;
         });
@@ -490,9 +492,10 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
     auto tool_preparing = [&](const std::string& name) {
         publish([&, name] {
             preparing_tool = tool_display_label(name);
+            if (!thinking)
+                thinking_since = std::chrono::steady_clock::now();
             thinking = true;
             thinking_label = "Thinking";
-            thinking_since = std::chrono::steady_clock::now();
         });
     };
     auto thinking_received = [&](const std::string& text) {
@@ -500,6 +503,7 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
     };
     auto failed = [&](const std::string& text) {
         publish([&, text] {
+            preparing_tool.clear();
             thinking = false;
             renderer.error(text);
         });
@@ -519,6 +523,7 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
     auto tool_called = [&](const ToolCall& call) {
         publish([&, call] {
             dirty = true;
+            preparing_tool.clear();
             pending_tool = call;
             tool_approval.clear();
             thinking = false;
@@ -1025,7 +1030,12 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
         tool_seconds = running_seconds;
         tool_waiting = approval.has_value();
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - thinking_since).count();
-        const int frame = !approval && (thinking || pending_tool) && elapsed >= 150 ? int(elapsed / 150) : -1;
+        const auto tool_elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - tool_started).count();
+        const int frame = approval                ? -1
+                          : pending_tool          ? int(std::max<long long>(0, tool_elapsed) / 150)
+                          : !preparing_tool.empty() ? int(std::max<long long>(0, elapsed) / 150)
+                          : thinking && elapsed >= 150 ? int(elapsed / 150)
+                                                       : -1;
         const auto previews = queue_lines();
         if (frame != spinner_frame || previews != previous_queue)
             dirty = true;

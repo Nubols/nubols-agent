@@ -44,6 +44,8 @@ void render_tool_result_body(const std::string& name, const json& args, const js
                              bool edit_previewed = false);
 void render_tool_approval_context(const std::string& prompt, const std::string& name, const json& args);
 std::string format_approval_prompt(const std::string& prompt);
+std::size_t recent_messages_start(const json& messages, std::size_t conversation_messages = 5);
 void render_recent_messages(const json& messages, std::size_t count = 5, bool full_users = false);
+void render_message_slice(const json& messages, std::size_t start, std::size_t end, bool full_users = false);
 
 } // namespace tui

@@ -4,9 +4,13 @@
 #include "remote/event_source.hpp"
 #include "remote/model_catalog.hpp"
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
+
+using AntigravityToolRunner = std::function<nlohmann::json(const std::string& name, const nlohmann::json& args)>;
+void set_antigravity_tool_runner(AntigravityToolRunner runner);
 
 std::unique_ptr<EventSource> make_antigravity_source(const nlohmann::json& request, const std::string& model,
                                                      std::atomic<bool>* stop_flag);

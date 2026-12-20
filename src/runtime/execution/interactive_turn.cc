@@ -138,8 +138,15 @@ InteractiveTurn start_interactive_turn(const std::string& chat, const json& mess
                     if (run->history_revision() != revision)
                         throw ChatHistoryConflict();
                     if (!added.is_null()) {
-                        messages.push_back(added);
+                        json user_msg = added;
+                        if (!user_msg.contains("created_at_ms")) {
+                            user_msg["created_at_ms"] =
+                                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+                                    .count();
+                        }
+                        messages.push_back(user_msg);
                         run->save(messages);
+                        channel->push({{"type", "user_message"}, {"run_id", run->id()}, {"message", user_msg}});
                     }
                     const Session session = run->session();
                     const bool subagent = session.meta.kind == "subagent";

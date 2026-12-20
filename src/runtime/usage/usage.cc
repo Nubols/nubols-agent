@@ -9,14 +9,30 @@
 #include <chrono>
 #include <cmath>
 #include <ctime>
+#include <filesystem>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <set>
 #include <stdexcept>
+#include <unordered_map>
 #include <vector>
 
 namespace nebula::runtime {
 namespace {
+namespace fs = std::filesystem;
+
+struct SyncedSessionUsage {
+    fs::file_time_type mtime{};
+    std::uintmax_t size = 0;
+    std::string display_name;
+    json legacy = json::object();
+};
+
+std::mutex g_sync_mutex;
+std::string g_sync_dir;
+std::unordered_map<std::string, SyncedSessionUsage> g_synced_sessions;
+
 std::string legacy_event_id(const std::string& session, const json& event, size_t index) {
     return "legacy_" + session + "_" + std::to_string(index) + "_" + std::to_string(event.value("created_at", 0LL));
 }
@@ -27,36 +43,76 @@ std::string date(long long timestamp) {
     std::strftime(result, sizeof(result), "%Y-%m-%d", &local);
     return result;
 }
-json usage_records() {
+json usage_records(int days = 0, long long now = 0) {
     // Release session locks before acquiring the usage lock. Writers use the
     // opposite path (session -> statistics), so these locks must not nest here.
+    const std::string dir = nebula_dir();
+    const fs::path chats_dir = fs::path(dir) / "chats";
+    std::vector<std::pair<std::string, json>> batch;
     json legacy = json::object();
+
+    {
+        std::lock_guard<std::mutex> lock(g_sync_mutex);
+        if (g_sync_dir != dir) {
+            g_sync_dir = dir;
+            g_synced_sessions.clear();
+        }
+    }
+
     for (const auto& chat : chat_registry_snapshot()) {
+        const std::string display = chat.display_name.empty() ? chat.name : chat.display_name;
+        std::error_code ec;
+        const fs::path spath = chats_dir / (chat.name + ".session");
+        const auto mtime = fs::last_write_time(spath, ec);
+        const bool has_stat = !ec;
+        const auto fsize = has_stat ? fs::file_size(spath, ec) : 0;
+        const bool stat_ok = has_stat && !ec;
+
+        if (stat_ok) {
+            std::lock_guard<std::mutex> lock(g_sync_mutex);
+            const auto it = g_synced_sessions.find(chat.name);
+            if (it != g_synced_sessions.end() && it->second.mtime == mtime && it->second.size == fsize &&
+                it->second.display_name == display) {
+                if (!it->second.legacy.empty())
+                    legacy.update(it->second.legacy);
+                continue;
+            }
+        }
+
         const auto saved = load_session_usage(chat.name);
         const auto modern = saved.value("llm_request_log", json::array());
         const auto records = modern.empty() ? saved.value("usage_log", json::array()) : modern;
-        if (!records.is_array())
-            continue;
-        size_t index = 0;
-        for (auto event : records) {
-            if (!event.is_object()) {
+        json chat_legacy = json::object();
+        if (records.is_array()) {
+            size_t index = 0;
+            for (auto event : records) {
+                if (!event.is_object()) {
+                    ++index;
+                    continue;
+                }
+                if (!event.contains("event_id")) {
+                    event["event_id"] = legacy_event_id(chat.name, event, index);
+                    event["session_id"] = chat.name;
+                    event["display_name"] = display;
+                    chat_legacy[event["event_id"].get<std::string>()] = event;
+                } else {
+                    event["display_name"] = display;
+                    batch.emplace_back(chat.name, std::move(event));
+                }
                 ++index;
-                continue;
             }
-            if (!event.contains("event_id")) {
-                event["event_id"] = legacy_event_id(chat.name, event, index);
-                event["session_id"] = chat.name;
-                event["display_name"] = chat.display_name.empty() ? chat.name : chat.display_name;
-                legacy[event["event_id"].get<std::string>()] = event;
-            } else {
-                event["display_name"] = chat.display_name.empty() ? chat.name : chat.display_name;
-                if (!record_usage_event(chat.name, event))
-                    throw std::runtime_error("Cannot preserve local usage statistics");
-            }
-            ++index;
+        }
+        if (!chat_legacy.empty())
+            legacy.update(chat_legacy);
+        if (stat_ok) {
+            std::lock_guard<std::mutex> lock(g_sync_mutex);
+            if (g_sync_dir == dir)
+                g_synced_sessions[chat.name] = SyncedSessionUsage{mtime, fsize, display, std::move(chat_legacy)};
         }
     }
-    const auto ledger = usage_ledger_snapshot();
+    if (!batch.empty() && !record_usage_events_batch(batch))
+        throw std::runtime_error("Cannot preserve local usage statistics");
+    const auto ledger = usage_ledger_snapshot(days, now);
     const auto cleared = ledger.value("cleared_at_ms", 0LL);
     json records = ledger.at("records");
     records.update(legacy);
@@ -267,7 +323,7 @@ static json usage_snapshot_for_records(int days, long long now, const json& reco
 json usage_snapshot(int days, long long now) {
     if (days < 1 || days > 3650)
         throw std::invalid_argument("Usage period must be 1 to 3650 days");
-    return usage_snapshot_for_records(days, now, usage_records());
+    return usage_snapshot_for_records(days, now, usage_records(days, now));
 }
 
 double usage_cost_today() {
@@ -284,7 +340,7 @@ json usage_dashboard_snapshot(int days, long long now) {
         now = std::time(nullptr);
     if (days < 1 || days > 3650)
         throw std::invalid_argument("Usage period must be 1 to 3650 days");
-    const auto records = usage_records();
+    const auto records = usage_records(days, now);
     const auto daily = usage_snapshot_for_records(days, now, records);
     const auto empty_totals = [] {
         return json{{"modelTurns", 0LL},      {"inputTokens", 0LL}, {"outputTokens", 0LL},          {"cachedTokens", 0LL},

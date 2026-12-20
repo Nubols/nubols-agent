@@ -66,29 +66,56 @@ void StreamMarkdown::begin_span(const std::string& marker) {
         std::cout << kDim << marker << kReset << line_style() << std::flush;
 }
 
+static bool is_link_target(const std::string& url) {
+    if (url.empty())
+        return false;
+    for (unsigned char ch : url)
+        if (ch <= 0x20 || ch == 0x7f || ch == '<' || ch == '>')
+            return false;
+    return true;
+}
+
 void StreamMarkdown::commit_span(const std::string& ansi_open, const std::string& ansi_close) {
     int total = open_len + display_width(span_buf);
     if (rewrite_spans && total > 0)
         std::cout << "\033[" << total << "D\033[K";
+    const bool use_color = nebula::platform::is_stdout_tty() && !std::getenv("NO_COLOR");
     std::cout << line_style() << ansi_open;
     for (size_t i = 0; i < span_buf.size(); ++i) {
-        if (span_buf[i] != '`') {
-            std::cout << span_buf[i];
+        if (span_buf[i] == '`') {
+            size_t ticks = tick_run_length(span_buf, i);
+            size_t content_start = i + ticks;
+            size_t close = find_closing_ticks(span_buf, content_start, ticks);
+            if (close == std::string::npos) {
+                std::cout << span_buf.substr(i, ticks);
+                i += ticks - 1;
+                continue;
+            }
+
+            std::cout << (bold_heading ? kHeadingCode : kInlineCode) << span_buf.substr(content_start, close - content_start) << kReset
+                      << line_style() << ansi_open;
+            i = close + ticks - 1;
             continue;
         }
-
-        size_t ticks = tick_run_length(span_buf, i);
-        size_t content_start = i + ticks;
-        size_t close = find_closing_ticks(span_buf, content_start, ticks);
-        if (close == std::string::npos) {
-            std::cout << span_buf.substr(i, ticks);
-            i += ticks - 1;
-            continue;
+        if (span_buf[i] == '[') {
+            const size_t mid = span_buf.find("](", i + 1);
+            if (mid != std::string::npos) {
+                const size_t end = span_buf.find(')', mid + 2);
+                if (end != std::string::npos) {
+                    const std::string label = span_buf.substr(i + 1, mid - i - 1);
+                    const std::string url = span_buf.substr(mid + 2, end - mid - 2);
+                    if (!label.empty() && is_link_target(url)) {
+                        if (use_color)
+                            std::cout << kUnderline << label << kReset << line_style() << ansi_open;
+                        else
+                            std::cout << label;
+                        i = end;
+                        continue;
+                    }
+                }
+            }
         }
-
-        std::cout << (bold_heading ? kHeadingCode : kInlineCode) << span_buf.substr(content_start, close - content_start) << kReset
-                  << line_style() << ansi_open;
-        i = close + ticks - 1;
+        std::cout << span_buf[i];
     }
     std::cout << ansi_close << line_style() << std::flush;
     span_buf.clear();
@@ -174,11 +201,6 @@ static std::vector<std::string> table_cells(const std::string& line) {
     return cells;
 }
 
-static bool is_link_scheme(const std::string& url) {
-    return url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0 || url.rfind("file://", 0) == 0 ||
-           url.rfind("mailto:", 0) == 0;
-}
-
 static std::string plain_cell(std::string text) {
     // Strip markdown links [label](url) -> label.
     size_t pos = 0;
@@ -190,7 +212,7 @@ static std::string plain_cell(std::string text) {
         if (end == std::string::npos)
             break;
         const std::string url = text.substr(close + 2, end - close - 2);
-        if (is_link_scheme(url)) {
+        if (is_link_target(url)) {
             const std::string label = text.substr(pos + 1, close - pos - 1);
             text.replace(pos, end - pos + 1, label);
             pos += label.size();
@@ -243,6 +265,7 @@ static std::vector<std::string> wrap_cell(const std::string& text, int width) {
     std::vector<std::string> lines;
     std::string line;
     int used = 0;
+    bool after_zwj = false;
     for (size_t i = 0; i < text.size();) {
         size_t length = 1;
         const unsigned char ch = text[i];
@@ -254,14 +277,18 @@ static std::vector<std::string> wrap_cell(const std::string& text, int width) {
             length = 4;
         length = std::min(length, text.size() - i);
         const std::string glyph = text.substr(i, length);
-        const int cells = display_width(glyph);
-        if (used + cells > width && !line.empty()) {
+        const bool is_zwj = length == 3 && static_cast<unsigned char>(glyph[0]) == 0xe2 &&
+                            static_cast<unsigned char>(glyph[1]) == 0x80 && static_cast<unsigned char>(glyph[2]) == 0x8d;
+        const int next_used = display_width(line + glyph);
+        if (!after_zwj && !is_zwj && next_used > used && next_used > width && !line.empty()) {
             lines.push_back(std::move(line));
-            line.clear();
-            used = 0;
+            line = glyph;
+            used = display_width(line);
+        } else {
+            line += glyph;
+            used = next_used;
         }
-        line += glyph;
-        used += cells;
+        after_zwj = is_zwj;
         i += length;
     }
     lines.push_back(std::move(line));
@@ -659,6 +686,13 @@ void StreamMarkdown::process(char c) {
             std::cout << (header_inline_code ? kHeadingCode : kHeading) << std::flush;
             return;
         }
+        if (c == '[' && !header_inline_code) {
+            link_label.clear();
+            link_url.clear();
+            link_return_state = State::InHeader;
+            state = State::LinkLabel;
+            return;
+        }
         if (c == '\n') {
             header_inline_code = false;
             std::cout << kReset << line_style() << "\r\n" << std::flush;
@@ -841,7 +875,8 @@ void StreamMarkdown::process(char c) {
         if (c == '\n' || c == '[' || link_label.size() >= 256) {
             std::cout << '[' << link_label << std::flush;
             link_label.clear();
-            state = State::Normal;
+            state = link_return_state;
+            link_return_state = State::Normal;
             process(c);
             return;
         }
@@ -855,30 +890,41 @@ void StreamMarkdown::process(char c) {
         }
         std::cout << '[' << link_label << ']' << std::flush;
         link_label.clear();
-        state = State::Normal;
+        state = link_return_state;
+        link_return_state = State::Normal;
         process(c);
         return;
 
     case State::LinkUrl:
         if (c == ')') {
-            if (!link_label.empty() && is_link_scheme(link_url)) {
-                if (nebula::platform::is_stdout_tty() && !std::getenv("NO_COLOR"))
-                    std::cout << kUnderline << link_label << kReset << line_style() << std::flush;
-                else
+            const State ret = link_return_state;
+            link_return_state = State::Normal;
+            if (!link_label.empty() && is_link_target(link_url)) {
+                if (nebula::platform::is_stdout_tty() && !std::getenv("NO_COLOR")) {
+                    std::cout << kUnderline << link_label << kReset << line_style();
+                    if (ret == State::InHeader) {
+                        std::cout << kBold << kHeading;
+                        if (header_level == 1)
+                            std::cout << kUnderline;
+                    }
+                    std::cout << std::flush;
+                } else {
                     std::cout << link_label << std::flush;
+                }
             } else {
                 std::cout << '[' << link_label << "](" << link_url << ')' << std::flush;
             }
             link_label.clear();
             link_url.clear();
-            state = State::Normal;
+            state = ret;
             return;
         }
         if (c == '\n' || c == ' ' || c == '\t' || link_url.size() >= 2048) {
             std::cout << '[' << link_label << "](" << link_url << std::flush;
             link_label.clear();
             link_url.clear();
-            state = State::Normal;
+            state = link_return_state;
+            link_return_state = State::Normal;
             process(c);
             return;
         }
