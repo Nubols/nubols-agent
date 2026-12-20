@@ -5,6 +5,7 @@
 #include "remote/anthropic_source.hpp"
 #include "remote/antigravity_source.hpp"
 #include "remote/claude_cli_source.hpp"
+#include "tools/registry.hpp"
 #include "remote/codex_source.hpp"
 #include "remote/curl_source.hpp"
 #include "remote/model_catalog.hpp"
@@ -18,6 +19,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <mutex>
 #include <string_view>
 
 namespace {
@@ -106,6 +108,35 @@ std::unique_ptr<EventSource> make_provider_source(const std::string& provider, c
         return make_claude_cli_source(request, model, stop_flag);
     }
     if (provider == "antigravity") {
+        static std::once_flag runner_once;
+        std::call_once(runner_once, [] {
+            set_antigravity_tool_runner([](const std::string& name, const json& args) -> json {
+                auto tool = ToolRegistry::instance().find(name);
+                if (!tool)
+                    return {{"error", "Unknown tool: " + name}};
+                ToolContext tc;
+                if (const auto* rc = current_run_context()) {
+                    tc.session_name = rc->session_name;
+                    tc.run_id = rc->run_id;
+                    tc.workspace_root = rc->workspace_root;
+                    tc.change_ledger_root = rc->change_ledger_root;
+                    tc.working_directory = rc->working_directory;
+                    tc.security_mode = rc->security_mode;
+                    tc.stop_flag = rc->stop_flag;
+                    tc.input_fn = rc->input_fn;
+                    tc.auto_accept = rc->auto_accept;
+                }
+                try {
+                    json result = tool->fn(args.is_object() ? args : json::object(), tc);
+                    (void)result.dump();
+                    return result;
+                } catch (const std::exception& error) {
+                    return {{"error", "Tool execution failed: " + std::string(error.what())}};
+                } catch (...) {
+                    return {{"error", "Tool execution failed with an unknown exception"}};
+                }
+            });
+        });
         auto model = config_get_model();
         if (const auto session = SessionManager::instance().get(session_name))
             model = session->effective_model();

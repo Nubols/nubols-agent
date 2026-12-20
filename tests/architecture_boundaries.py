@@ -75,10 +75,10 @@ def violations(root=ROOT):
                     subsystem in CORE - {"hooks"} and target in {"hooks", "nebulad"} or
                     subsystem == "http" and target == "tui" or
                     subsystem == "tui" and tui_runtime_dependency(relative, dependency))
-                # OAuth owns a loopback callback listener; it does not import
-                # the Runtime API adapter. Other neutral modules cannot host it.
+                # OAuth and Antigravity's ACP MCP bridge own loopback-only listeners;
+                # they do not import the Runtime API adapter. Other neutral modules cannot host it.
                 if (neutral and dependency == "httplib.h" and
-                        relative.as_posix() != "src/auth/codex_auth.cc"):
+                        relative.as_posix() not in {"src/auth/codex_auth.cc", "src/remote/antigravity_source.cc"}):
                     forbidden = True
                 if forbidden:
                     found.add(f"{relative.as_posix()}: include {dependency}")

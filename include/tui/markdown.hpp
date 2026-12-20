@@ -52,6 +52,7 @@ private:
     // Inline links
     std::string link_label;
     std::string link_url;
+    State link_return_state = State::Normal;
 
     // Header
     int header_level = 0;

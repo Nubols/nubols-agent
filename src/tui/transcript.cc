@@ -698,42 +698,80 @@ static const json* find_tool_result(const json& messages, std::size_t use_index)
     return nullptr;
 }
 
-void render_recent_messages(const json& messages, std::size_t count, bool full_users) {
+std::size_t recent_messages_start(const json& messages, std::size_t conversation_messages) {
     if (!messages.is_array() || messages.empty())
+        return 0;
+    std::size_t seen = 0;
+    std::size_t start = messages.size();
+    for (std::size_t i = messages.size(); i > 0; --i) {
+        const json& msg = messages[i - 1];
+        const std::string role = msg.value("role", "");
+        if (role == "command")
+            continue;
+        if (role == "user" && msg.value("command_input", false))
+            continue;
+        start = i - 1;
+        if (role == "user" || role == "assistant") {
+            ++seen;
+            if (seen >= conversation_messages)
+                break;
+        }
+    }
+    return start;
+}
+
+void render_message_slice(const json& messages, std::size_t start, std::size_t end, bool full_users) {
+    if (!messages.is_array() || messages.empty() || start >= messages.size())
         return;
-    std::size_t start = messages.size() > count ? messages.size() - count : 0;
+    end = std::min(end, messages.size());
+    if (start >= end)
+        return;
 
     std::cout << "\n";
-    for (std::size_t i = start; i < messages.size(); ++i) {
+    bool printed_any = false;
+    for (std::size_t i = start; i < end; ++i) {
         const json& msg = messages[i];
         std::string role = msg.value("role", "message");
 
+        if (role == "command")
+            continue;
+        if (role == "user" && msg.value("command_input", false))
+            continue;
+
         if (role == "user") {
             const auto text = msg.value("display_content", msg.value("content", ""));
-            if (i > start)
+            if (printed_any)
                 std::cout << "\r\n";
             if (full_users) {
                 std::cout << c(kPrompt) << "> " << c(kReset) << c(kUser) << text << c(kReset) << "\n";
             } else
                 render_user_message(text);
+            printed_any = true;
         } else if (role == "assistant") {
             render_assistant_message(msg.value("content", ""));
             if (msg.value("stopped", false))
                 std::cout << c(kGray) << "[Stopped - partial response saved]" << c(kReset) << "\n";
+            printed_any = true;
         } else if (role == "thinking") {
             render_thinking_message(msg.value("content", ""));
+            printed_any = true;
         } else if (role == "event" &&
                    (msg.value("event", "") == "terminal" || msg.value("event", "") == "subagent" || is_session_message(msg))) {
             render_notice_message(msg);
+            printed_any = true;
         } else if (role == "event" && msg.value("event", "") == "run_error") {
             std::cout << c(kRed) << "[error] " << msg.value("content", "") << c(kReset) << "\n";
+            printed_any = true;
         } else if (role == "event") {
             if (!msg.value("silent", false) &&
-                !(msg.value("hook", "") == "workspace" && msg.value("passive", false) && !msg.value("change_id", "").empty()))
+                !(msg.value("hook", "") == "workspace" && msg.value("passive", false) && !msg.value("change_id", "").empty())) {
                 render_event_message(msg.value("hook", ""), msg.value("source", ""), msg.value("content", ""));
+                printed_any = true;
+            }
         } else if (role == "shell") {
             render_tool_call_result("bash", json{{"cmd", msg.value("cmd", "")}},
                                     json{{"exit_code", exit_code_of(msg, 0)}, {"output", msg.value("output", "")}});
+            printed_any = true;
         } else if (role == "tool_use") {
             const json* result = find_tool_result(messages, i);
             if (result) {
@@ -743,6 +781,7 @@ void render_recent_messages(const json& messages, std::size_t count, bool full_u
                 render_tool_call_pending(msg.value("name", "tool"), msg.value("args", json::object()));
                 std::cout << "\n";
             }
+            printed_any = true;
         } else if (role == "tool_result") {
             bool rendered = false;
             for (std::size_t j = start; j < i; ++j)
@@ -752,11 +791,20 @@ void render_recent_messages(const json& messages, std::size_t count, bool full_u
             if (rendered)
                 continue;
             render_tool_call_result(msg.value("name", "tool"), json::object(), msg.value("result", json::object()));
+            printed_any = true;
         } else {
             std::cout << c(kGray) << msg.value("name", role) << "  " << c(kReset) << compact_preview(msg.dump(), 220) << "\n";
+            printed_any = true;
         }
     }
     std::cout << "\n";
+}
+
+void render_recent_messages(const json& messages, std::size_t count, bool full_users) {
+    if (!messages.is_array() || messages.empty())
+        return;
+    const std::size_t start = recent_messages_start(messages, count);
+    render_message_slice(messages, start, messages.size(), full_users);
 }
 
 } // namespace tui

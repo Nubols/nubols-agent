@@ -361,6 +361,61 @@ int main(int argc, char**) {
         require(!std::regex_search(output.str(), std::regex("\033\\[[0-9]+D")),
                 "completed Markdown never rewinds across wrapped terminal rows");
     }
+    {
+        // Issue #1: relative/local links in headings, bold headings, and tables.
+        std::ostringstream output;
+        auto* previous = std::cout.rdbuf(output.rdbuf());
+        tui::render_assistant_message("# See [phase-0.md](./docs/phase-0.md)\n\n"
+                                      "**[probe.cpp](./tools/probe.cpp)**\n\n"
+                                      "| File | Purpose |\n"
+                                      "|---|---|\n"
+                                      "| [phase-0.md](./docs/phase-0.md) | Research |\n");
+        std::cout.rdbuf(previous);
+        const auto clean = std::regex_replace(output.str(), std::regex("\033\\[[0-?]*[ -/]*[@-~]"), "");
+        require(clean.find("See phase-0.md") != std::string::npos, "heading renders relative markdown link");
+        require(clean.find("probe.cpp") != std::string::npos && clean.find("./tools/probe.cpp") == std::string::npos,
+                "bold heading renders relative markdown link");
+        require(clean.find("./docs/phase-0.md") == std::string::npos, "table cell strips raw relative link target");
+    }
+    {
+        // Issue #2: colored circle emoji (U+1F7E1, U+1F7E2) match U+26AA display width in tables.
+        std::ostringstream output;
+        auto* previous = std::cout.rdbuf(output.rdbuf());
+        tui::StreamMarkdown md("", false);
+        md.feed("| Task | Status |\n|---|---|\n| R1 | 🟡 Started |\n| R2 | 🟢 Done |\n| R3 | ⚪ Pending |\n");
+        md.flush();
+        std::cout.rdbuf(previous);
+        const auto clean = std::regex_replace(output.str(), std::regex("\033\\[[0-?]*[ -/]*[@-~]"), "");
+        require(clean.find("R1    🟡 Started") != std::string::npos && clean.find("R2    🟢 Done") != std::string::npos &&
+                    clean.find("R3    ⚪ Pending") != std::string::npos,
+                "emoji table rows align consistently");
+    }
+    {
+        // Issue #9: command messages are skipped and recent_messages_start counts conversation turns.
+        const json history = json::array({
+            {{"role", "user"}, {"content", "u1"}},
+            {{"role", "assistant"}, {"content", "a1"}},
+            {{"role", "user"}, {"content", "u2"}},
+            {{"role", "assistant"}, {"content", "a2"}},
+            {{"role", "user"}, {"content", "u3"}},
+            {{"role", "tool_use"}, {"id", "t1"}, {"name", "bash"}, {"args", {{"cmd", "ls"}}}},
+            {{"role", "tool_result"}, {"id", "t1"}, {"name", "bash"}, {"result", {{"exit_code", 0}}}},
+            {{"role", "assistant"}, {"content", "a3"}},
+            {{"role", "user"}, {"content", "/usage"}, {"command_input", true}},
+            {{"role", "command"}, {"command", "usage"}, {"content", "Usage snapshot"}},
+        });
+        const std::size_t start = tui::recent_messages_start(history, 5);
+        require(start == 1, "recent_messages_start walks back 5 user/assistant messages ignoring commands and tools");
+        std::ostringstream output;
+        auto* previous = std::cout.rdbuf(output.rdbuf());
+        tui::render_message_slice(history, start, history.size());
+        std::cout.rdbuf(previous);
+        const auto clean = std::regex_replace(output.str(), std::regex("\033\\[[0-?]*[ -/]*[@-~]"), "");
+        require(clean.find("Usage snapshot") == std::string::npos && clean.find("/usage") == std::string::npos,
+                "command entries and command_input prompts are omitted from resume recap");
+        require(clean.find("a1") != std::string::npos && clean.find("a3") != std::string::npos,
+                "resume recap includes the last 5 user/assistant messages");
+    }
     std::cout << "PASS: clean tool transcript rendering\n";
     return 0;
 }

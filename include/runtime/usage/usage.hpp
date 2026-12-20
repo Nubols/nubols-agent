@@ -2,6 +2,8 @@
 #include "json.hpp"
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 namespace nebula::runtime {
 // Capture identity and configured rates before sending a provider request.
 nlohmann::json request_usage_identity(const std::string& provider, const std::string& model, const std::string& endpoint = {});
@@ -24,8 +26,9 @@ nlohmann::json usage_snapshot(int days = 7, long long now = 0);
 double usage_cost_today();
 // Persist compact statistics independently of conversation history.
 bool record_usage_event(const std::string& session, const nlohmann::json& event);
+bool record_usage_events_batch(const std::vector<std::pair<std::string, nlohmann::json>>& events);
 void clear_usage_statistics();
 // Internal consistent record/cutoff snapshot, without session locks.
-nlohmann::json usage_ledger_snapshot();
+nlohmann::json usage_ledger_snapshot(int days = 0, long long now = 0);
 nlohmann::json usage_dashboard_snapshot(int days = 30, long long now = 0);
 } // namespace nebula::runtime

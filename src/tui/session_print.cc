@@ -110,17 +110,15 @@ void print_server_info(const json& info, int port) {
 
 void print_resume_context(const tui::ChatView& view) {
     const auto& messages = view.messages;
-    // The native recap shows four messages. Make older saved messages available
-    // above the captured terminal output when reviewing the full conversation.
+    // The native recap shows the last five user/assistant messages. Make older
+    // saved messages available above the captured terminal output when reviewing
+    // the full conversation.
+    const std::size_t recap_start = tui::recent_messages_start(messages, 5);
     std::ostringstream earlier;
     auto* saved = std::cout.rdbuf(earlier.rdbuf());
     try {
-        if (messages.size() > 4) {
-            nlohmann::json prefix = nlohmann::json::array();
-            for (size_t i = 0; i + 4 < messages.size(); ++i)
-                prefix.push_back(messages[i]);
-            tui::render_recent_messages(prefix, prefix.size(), true);
-        }
+        if (recap_start > 0)
+            tui::render_message_slice(messages, 0, recap_start, true);
     } catch (...) {
         std::cout.rdbuf(saved);
         throw;
@@ -132,5 +130,5 @@ void print_resume_context(const tui::ChatView& view) {
         std::cout << "\nWhere we left off:\n" << view.summary.substr(0, 1200) << "\n";
     else if (!messages.empty())
         std::cout << "\nWhere we left off:\n";
-    tui::render_recent_messages(messages, 4);
+    tui::render_message_slice(messages, recap_start, messages.size());
 }
