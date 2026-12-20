@@ -1,4 +1,5 @@
 #include "remote/antigravity_source.hpp"
+#include "remote/tool_protocol.hpp"
 
 #include "config/mcp.hpp"
 #include "httplib.h"
@@ -796,6 +797,8 @@ json build_prompt_blocks(const json& request, bool include_history) {
         return blocks;
     const auto& messages = request["messages"];
     auto extract_text = [](const json& msg) -> std::string {
+        if (msg.value("role", "") == "event")
+            return remote::event_content_for_model(msg);
         if (!msg.contains("content"))
             return {};
         if (msg["content"].is_string())
@@ -810,12 +813,39 @@ json build_prompt_blocks(const json& request, bool include_history) {
         return {};
     };
     if (!include_history) {
-        for (auto it = messages.rbegin(); it != messages.rend(); ++it) {
-            if (it->is_object() && it->value("role", "") == "user") {
-                const std::string text = extract_text(*it);
-                blocks.push_back({{"type", "text"}, {"text", text}});
+        // Send every user/event message added since the last assistant turn so
+        // hooks, session notices, and passive events all reach ACP in order.
+        size_t start = 0;
+        for (size_t i = messages.size(); i > 0; --i) {
+            if (messages[i - 1].is_object() && messages[i - 1].value("role", "") == "assistant") {
+                start = i;
+                break;
+            }
+        }
+        size_t count = 0;
+        for (size_t i = start; i < messages.size(); ++i) {
+            const auto& msg = messages[i];
+            if (!msg.is_object())
+                continue;
+            const std::string role = msg.value("role", "");
+            if (role != "user" && role != "event")
+                continue;
+            const std::string text = extract_text(msg);
+            if (text.empty())
+                continue;
+            blocks.push_back({{"type", "text"}, {"text", (count++ > 0 ? "\n\n" : "") + text}});
+            if (role == "user")
                 append_prompt_images(blocks, text);
-                return blocks;
+        }
+        if (blocks.empty()) {
+            for (auto it = messages.rbegin(); it != messages.rend(); ++it) {
+                if (it->is_object() && (it->value("role", "") == "user" || it->value("role", "") == "event")) {
+                    const std::string text = extract_text(*it);
+                    blocks.push_back({{"type", "text"}, {"text", text}});
+                    if (it->value("role", "") == "user")
+                        append_prompt_images(blocks, text);
+                    return blocks;
+                }
             }
         }
         return blocks;
@@ -825,12 +855,12 @@ json build_prompt_blocks(const json& request, bool include_history) {
         if (!msg.is_object())
             continue;
         const std::string role = msg.value("role", "");
-        if (role != "user" && role != "assistant")
+        if (role != "user" && role != "event" && role != "assistant")
             continue;
         const std::string text = extract_text(msg);
         if (text.empty())
             continue;
-        std::string chunk = (count++ > 0 ? "\n\n" : "") + std::string(role == "user" ? "User: " : "Assistant: ") + text;
+        std::string chunk = (count++ > 0 ? "\n\n" : "") + std::string(role == "assistant" ? "Assistant: " : "User: ") + text;
         blocks.push_back({{"type", "text"}, {"text", std::move(chunk)}});
         if (role == "user")
             append_prompt_images(blocks, text);

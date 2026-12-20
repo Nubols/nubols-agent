@@ -150,6 +150,15 @@ with tempfile.TemporaryDirectory(prefix="nubols-agy-") as tmp:
     port = free_port()
     token = "agy-test-token"
     (state / "config.json").write_text(json.dumps({"port": port, "http_token": token}))
+    (state / "hooks.json").write_text(json.dumps({
+        "hooks": [{
+            "name": "agy-ping",
+            "event": "webhook",
+            "path": "/webhook/agy-ping",
+            "default": True,
+            "prompt": "hook-arrived-marker",
+        }]
+    }))
     (state / "mcp.json").write_text(json.dumps({
         "servers": [{"name": "demo-mcp", "command": ["echo", "mcp"]}],
     }))
@@ -281,7 +290,28 @@ with tempfile.TemporaryDirectory(prefix="nubols-agy-") as tmp:
         assert status == 200, (status, body)
         assert "flags=--dangerously-skip-permissions;" in body and "perm=opt-allow" in body, body
 
-        print("PASS: Antigravity ACP auth, model discovery, cwd, security modes, and permission bridging")
+        # 9. Webhook hooks (role=event) reach ACP on both fresh and warm sessions
+        status, body = request(port, token, "POST", "/webhook/agy-ping", {"ok": True})
+        assert status in (200, 202), (status, body)
+        deadline = time.time() + 10
+        hook_replied = False
+        while time.time() < deadline:
+            st, raw = request(port, token, "GET", "/chat/default")
+            if st == 200:
+                msgs = json.loads(raw).get("messages", [])
+                seen_hook = False
+                for m in msgs:
+                    if m.get("role") == "event" and m.get("hook") == "agy-ping":
+                        seen_hook = True
+                    elif seen_hook and m.get("role") == "assistant" and "hook-arrived-marker" in m.get("content", ""):
+                        hook_replied = True
+                        break
+            if hook_replied:
+                break
+            time.sleep(0.05)
+        assert hook_replied, "expected webhook hook event to reach Antigravity ACP session"
+
+        print("PASS: Antigravity ACP auth, model discovery, cwd, security modes, hooks, and permission bridging")
     finally:
         server.terminate()
         try:
