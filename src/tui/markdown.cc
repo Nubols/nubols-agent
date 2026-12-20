@@ -400,7 +400,7 @@ void StreamMarkdown::finish_table_line() {
                 align = align ? 3 : 2;
                 cell.pop_back();
             }
-            if (cell.size() < 3 || cell.find_first_not_of('-') != std::string::npos) {
+            if (cell.empty() || cell.find_first_not_of('-') != std::string::npos) {
                 alignment.clear();
                 break;
             }

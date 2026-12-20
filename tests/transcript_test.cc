@@ -389,6 +389,15 @@ int main(int argc, char**) {
         require(clean.find("R1    🟡 Started") != std::string::npos && clean.find("R2    🟢 Done") != std::string::npos &&
                     clean.find("R3    ⚪ Pending") != std::string::npos,
                 "emoji table rows align consistently");
+        std::ostringstream short_delim;
+        previous = std::cout.rdbuf(short_delim.rdbuf());
+        tui::StreamMarkdown md2("", false);
+        md2.feed("| # | Emoji | Title |\n| :--: | :--: | :--- |\n| 1 | 🐞 | Bug |\n");
+        md2.flush();
+        std::cout.rdbuf(previous);
+        const auto clean2 = std::regex_replace(short_delim.str(), std::regex("\033\\[[0-?]*[ -/]*[@-~]"), "");
+        require(clean2.find("| :--:") == std::string::npos && clean2.find("🐞") != std::string::npos,
+                "short GFM alignment delimiters like :--: render as tables");
     }
     {
         // Issue #9: command messages are skipped and recent_messages_start counts conversation turns.

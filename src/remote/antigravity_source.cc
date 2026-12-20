@@ -1191,12 +1191,69 @@ private:
                 } else if (kind == "tool_call") {
                     const std::string call_id = update.value("toolCallId", "");
                     const std::string title = update.value("title", "");
-                    const std::string tool_kind = update.value("kind", "");
-                    const std::string tool_name = tool_kind == "execute" ? "bash"
-                                                  : !title.empty()       ? title
-                                                  : !tool_kind.empty()   ? tool_kind
-                                                                         : "tool";
+                    const std::string tool_kind = ascii_lower(update.value("kind", ""));
                     json args = update.contains("rawInput") && update["rawInput"].is_object() ? update["rawInput"] : json::object();
+
+                    auto extract_path = [&]() -> std::string {
+                        for (const char* k : {"path", "Path", "file_path", "TargetFile", "AbsolutePath"})
+                            if (args.contains(k) && args[k].is_string() && !args[k].get<std::string>().empty())
+                                return args[k].get<std::string>();
+                        if (update.contains("locations") && update["locations"].is_array()) {
+                            for (const auto& loc : update["locations"])
+                                if (loc.is_object() && loc.contains("path") && loc["path"].is_string() &&
+                                    !loc["path"].get<std::string>().empty())
+                                    return loc["path"].get<std::string>();
+                        }
+                        std::string t = title;
+                        for (const char* prefix : {"Read ", "File ", "Edit ", "Write ", "View ", "Open "}) {
+                            if (t.rfind(prefix, 0) == 0) {
+                                t.erase(0, std::strlen(prefix));
+                                break;
+                            }
+                        }
+                        return t;
+                    };
+
+                    std::string tool_name;
+                    const std::string lower_title = ascii_lower(title);
+                    if (lower_title.rfind("mcp tool ", 0) == 0 && title.size() > 9) {
+                        tool_name = title.substr(9);
+                    } else if (tool_kind == "read") {
+                        tool_name = "read_file";
+                        if (!args.contains("path")) {
+                            const std::string p = extract_path();
+                            if (!p.empty())
+                                args["path"] = p;
+                        }
+                    } else if (tool_kind == "edit" || tool_kind == "delete" || tool_kind == "move") {
+                        tool_name = "edit_file";
+                        if (!args.contains("path")) {
+                            const std::string p = extract_path();
+                            if (!p.empty())
+                                args["path"] = p;
+                        }
+                    } else if (tool_kind == "search") {
+                        const bool is_web = lower_title.find("web") != std::string::npos ||
+                                            (args.contains("query") && !args.contains("path") && !args.contains("pattern"));
+                        tool_name = is_web ? "web_search" : "search_files";
+                        if (!args.contains("query") && args.contains("Query") && args["Query"].is_string())
+                            args["query"] = args["Query"];
+                        if (!args.contains("pattern") && args.contains("Pattern") && args["Pattern"].is_string())
+                            args["pattern"] = args["Pattern"];
+                    } else if (tool_kind == "fetch") {
+                        tool_name = "web_fetch";
+                        if (!args.contains("url") && args.contains("Url") && args["Url"].is_string())
+                            args["url"] = args["Url"];
+                    } else if (tool_kind == "execute") {
+                        tool_name = "bash";
+                    } else if (!title.empty()) {
+                        tool_name = title;
+                    } else if (!tool_kind.empty()) {
+                        tool_name = tool_kind;
+                    } else {
+                        tool_name = "tool";
+                    }
+
                     if (tool_name == "bash" && !args.contains("cmd")) {
                         if (args.contains("CommandLine") && args["CommandLine"].is_string())
                             args["cmd"] = args["CommandLine"];
@@ -1238,8 +1295,12 @@ private:
                         } else if (update.contains("rawOutput") && update["rawOutput"].is_string()) {
                             output = update["rawOutput"].get<std::string>();
                         }
-                        if (!output.empty())
-                            result["output"] = output;
+                        if (!output.empty()) {
+                            if (tool_name == "read_file")
+                                result["content"] = output;
+                            else
+                                result["output"] = output;
+                        }
                         return Event::external_tool_result(tool_name, args, result, call_id);
                     }
                 }
