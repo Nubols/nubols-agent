@@ -220,7 +220,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-agy-") as tmp:
         assert status == 200, (status, body)
         status, body = request(port, token, "POST", "/chat/agy-chat", {"message": "hello-acp"})
         assert status == 200, (status, body)
-        assert "AGY_REPLY(gemini-4-neon-high;mcps=demo-mcp;flags=;" in body and "hello-acp" in body, body
+        assert "AGY_REPLY(gemini-4-neon-high;mcps=demo-mcp,nubols;flags=;" in body and "hello-acp" in body, body
         assert "thinking-step" in body, body
         assert '"type":"tool_call"' in body and '"type":"tool_result"' in body, body
         import re
