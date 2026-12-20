@@ -989,7 +989,9 @@ private:
                        {{"append",
                          "You are running inside Nubols over ACP. Ask clarifying questions directly in plain text instead of "
                          "calling ask_question. Do not call update_steps or swarm, as this host does not render checklist or "
-                         "swarm UIs."}}}}}};
+                         "swarm UIs. For Nubols session/workspace tools (such as list_sessions, send_message, terminal, "
+                         "load_skill, set_agent, configuration), always call them via the 'nubols' MCP server rather than "
+                         "Antigravity's built-in subagent send_message tool."}}}}}};
             }
             const auto created = rpc_call(*warm_->proc, "session/new", session_params, kStartupLimit, stop_flag_, &err);
             if (!created || !created->contains("sessionId") || !(*created)["sessionId"].is_string()) {
@@ -1194,6 +1196,13 @@ private:
                 if (msg->contains("result") && (*msg)["result"].is_object() && (*msg)["result"].contains("usage") &&
                     (*msg)["result"]["usage"].is_object())
                     pending_.push_back(Event::usage_event((*msg)["result"]["usage"]));
+                for (const auto& [cid, info] : active_tools_) {
+                    json res = {{"ok", true}};
+                    if (info.first == "bash")
+                        res["exit_code"] = 0;
+                    pending_.push_back(Event::external_tool_result(info.first, info.second, std::move(res), cid));
+                }
+                active_tools_.clear();
                 pending_.push_back(Event::done_event());
                 auto ev = std::move(pending_.front());
                 pending_.pop_front();
