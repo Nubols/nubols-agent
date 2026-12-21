@@ -16,7 +16,9 @@ binary = str(Path(sys.argv[1]).resolve())
 FAKE_AGY = r"""#!/usr/bin/env python3
 import json
 import os
+import queue
 import sys
+import threading
 
 if "--login" in sys.argv:
     state_file = os.environ["FAKE_AGY_AUTH_FILE"]
@@ -36,7 +38,18 @@ flags = [a for a in sys.argv[1:] if a in ("--sandbox", "--dangerously-skip-permi
 pid = os.getpid()
 perm_req_id = 1000
 
-for raw in sys.stdin:
+lines = queue.Queue()
+def _reader():
+    for raw in sys.stdin:
+        lines.put(raw)
+    lines.put(None)
+
+threading.Thread(target=_reader, daemon=True).start()
+
+while True:
+    raw = lines.get()
+    if raw is None:
+        break
     raw = raw.strip()
     if not raw:
         continue
@@ -93,7 +106,9 @@ for raw in sys.stdin:
                     {"optionId": "opt-reject", "kind": "reject_once", "name": "Reject once"},
                 ],
             }})
-            resp_line = sys.stdin.readline()
+            resp_line = lines.get()
+            if resp_line is None:
+                break
             resp = json.loads(resp_line)
             outcome = resp.get("result", {}).get("outcome", {})
             perm_outcome = outcome.get("optionId", outcome.get("outcome", "unknown"))
@@ -115,7 +130,6 @@ for raw in sys.stdin:
                 "update": {"sessionUpdate": "tool_call", "toolCallId": "tc-slow", "kind": "execute", "title": "sleep 30", "rawInput": {"CommandLine": "sleep 30"}},
             }})
             # Wait for session/cancel or release file (for queue test)
-            import select
             release_file = os.environ.get("FAKE_AGY_RELEASE_FILE", "")
             while True:
                 if release_file and os.path.exists(release_file):
@@ -130,15 +144,19 @@ for raw in sys.stdin:
                     }})
                     send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
                     break
-                r, _, _ = select.select([sys.stdin], [], [], 0.05)
-                if r:
-                    cancel_line = sys.stdin.readline()
-                    if not cancel_line:
-                        break
-                    cmsg = json.loads(cancel_line)
-                    if cmsg.get("method") == "session/cancel":
-                        send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "cancelled"}})
-                        break
+                try:
+                    cancel_line = lines.get(timeout=0.05)
+                except queue.Empty:
+                    continue
+                if cancel_line is None:
+                    break
+                cancel_line = cancel_line.strip()
+                if not cancel_line:
+                    continue
+                cmsg = json.loads(cancel_line)
+                if cmsg.get("method") == "session/cancel":
+                    send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "cancelled"}})
+                    break
             continue
         send({"jsonrpc": "2.0", "method": "session/update", "params": {
             "sessionId": "acp-sess-1",
@@ -426,6 +444,13 @@ with tempfile.TemporaryDirectory(prefix="nubols-agy-") as tmp:
                     break
             time.sleep(0.05)
         assert queued_replied, "expected queued message to execute after slow ACP turn"
+        # Wait for the queued run to clear /runs before starting the steer test
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            st, raw = request(port, token, "GET", "/runs")
+            if st == 200 and "agy-chat" not in raw:
+                break
+            time.sleep(0.05)
 
         # 13. STEER while busy cuts the running ACP turn and answers the steered message
         steer_result = {}
