@@ -142,3 +142,20 @@ also run the complete Linux [artifact/installer gate](docs/linux-compatibility.m
 [reliability gate](docs/reliability.md), stress profiling and sanitizer checks
 (`make -j2 profile` and `make -j2 profile-leaks`). Repeat affected consumers'
 checks when Runtime API or artifact contracts change.
+
+### Mandatory staging preview before tagging or pushing to `main`
+
+**Do not tag a release or push to `main` until you have built and visually
+verified the real staging Desktop app locally** from `../nubols-desktop`:
+
+~~~sh
+cd ../nubols-desktop
+bun run preview:staging              # Windows WebView2 on WSL; Linux GTK on Linux
+bun run preview:staging -- --windows # Explicit Windows native preview from WSL
+bun run preview:staging -- --linux   # Explicit Linux GTK preview
+bun run preview:staging -- --build   # Local portable/installer bundle
+~~~
+
+Open the **Terminal** panel, switch chats, inspect diffs/tooltips, and run a
+real turn against your staging runtime before creating a version tag or
+pushing to `main`.
