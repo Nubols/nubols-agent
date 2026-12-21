@@ -509,14 +509,14 @@ std::string random_hex_token() {
     std::random_device rd;
     std::string token;
     token.reserve(32);
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 4; ++i) {
         const uint32_t v = rd();
-        for (int shift = 28; shift >= 0; shift -= 8) {
+        for (int shift = 24; shift >= 0; shift -= 8) {
             token.push_back(kHex[(v >> (shift + 4)) & 0xf]);
             token.push_back(kHex[(v >> shift) & 0xf]);
         }
     }
-    return token.substr(0, 32);
+    return token;
 }
 
 // Lightweight loopback HTTP MCP server exposing Nubols' active tools to agy acp.
