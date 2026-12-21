@@ -97,6 +97,49 @@ for raw in sys.stdin:
             resp = json.loads(resp_line)
             outcome = resp.get("result", {}).get("outcome", {})
             perm_outcome = outcome.get("optionId", outcome.get("outcome", "unknown"))
+        if prompt_text.rstrip().endswith("slow-turn"):
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": "acp-sess-1",
+                "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Before tool text."}},
+            }})
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": "acp-sess-1",
+                "update": {"sessionUpdate": "tool_call", "toolCallId": "tc-fast", "kind": "execute", "title": "echo ok", "rawInput": {"CommandLine": "echo ok"}},
+            }})
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": "acp-sess-1",
+                "update": {"sessionUpdate": "tool_call_update", "toolCallId": "tc-fast", "status": "completed", "rawOutput": "ok\n"},
+            }})
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": "acp-sess-1",
+                "update": {"sessionUpdate": "tool_call", "toolCallId": "tc-slow", "kind": "execute", "title": "sleep 30", "rawInput": {"CommandLine": "sleep 30"}},
+            }})
+            # Wait for session/cancel or release file (for queue test)
+            import select
+            release_file = os.environ.get("FAKE_AGY_RELEASE_FILE", "")
+            while True:
+                if release_file and os.path.exists(release_file):
+                    os.unlink(release_file)
+                    send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                        "sessionId": "acp-sess-1",
+                        "update": {"sessionUpdate": "tool_call_update", "toolCallId": "tc-slow", "status": "completed", "rawOutput": "done\n"},
+                    }})
+                    send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                        "sessionId": "acp-sess-1",
+                        "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "SLOW_DONE"}},
+                    }})
+                    send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
+                    break
+                r, _, _ = select.select([sys.stdin], [], [], 0.05)
+                if r:
+                    cancel_line = sys.stdin.readline()
+                    if not cancel_line:
+                        break
+                    cmsg = json.loads(cancel_line)
+                    if cmsg.get("method") == "session/cancel":
+                        send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "cancelled"}})
+                        break
+            continue
         send({"jsonrpc": "2.0", "method": "session/update", "params": {
             "sessionId": "acp-sess-1",
             "update": {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "thinking-step"}},
@@ -163,12 +206,14 @@ with tempfile.TemporaryDirectory(prefix="nubols-agy-") as tmp:
         "servers": [{"name": "demo-mcp", "command": ["echo", "mcp"]}],
     }))
     env = dict(os.environ)
+    release_file = Path(tmp) / "release-slow"
     env.update({
         "NUBOLS_DIR": str(state),
         "NUBOLS_WORKSPACE": str(work),
         "NUBOLS_HTTP_TOKEN": token,
         "NUBOLS_ANTIGRAVITY_CLI": str(fake_agy),
         "FAKE_AGY_AUTH_FILE": str(auth_file),
+        "FAKE_AGY_RELEASE_FILE": str(release_file),
     })
     server = subprocess.Popen(
         [binary, "--serve"],
@@ -311,7 +356,103 @@ with tempfile.TemporaryDirectory(prefix="nubols-agy-") as tmp:
             time.sleep(0.05)
         assert hook_replied, "expected webhook hook event to reach Antigravity ACP session"
 
-        print("PASS: Antigravity ACP auth, model discovery, cwd, security modes, hooks, and permission bridging")
+        def all_tool_calls(messages):
+            out = []
+            for m in messages:
+                for tc in m.get("tool_calls", []):
+                    out.append(tc)
+            return out
+
+        # 10. Completed ACP tool calls persist in GET /chat/:name on disk
+        st, raw = request(port, token, "GET", "/chat/agy-chat")
+        assert st == 200, (st, raw)
+        saved_msgs = json.loads(raw).get("messages", [])
+        tcs = all_tool_calls(saved_msgs)
+        assert any(tc.get("name") == "bash" and tc.get("result", {}).get("exit_code") == 0 for tc in tcs), saved_msgs
+
+        # 11. STOP mid-turn preserves prior text, completed tools, and marks in-flight tool stopped
+        stop_result = {}
+        def run_slow_turn():
+            stop_result["res"] = request(port, token, "POST", "/chat/agy-chat", {"message": "slow-turn"})
+        t2 = threading.Thread(target=run_slow_turn)
+        t2.start()
+        deadline = time.time() + 10
+        cancelled_ok = False
+        while time.time() < deadline:
+            st, raw = request(port, token, "GET", "/chat/agy-chat")
+            if st == 200 and "tc-slow" in raw:
+                cst, cbody = request(port, token, "POST", "/chat/agy-chat/cancel")
+                assert cst in (200, 202), (cst, cbody)
+                cancelled_ok = True
+                break
+            time.sleep(0.05)
+        t2.join(timeout=10)
+        assert cancelled_ok, "expected slow-turn tool call to be checkpointed and cancelled"
+        st, raw = request(port, token, "GET", "/chat/agy-chat")
+        assert st == 200, (st, raw)
+        after_stop = json.loads(raw).get("messages", [])
+        stop_tcs = all_tool_calls(after_stop)
+        assert any(m.get("role") == "assistant" and "Before tool text." in m.get("content", "") for m in after_stop), after_stop
+        assert any(tc.get("id") == "tc-fast" and tc.get("result", {}).get("exit_code") == 0 for tc in stop_tcs), after_stop
+        assert any(tc.get("id") == "tc-slow" and tc.get("result", {}).get("error") == "Stopped by user" for tc in stop_tcs), after_stop
+
+        # 12. QUEUE while busy runs queued message right after the active turn completes
+        q_result = {}
+        def run_queue_turn():
+            q_result["res"] = request(port, token, "POST", "/chat/agy-chat", {"message": "slow-turn"})
+        t3 = threading.Thread(target=run_queue_turn)
+        t3.start()
+        deadline = time.time() + 10
+        queued_ok = False
+        while time.time() < deadline:
+            st, raw = request(port, token, "GET", "/runs")
+            if st == 200 and "agy-chat" in raw:
+                qst, qbody = request(port, token, "POST", "/chat/agy-chat/queue", {"message": "queued-after-slow"})
+                assert qst in (200, 201, 202), (qst, qbody)
+                release_file.write_text("go")
+                queued_ok = True
+                break
+            time.sleep(0.05)
+        t3.join(timeout=10)
+        assert queued_ok, "expected active run for queue test"
+        deadline = time.time() + 10
+        queued_replied = False
+        while time.time() < deadline:
+            st, raw = request(port, token, "GET", "/chat/agy-chat")
+            if st == 200 and "AGY_REPLY" in raw and "queued-after-slow" in raw:
+                msgs = json.loads(raw).get("messages", [])
+                if any(m.get("role") == "assistant" and "queued-after-slow" in m.get("content", "") for m in msgs):
+                    queued_replied = True
+                    break
+            time.sleep(0.05)
+        assert queued_replied, "expected queued message to execute after slow ACP turn"
+
+        # 13. STEER while busy cuts the running ACP turn and answers the steered message
+        steer_result = {}
+        def run_steer_turn():
+            steer_result["res"] = request(port, token, "POST", "/chat/agy-chat", {"message": "slow-turn"})
+        t4 = threading.Thread(target=run_steer_turn)
+        t4.start()
+        deadline = time.time() + 10
+        steered_ok = False
+        while time.time() < deadline:
+            st, raw = request(port, token, "GET", "/runs")
+            if st == 200 and "agy-chat" in raw:
+                qst, qbody = request(port, token, "POST", "/chat/agy-chat/queue", {"message": "steered-mid-turn"})
+                assert qst in (200, 201, 202), (qst, qbody)
+                qid = json.loads(qbody).get("id")
+                assert qid, qbody
+                sst, sbody = request(port, token, "POST", f"/chat/agy-chat/queue/{qid}/steer")
+                assert sst in (200, 202), (sst, sbody)
+                steered_ok = True
+                break
+            time.sleep(0.05)
+        t4.join(timeout=10)
+        assert steered_ok, "expected active run for steer test"
+        st, body = steer_result["res"]
+        assert st == 200 and "steered-mid-turn" in body, (st, body)
+
+        print("PASS: Antigravity ACP auth, model discovery, cwd, security modes, hooks, persistence, stop, queue, steer, and permission bridging")
     finally:
         server.terminate()
         try:

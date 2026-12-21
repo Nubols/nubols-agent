@@ -855,6 +855,24 @@ json build_prompt_blocks(const json& request, bool include_history) {
         if (!msg.is_object())
             continue;
         const std::string role = msg.value("role", "");
+        if (role == "tool_use") {
+            const std::string name = msg.value("name", "tool");
+            std::string args = msg.contains("args") ? msg["args"].dump() : "{}";
+            if (args.size() > 300)
+                args = args.substr(0, 300) + "...";
+            std::string chunk = (count++ > 0 ? "\n\n" : "") + std::string("[Tool call: ") + name + "(" + args + ")]";
+            blocks.push_back({{"type", "text"}, {"text", std::move(chunk)}});
+            continue;
+        }
+        if (role == "tool_result") {
+            const std::string name = msg.value("name", "tool");
+            std::string res = msg.contains("result") ? msg["result"].dump() : "{}";
+            if (res.size() > 500)
+                res = res.substr(0, 500) + "...";
+            std::string chunk = (count++ > 0 ? "\n\n" : "") + std::string("[Tool result: ") + name + " -> " + res + "]";
+            blocks.push_back({{"type", "text"}, {"text", std::move(chunk)}});
+            continue;
+        }
         if (role != "user" && role != "event" && role != "assistant")
             continue;
         const std::string text = extract_text(msg);
@@ -1168,7 +1186,13 @@ private:
                     drain_cancelled_turn();
                 }
                 finished_ = true;
-                return Event::done_event();
+                for (const auto& [cid, info] : active_tools_)
+                    pending_.push_back(Event::external_tool_result(info.first, info.second, {{"error", "Stopped by user"}}, cid));
+                active_tools_.clear();
+                pending_.push_back(Event::done_event());
+                auto ev = std::move(pending_.front());
+                pending_.pop_front();
+                return ev;
             }
             if (std::chrono::steady_clock::now() - last_activity_ > kQuietLimit) {
                 drop_warm_session(chat_key_);

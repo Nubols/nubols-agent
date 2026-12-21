@@ -681,6 +681,22 @@ TurnResult run_turn(TurnRequest turn) {
             case EventType::ExternalToolCall:
                 saw_provider_output = true;
                 RunRegistry::instance().set_status(run_id, "running_tools");
+                if (!assistant_text.empty()) {
+                    messages.push_back({{"role", "assistant"},
+                                        {"content", std::move(assistant_text)},
+                                        {"created_at_ms", assistant_started_at_ms == 0 ? message_timestamp_ms() : assistant_started_at_ms},
+                                        {"completed_at_ms", message_timestamp_ms()}});
+                    assistant_text.clear();
+                    assistant_started_at_ms = 0;
+                    draft_bytes = 0;
+                }
+                messages.push_back({{"role", "tool_use"},
+                                    {"name", ev->tool_name},
+                                    {"id", ev->tool_id},
+                                    {"item_id", ev->tool_item_id},
+                                    {"created_at_ms", message_timestamp_ms()},
+                                    {"args", ev->tool_args}});
+                checkpoint();
                 if (cbs.on_tool_call_event)
                     cbs.on_tool_call_event({ev->tool_name, ev->tool_id, "", ev->tool_args, json::object()});
                 else if (cbs.on_tool_call)
@@ -689,6 +705,13 @@ TurnResult run_turn(TurnRequest turn) {
 
             case EventType::ExternalToolResult:
                 saw_provider_output = true;
+                messages.push_back({{"role", "tool_result"},
+                                    {"name", ev->tool_name},
+                                    {"id", ev->tool_id},
+                                    {"item_id", ev->tool_item_id},
+                                    {"created_at_ms", message_timestamp_ms()},
+                                    {"result", ev->protocol_data}});
+                checkpoint();
                 if (cbs.on_tool_result_event)
                     cbs.on_tool_result_event({ev->tool_name, ev->tool_id, "", ev->tool_args, ev->protocol_data});
                 else if (cbs.on_tool_result)
