@@ -56,7 +56,59 @@ def database():
     return entries
 
 
-def check_format(executable, files):
+def previous_release_ref():
+    """Return LINT_BASE if set, else the most recent v* tag reachable before HEAD."""
+    override = os.environ.get("LINT_BASE", "").strip()
+    if override:
+        return override
+    try:
+        # Exclude tags pointing at HEAD itself so re-running after tagging v0.3.3
+        # still diffs against v0.3.2.
+        tags = subprocess.check_output(
+            ["git", "tag", "--merged", "HEAD", "--sort=-v:refname", "v*"],
+            cwd=ROOT, text=True).splitlines()
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+        for tag in tags:
+            target = subprocess.check_output(
+                ["git", "rev-list", "-n", "1", tag], cwd=ROOT, text=True).strip()
+            if target and target != head:
+                return tag
+    except subprocess.CalledProcessError:
+        return None
+    return None
+
+
+def changed_since(base):
+    """Return paths changed between base and the working tree (incl. untracked)."""
+    diff = subprocess.check_output(
+        ["git", "diff", "--name-only", "--diff-filter=ACMR", "-z", base], cwd=ROOT)
+    untracked = subprocess.check_output(
+        ["git", "ls-files", "-z", "--others", "--exclude-standard"], cwd=ROOT)
+    return sorted({name for name in (diff + untracked).decode().split("\0") if name})
+
+
+def select_lint_files(entries, requested):
+    """Lint only changed src/ files since the previous release unless unsafe."""
+    if requested:
+        return requested, None
+    all_src = sorted(name for name in entries if name.startswith("src/"))
+    if os.environ.get("NUBOLS_FULL_LINT") == "1":
+        return all_src, "full (NUBOLS_FULL_LINT=1)"
+    base = previous_release_ref()
+    if not base:
+        return all_src, "full (no previous release tag)"
+    changed = changed_since(base)
+    full_triggers = [p for p in changed
+                     if p in {"Makefile", ".clang-tidy"}
+                     or p.startswith("mk/")
+                     or (p.split("/")[0] in {"src", "include"} and Path(p).suffix in {".h", ".hpp"})]
+    if full_triggers:
+        return all_src, f"full ({len(full_triggers)} header/build file(s) changed since {base})"
+    selected = [p for p in changed if p in entries and p.startswith("src/")]
+    return selected, f"incremental since {base}"
+
+
+def check_format(executable, files, label=None):
     """Report files needing formatting without dumping per-token diagnostics."""
     changed = []
     for name in files:
@@ -77,7 +129,8 @@ def check_format(executable, files):
             print(f"  ... {len(changed) - 40} more files", file=sys.stderr)
         print("Run make format with LLVM 18, review the changes, and commit them.", file=sys.stderr)
         return 1
-    print(f"PASS: formatting ({len(files)} files)")
+    suffix = f", {label}" if label else ""
+    print(f"PASS: formatting ({len(files)} files{suffix})")
     return 0
 
 
@@ -92,13 +145,26 @@ def main():
         executable = tool("clang-format")
         files = maintained_files()
         if args.action == "format-check":
-            return check_format(executable, files)
+            label = None
+            if os.environ.get("NUBOLS_FULL_FORMAT") != "1":
+                base = previous_release_ref()
+                if base:
+                    changed = set(changed_since(base))
+                    if ".clang-format" not in changed:
+                        files = [f for f in files if f in changed]
+                        label = f"incremental since {base}"
+            return check_format(executable, files, label)
         return subprocess.call([executable, "--style=file:" + str(ROOT / ".clang-format"), "-i", *files], cwd=ROOT)
     entries = database()
     if args.action == "database":
         return 0
     executable = tool("clang-tidy")
-    selected = args.files or sorted(name for name in entries if name.startswith("src/"))
+    selected, mode = select_lint_files(entries, args.files)
+    if mode:
+        print(f"Lint mode: {mode} ({len(selected)} file(s))", flush=True)
+    if not selected:
+        print("PASS: lint (no changed src files to check)", flush=True)
+        return 0
     for source in selected:
         if source not in entries:
             raise RuntimeError(f"No compile command for {source}")
