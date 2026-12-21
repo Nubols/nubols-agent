@@ -140,9 +140,9 @@ InteractiveTurn start_interactive_turn(const std::string& chat, const json& mess
                     if (!added.is_null()) {
                         json user_msg = added;
                         if (!user_msg.contains("created_at_ms")) {
-                            user_msg["created_at_ms"] =
-                                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
-                                    .count();
+                            user_msg["created_at_ms"] = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                            std::chrono::system_clock::now().time_since_epoch())
+                                                            .count();
                         }
                         messages.push_back(user_msg);
                         run->save(messages);

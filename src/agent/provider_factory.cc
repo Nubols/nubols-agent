@@ -5,7 +5,6 @@
 #include "remote/anthropic_source.hpp"
 #include "remote/antigravity_source.hpp"
 #include "remote/claude_cli_source.hpp"
-#include "tools/registry.hpp"
 #include "remote/codex_source.hpp"
 #include "remote/curl_source.hpp"
 #include "remote/model_catalog.hpp"
@@ -15,6 +14,7 @@
 #include "runtime/execution/job_budget.hpp"
 #include "runtime/execution/run_context.hpp"
 #include "session/session_manager.hpp"
+#include "tools/registry.hpp"
 
 #include <algorithm>
 #include <cctype>

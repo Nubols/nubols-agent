@@ -682,10 +682,11 @@ TurnResult run_turn(TurnRequest turn) {
                 saw_provider_output = true;
                 RunRegistry::instance().set_status(run_id, "running_tools");
                 if (!assistant_text.empty()) {
-                    messages.push_back({{"role", "assistant"},
-                                        {"content", std::move(assistant_text)},
-                                        {"created_at_ms", assistant_started_at_ms == 0 ? message_timestamp_ms() : assistant_started_at_ms},
-                                        {"completed_at_ms", message_timestamp_ms()}});
+                    messages.push_back(
+                        {{"role", "assistant"},
+                         {"content", std::move(assistant_text)},
+                         {"created_at_ms", assistant_started_at_ms == 0 ? message_timestamp_ms() : assistant_started_at_ms},
+                         {"completed_at_ms", message_timestamp_ms()}});
                     assistant_text.clear();
                     assistant_started_at_ms = 0;
                     draft_bytes = 0;

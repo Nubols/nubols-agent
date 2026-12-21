@@ -1031,9 +1031,9 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
         tool_waiting = approval.has_value();
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - thinking_since).count();
         const auto tool_elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - tool_started).count();
-        const int frame = approval                ? -1
-                          : pending_tool          ? int(std::max<long long>(0, tool_elapsed) / 150)
-                          : !preparing_tool.empty() ? int(std::max<long long>(0, elapsed) / 150)
+        const int frame = approval                     ? -1
+                          : pending_tool               ? int(std::max<long long>(0, tool_elapsed) / 150)
+                          : !preparing_tool.empty()    ? int(std::max<long long>(0, elapsed) / 150)
                           : thinking && elapsed >= 150 ? int(elapsed / 150)
                                                        : -1;
         const auto previews = queue_lines();

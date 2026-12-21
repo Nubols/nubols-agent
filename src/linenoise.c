@@ -577,41 +577,41 @@ static int utf8CharWidth(uint32_t cp) {
      * - CJK Unified Ideographs and Extensions
      * - Fullwidth forms
      * - Various emoji ranges */
-    if (cp >= 0x1100 && (cp <= 0x115F ||                                   /* Hangul Jamo */
-                         cp == 0x2329 || cp == 0x232A ||                   /* Angle brackets */
-                         (cp >= 0x231A && cp <= 0x231B) ||                 /* Watch, Hourglass */
-                         (cp >= 0x23E9 && cp <= 0x23F3) ||                 /* Various symbols */
-                         (cp >= 0x23F8 && cp <= 0x23FA) ||                 /* Various symbols */
-                         (cp >= 0x25AA && cp <= 0x25AB) ||                 /* Small squares */
-                         (cp >= 0x25B6 && cp <= 0x25C0) ||                 /* Play/reverse buttons */
-                         (cp >= 0x25FB && cp <= 0x25FE) ||                 /* Squares */
-                         (cp >= 0x2600 && cp <= 0x26FF) ||                 /* Misc Symbols (sun, cloud, circles) */
-                         cp == 0x2705 || cp == 0x270A || cp == 0x270B ||   /* Dingbat emoji (✅ ✊ ✋) */
-                         cp == 0x2728 || cp == 0x274C || cp == 0x274E ||   /* ✨ ❌ ❎ */
-                         (cp >= 0x2753 && cp <= 0x2755) || cp == 0x2757 || /* ❓ ❔ ❕ ❗ */
-                         (cp >= 0x2795 && cp <= 0x2797) ||                 /* ➕ ➖ ➗ */
-                         cp == 0x27B0 || cp == 0x27BF ||                   /* ➰ ➿ */
-                         (cp >= 0x2934 && cp <= 0x2935) ||                 /* Arrows */
-                         (cp >= 0x2B05 && cp <= 0x2B07) ||                 /* Arrows */
-                         (cp >= 0x2B1B && cp <= 0x2B1C) ||                 /* Squares */
-                         cp == 0x2B50 || cp == 0x2B55 ||                   /* Star, circle */
-                         (cp >= 0x2E80 && cp <= 0xA4CF && cp != 0x303F) || /* CJK ... Yi */
-                         (cp >= 0xAC00 && cp <= 0xD7A3) ||                 /* Hangul Syllables */
-                         (cp >= 0xF900 && cp <= 0xFAFF) ||                 /* CJK Compatibility Ideographs */
-                         (cp >= 0xFE10 && cp <= 0xFE1F) ||                 /* Vertical forms */
-                         (cp >= 0xFE30 && cp <= 0xFE6F) ||                 /* CJK Compatibility Forms */
-                         (cp >= 0xFF00 && cp <= 0xFF60) ||                 /* Fullwidth Forms */
-                         (cp >= 0xFFE0 && cp <= 0xFFE6) ||                 /* Fullwidth Signs */
-                         cp == 0x1F004 || cp == 0x1F0CF ||                 /* Mahjong, Playing Card */
+    if (cp >= 0x1100 && (cp <= 0x115F ||                                      /* Hangul Jamo */
+                         cp == 0x2329 || cp == 0x232A ||                      /* Angle brackets */
+                         (cp >= 0x231A && cp <= 0x231B) ||                    /* Watch, Hourglass */
+                         (cp >= 0x23E9 && cp <= 0x23F3) ||                    /* Various symbols */
+                         (cp >= 0x23F8 && cp <= 0x23FA) ||                    /* Various symbols */
+                         (cp >= 0x25AA && cp <= 0x25AB) ||                    /* Small squares */
+                         (cp >= 0x25B6 && cp <= 0x25C0) ||                    /* Play/reverse buttons */
+                         (cp >= 0x25FB && cp <= 0x25FE) ||                    /* Squares */
+                         (cp >= 0x2600 && cp <= 0x26FF) ||                    /* Misc Symbols (sun, cloud, circles) */
+                         cp == 0x2705 || cp == 0x270A || cp == 0x270B ||      /* Dingbat emoji (✅ ✊ ✋) */
+                         cp == 0x2728 || cp == 0x274C || cp == 0x274E ||      /* ✨ ❌ ❎ */
+                         (cp >= 0x2753 && cp <= 0x2755) || cp == 0x2757 ||    /* ❓ ❔ ❕ ❗ */
+                         (cp >= 0x2795 && cp <= 0x2797) ||                    /* ➕ ➖ ➗ */
+                         cp == 0x27B0 || cp == 0x27BF ||                      /* ➰ ➿ */
+                         (cp >= 0x2934 && cp <= 0x2935) ||                    /* Arrows */
+                         (cp >= 0x2B05 && cp <= 0x2B07) ||                    /* Arrows */
+                         (cp >= 0x2B1B && cp <= 0x2B1C) ||                    /* Squares */
+                         cp == 0x2B50 || cp == 0x2B55 ||                      /* Star, circle */
+                         (cp >= 0x2E80 && cp <= 0xA4CF && cp != 0x303F) ||    /* CJK ... Yi */
+                         (cp >= 0xAC00 && cp <= 0xD7A3) ||                    /* Hangul Syllables */
+                         (cp >= 0xF900 && cp <= 0xFAFF) ||                    /* CJK Compatibility Ideographs */
+                         (cp >= 0xFE10 && cp <= 0xFE1F) ||                    /* Vertical forms */
+                         (cp >= 0xFE30 && cp <= 0xFE6F) ||                    /* CJK Compatibility Forms */
+                         (cp >= 0xFF00 && cp <= 0xFF60) ||                    /* Fullwidth Forms */
+                         (cp >= 0xFFE0 && cp <= 0xFFE6) ||                    /* Fullwidth Signs */
+                         cp == 0x1F004 || cp == 0x1F0CF ||                    /* Mahjong, Playing Card */
                          cp == 0x1F18E || (cp >= 0x1F191 && cp <= 0x1F19A) || /* Enclosed Alphanumerics */
-                         (cp >= 0x1F1E6 && cp <= 0x1F1FF) ||               /* Regional Indicators (flags) */
-                         (cp >= 0x1F201 && cp <= 0x1F251) ||               /* Enclosed Ideographic Supplement */
-                         (cp >= 0x1F300 && cp <= 0x1F64F) ||               /* Misc Symbols and Emoticons */
-                         (cp >= 0x1F680 && cp <= 0x1F6FF) ||               /* Transport and Map Symbols */
+                         (cp >= 0x1F1E6 && cp <= 0x1F1FF) ||                  /* Regional Indicators (flags) */
+                         (cp >= 0x1F201 && cp <= 0x1F251) ||                  /* Enclosed Ideographic Supplement */
+                         (cp >= 0x1F300 && cp <= 0x1F64F) ||                  /* Misc Symbols and Emoticons */
+                         (cp >= 0x1F680 && cp <= 0x1F6FF) ||                  /* Transport and Map Symbols */
                          (cp >= 0x1F7E0 && cp <= 0x1F7EB) || cp == 0x1F7F0 || /* Colored circles/squares (🟡 🟢) */
-                         (cp >= 0x1F900 && cp <= 0x1F9FF) ||               /* Supplemental Symbols */
-                         (cp >= 0x1FA00 && cp <= 0x1FAFF) ||               /* Chess, Extended-A */
-                         (cp >= 0x20000 && cp <= 0x2FFFF)))                /* CJK Extension B and beyond */
+                         (cp >= 0x1F900 && cp <= 0x1F9FF) ||                  /* Supplemental Symbols */
+                         (cp >= 0x1FA00 && cp <= 0x1FAFF) ||                  /* Chess, Extended-A */
+                         (cp >= 0x20000 && cp <= 0x2FFFF)))                   /* CJK Extension B and beyond */
         return 2;
 
     return 1; /* Default: single width */

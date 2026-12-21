@@ -495,10 +495,10 @@ json extract_nubols_mcp_tools(const json& request) {
         const std::string name = tool.value("name", "");
         if (name.empty() || is_antigravity_native_tool(name) || name.find("__") != std::string::npos)
             continue;
-        json schema = tool.contains("input_schema") && tool["input_schema"].is_object()
-                          ? tool["input_schema"]
-                          : (tool.contains("parameters") && tool["parameters"].is_object() ? tool["parameters"]
-                                                                                           : json{{"type", "object"}});
+        json schema =
+            tool.contains("input_schema") && tool["input_schema"].is_object()
+                ? tool["input_schema"]
+                : (tool.contains("parameters") && tool["parameters"].is_object() ? tool["parameters"] : json{{"type", "object"}});
         out.push_back({{"name", name}, {"description", tool.value("description", "")}, {"inputSchema", std::move(schema)}});
     }
     return out;
@@ -588,8 +588,7 @@ private:
         const json body = json::parse(req.body, nullptr, false);
         if (!body.is_object()) {
             res.status = 400;
-            res.set_content(R"({"jsonrpc":"2.0","error":{"code":-32700,"message":"Invalid JSON"},"id":null})",
-                            "application/json");
+            res.set_content(R"({"jsonrpc":"2.0","error":{"code":-32700,"message":"Invalid JSON"},"id":null})", "application/json");
             return;
         }
         if (!body.contains("id")) {
@@ -637,13 +636,13 @@ private:
                 ctx = run_context_;
             }
             if (!allowed) {
-                res.set_content(json{{"jsonrpc", "2.0"},
-                                     {"id", id},
-                                     {"result",
-                                      {{"content", json::array({{{"type", "text"}, {"text", "Tool not active: " + name}}})},
-                                       {"isError", true}}}}
-                                    .dump(),
-                                "application/json");
+                res.set_content(
+                    json{{"jsonrpc", "2.0"},
+                         {"id", id},
+                         {"result",
+                          {{"content", json::array({{{"type", "text"}, {"text", "Tool not active: " + name}}})}, {"isError", true}}}}
+                        .dump(),
+                    "application/json");
                 return;
             }
             AntigravityToolRunner runner;
@@ -662,18 +661,16 @@ private:
             }
             const bool is_error = result.is_object() && result.contains("error") && result["error"].is_string() &&
                                   !result["error"].get<std::string>().empty();
-            res.set_content(json{{"jsonrpc", "2.0"},
-                                 {"id", id},
-                                 {"result",
-                                  {{"content", json::array({{{"type", "text"}, {"text", result.dump()}}})},
-                                   {"isError", is_error}}}}
-                                .dump(),
-                            "application/json");
+            res.set_content(
+                json{{"jsonrpc", "2.0"},
+                     {"id", id},
+                     {"result", {{"content", json::array({{{"type", "text"}, {"text", result.dump()}}})}, {"isError", is_error}}}}
+                    .dump(),
+                "application/json");
             return;
         }
-        res.set_content(
-            json{{"jsonrpc", "2.0"}, {"id", id}, {"error", {{"code", -32601}, {"message", "Method not found"}}}}.dump(),
-            "application/json");
+        res.set_content(json{{"jsonrpc", "2.0"}, {"id", id}, {"error", {{"code", -32601}, {"message", "Method not found"}}}}.dump(),
+                        "application/json");
     }
 
     httplib::Server server_;
