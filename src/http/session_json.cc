@@ -110,7 +110,7 @@ json agents_index_json() {
     return json{{"agents", arr}, {"default", std::move(default_entry)}};
 }
 
-json session_state_json(const std::string& chat_name) {
+json session_state_json(const std::string& chat_name, bool with_request_log) {
     SessionExplanation explanation = explain_session(chat_name);
     json out = session_explanation_json(explanation);
 
@@ -139,8 +139,8 @@ json session_state_json(const std::string& chat_name) {
     const SecurityMode persisted_security = load_session_security_mode(chat_name);
     out["security_mode_override"] =
         persisted_security == SecurityMode::Default ? json(nullptr) : json(security_mode_name(persisted_security));
-    json usage = load_session_usage(chat_name);
-    out["llm_request_log"] = usage.value("llm_request_log", json::array());
+    if (with_request_log)
+        out["llm_request_log"] = load_session_usage(chat_name).value("llm_request_log", json::array());
     return out;
 }
 

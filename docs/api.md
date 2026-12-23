@@ -382,6 +382,12 @@ output is saved and the endpoint returns `202` with
 `{"ok":true,"status":"cancelling"}`. The queue is kept: the next queued item
 runs after the stopped turn. The request is `404` if no turn is active.
 
+### `GET /chat/:name/session?view=settings`
+
+The session state without `llm_request_log`, the record of every model request,
+which grows with the chat. Clients that only show the session's agent, model,
+effort and security should ask for this view.
+
 ### `GET /chat/:name?view=outline`
 
 Every prompt of the chat with the start of its answer, for a list of prompts

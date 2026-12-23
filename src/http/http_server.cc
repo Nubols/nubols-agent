@@ -597,10 +597,13 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     // Returns the effective runtime config for the session: what model is
     // actually used, which tools are active and their permissions, etc.
     // Works even for sessions that have never sent a message (returns defaults).
+    // ?view=settings leaves out the log of every model request, which grows
+    // with the chat.
     svr.Get(R"(/chat/([^/]+)/session)", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
         std::string chat_name = req.matches[1];
-        res.set_content(session_state_json(chat_name).dump(), "application/json");
+        const bool with_request_log = req.get_param_value("view") != "settings";
+        res.set_content(session_state_json(chat_name, with_request_log).dump(), "application/json");
     });
 
     // Change the directory used by relative Bash and file-tool paths without
