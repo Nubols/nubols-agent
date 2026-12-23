@@ -266,6 +266,11 @@ with tempfile.TemporaryDirectory(prefix='nubols-live-') as directory:
         assert history[0]['request_id'] == identity and history[-1]['content'] == 'reply', history
         settings = json.loads((state / 'chats/Live_test.session').read_text())
         assert len([e for e in settings['llm_request_log'] if e['purpose'] == 'title']) == 1
+        with request('/chat/Live_test/session') as response:
+            full = json.loads(response.read())
+        with request('/chat/Live_test/session?view=settings') as response:
+            light = json.loads(response.read())
+        assert full.pop('llm_request_log') and light == full, light
         rejected('/chat/Live_test/title/apply', 409, {'request_id': identity})
         name, identity = with_title('Keep my choice')
         with request('/chat/' + name + '/title', {'title': 'Chosen title'}, 'PUT'):
