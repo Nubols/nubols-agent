@@ -236,6 +236,11 @@ int main() {
         assert(std::abs(day["plan_api_cost"].get<double>() - *expected) < 1e-12);
         assert(day["estimated_api_cost"] == 0.0 && day["priced_requests"] == 0); // plan cost stays out of API cost
         assert(priced["subscriptions"][0]["pricedRequests"] == 1);
+        // The dashboard shows the same plan value as /usage, by model and by session.
+        const auto page = nebula::runtime::usage_dashboard_snapshot(7, std::time(nullptr) + 1);
+        const auto micros = std::llround(*expected * 1000000.0);
+        assert(page["totals"]["planCostMicrousd"] == micros && page["totals"]["estimatedCostMicrousd"] == 0);
+        assert(page["models"][0]["planCostMicrousd"] == micros && page["sessions"][0]["planCostMicrousd"] == micros);
         assert(delete_chat("plan-pricing"));
         nebula::runtime::clear_usage_statistics();
     }

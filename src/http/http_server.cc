@@ -132,11 +132,16 @@ void pending_input_route(const httplib::Request& req, httplib::Response& res) {
 void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     install_http_security(svr, security);
     // Start with 4 idle worker threads and scale dynamically up to the pool
-    // maximum under concurrency, shrinking back after 3s idle.
-    nebula::http::install_admission(svr, 4);
-    const size_t http_maximum = CPPHTTPLIB_THREAD_POOL_MAX_COUNT;
-    const size_t stream_capacity = http_maximum > 4 ? http_maximum - 4 : 1;
-    auto stream_slots = std::make_shared<nebula::http::StreamSlots>(stream_capacity);
+    // maximum under concurrency, shrinking back after 3s idle. A stream holds
+    // its thread, for up to 2s after its client left, and so does an idle
+    // connection for 5s: several apps switching chats need far more threads
+    // than cores, all of them waiting.
+    constexpr size_t chat_streams = 80, status_streams = 24, requests = 24;
+    nebula::http::install_admission(svr, 4, chat_streams + status_streams + requests);
+    auto stream_slots = std::make_shared<nebula::http::StreamSlots>(chat_streams);
+    // Each app's status stream says whether the runtime is reachable, so the
+    // streams of its chats must not be able to take its place.
+    auto status_slots = std::make_shared<nebula::http::StreamSlots>(status_streams);
     svr.set_payload_max_length(10 * 1024 * 1024);
     nebula::http::setup_workspace_routes(svr);
     nebula::http::setup_auth_routes(svr);
@@ -201,8 +206,8 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     //
     // GET /runs
     // Returns every in-flight agent run, suitable for TUI/web activity views.
-    svr.Get("/runs/events", [stream_slots](const httplib::Request&, httplib::Response& res) {
-        auto slot = stream_slots->acquire(res);
+    svr.Get("/runs/events", [status_slots](const httplib::Request&, httplib::Response& res) {
+        auto slot = status_slots->acquire(res);
         if (!slot)
             return;
         set_cors(res);
