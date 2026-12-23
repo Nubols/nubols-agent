@@ -3,6 +3,7 @@
 #include "agent/callbacks.hpp"
 #include "runtime/execution/event_channel.hpp"
 
+#include <chrono>
 #include <memory>
 
 inline RunCallbacks make_event_run_callbacks(const std::shared_ptr<EventChannel>& pipe,
@@ -27,7 +28,15 @@ inline RunCallbacks make_event_run_callbacks(const std::shared_ptr<EventChannel>
         publish({{"type", "thinking"}, {"content", text}});
     };
     cbs.on_tool_call_event = [publish](const ToolCallbackEvent& event) {
-        publish({{"type", "tool_call"}, {"id", event.id}, {"item_id", event.item_id}, {"name", event.name}, {"args", event.args}});
+        // The start time lets a client that joins later show how long it has run.
+        publish(
+            {{"type", "tool_call"},
+             {"id", event.id},
+             {"item_id", event.item_id},
+             {"name", event.name},
+             {"args", event.args},
+             {"created_at_ms",
+              std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count()}});
     };
     cbs.on_tool_result_event = [publish](const ToolCallbackEvent& event) {
         publish({{"type", "tool_result"},

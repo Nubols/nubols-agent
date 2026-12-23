@@ -382,6 +382,18 @@ output is saved and the endpoint returns `202` with
 `{"ok":true,"status":"cancelling"}`. The queue is kept: the next queued item
 runs after the stopped turn. The request is `404` if no turn is active.
 
+### `GET /chat/:name?view=outline`
+
+Every prompt of the chat with the start of its answer, for a list of prompts
+that covers messages not loaded yet. `index` is the prompt's
+`history_start_index`; `prompt` and `reply` are cut to 300 and 600 bytes.
+Steered messages are left out.
+
+```json
+{"chat": "main", "history_revision": "…",
+ "outline": [{"index": 0, "prompt": "Fix the login test", "reply": "The test expected…"}]}
+```
+
 ### `GET /chat/:name?view=transcript`
 
 With `features.history_transcript`, request a complete display transcript
@@ -693,7 +705,7 @@ data: [DONE]
 |------------|--------|-------------|
 | `text` | `content` | Streamed assistant text |
 | `thinking` | `content` | Transient live reasoning. It is not stored in chat history or sent back to the provider. |
-| `tool_call` | `name`, `args` | Tool about to execute |
+| `tool_call` | `name`, `args`, `created_at_ms` | Tool about to execute, and when it started |
 | `tool_result` | `name`, `result` | Tool execution result |
 | `status` | `status: "stopped"` | Turn stopped after the provider response drained |
 | `[DONE]` | — | Turn complete (literal string, not JSON) |

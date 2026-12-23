@@ -129,6 +129,14 @@ int main() {
     const json first = page_of_api_messages(turns, 10, 2);
     require(first["messages"].size() == 2 && !first.value("has_more", true) && first.value("first_index", -1) == 0,
             "the first page has no more");
+    json described = turns;
+    described[2]["content"] = std::string(299, 'x') + "\u00e9 and more";
+    described.push_back({{"role", "user"}, {"content", "aside"}, {"steered", true}, {"history_start_index", 6}});
+    const json outline = outline_of_api_messages(described);
+    require(outline.size() == 3 && outline[0]["prompt"] == "q0" && outline[0]["reply"] == "a0" && outline[2].value("index", -1) == 4,
+            "the outline lists every prompt with its answer, without steered messages");
+    require(outline[1]["prompt"] == std::string(299, 'x') && !outline[1].dump().empty(),
+            "an outline text is not cut inside a character");
     json steered = turns;
     steered[4]["steered"] = true;
     require(page_of_api_messages(steered, 1)["messages"][0]["content"] == "q1", "a steered message does not start a page");

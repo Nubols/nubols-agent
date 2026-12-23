@@ -177,7 +177,8 @@ json request_usage_identity(const std::string& provider, const std::string& mode
     // A configured model_prices entry wins; otherwise use the models.dev catalog.
     if ((!prices.is_object() || !prices.contains(key)) && catalog_priced_endpoint(provider, endpoint))
         pricing = registry_model_prices(provider, bare);
-    const bool subscription = provider == "codex" || provider == "openai-chatgpt" || provider == "opencode-go";
+    const bool subscription =
+        provider == "codex" || provider == "openai-chatgpt" || provider == "opencode-go" || provider == "antigravity";
     const bool api = !subscription && (!pricing.empty() || provider == "openai" || provider == "anthropic");
     const bool free_local = !subscription && local && pricing.empty();
     return {{"model", model},
