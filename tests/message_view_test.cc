@@ -1,3 +1,4 @@
+#include "http/chat_view_cache.hpp"
 #include "http/message_view.hpp"
 
 #include <cstdlib>
@@ -140,6 +141,20 @@ int main() {
     json steered = turns;
     steered[4]["steered"] = true;
     require(page_of_api_messages(steered, 1)["messages"][0]["content"] == "q1", "a steered message does not start a page");
+
+    nebula::http::ChatViewCache cache(40);
+    nebula::platform::FileStamp saved, changed;
+    changed.size = 1;
+    cache.put("a", saved, "1234567890");
+    require(cache.get("a", saved) == "1234567890", "an unchanged chat is answered from the cache");
+    require(!cache.get("a", changed) && !cache.get("a", saved), "a changed chat drops its answer");
+    cache.put("large", saved, std::string(11, 'x'));
+    require(!cache.get("large", saved), "one large answer does not take the whole cache");
+    for (const char* key : {"a", "b", "c", "d"})
+        cache.put(key, saved, "1234567890");
+    cache.get("a", saved);
+    cache.put("e", saved, "1234567890");
+    require(cache.get("a", saved) && !cache.get("b", saved) && cache.get("e", saved), "the least recently used answer goes first");
 
     std::cout << "PASS: timestamped API message projection\n";
     return 0;

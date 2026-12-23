@@ -271,6 +271,20 @@ with tempfile.TemporaryDirectory(prefix='nubols-live-') as directory:
         with request('/chat/Live_test/session?view=settings') as response:
             light = json.loads(response.read())
         assert full.pop('llm_request_log') and light == full, light
+        # A chat's latest page and outline are kept until its history changes.
+        def view(query):
+            with request('/chat/Live_test?' + query) as response:
+                return json.loads(response.read())
+        for _ in range(2):
+            page, outline = view('limit=20'), view('view=outline&limit=1')
+            assert page['messages'][-1]['content'] == 'reply' and len(outline['outline']) == 1, (page, outline)
+        saved = state / 'chats/Live_test.json'
+        original = saved.read_text()
+        saved.write_text(json.dumps(history + [{'role': 'user', 'content': 'one more'}]))
+        page, outline = view('limit=20'), view('view=outline&limit=1')
+        assert page['messages'][-1]['content'] == 'one more' and len(outline['outline']) == 2, (page, outline)
+        assert page['history_revision'] == outline['history_revision'] != 'missing'
+        saved.write_text(original)
         rejected('/chat/Live_test/title/apply', 409, {'request_id': identity})
         name, identity = with_title('Keep my choice')
         with request('/chat/' + name + '/title', {'title': 'Chosen title'}, 'PUT'):

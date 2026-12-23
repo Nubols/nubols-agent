@@ -4,6 +4,7 @@
 #include "config/config.hpp"
 #include "hooks/hooks_runner.hpp"
 #include "http/agent_request.hpp"
+#include "http/chat_view_cache.hpp"
 #include "http/configuration_routes.hpp"
 #include "http/message_view.hpp"
 #include "http/response.hpp"
@@ -1030,9 +1031,24 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
                             "application/json");
             return;
         }
-        const auto snapshot = load_chat_snapshot(name);
         const bool hide_thinking = load_config().value("hide_thinking", false);
-        if (req.get_param_value("view") == "transcript") {
+        const std::string view = req.get_param_value("view");
+        static nebula::http::ChatViewCache views;
+        const std::string page_key = name + "\n" + std::to_string(hide_thinking) + "\npage\n" + std::to_string(limit);
+        const std::string outline_key = name + "\n" + std::to_string(hide_thinking) + "\noutline";
+        const bool latest_page = view.empty() && limit && before < 0;
+        nebula::platform::FileStamp stamp;
+        const bool stamped = (latest_page || view == "outline") && chat_history_stamp(name, stamp);
+        if (stamped)
+            if (auto body = views.get(latest_page ? page_key : outline_key, stamp)) {
+                res.set_content(std::move(*body), "application/json");
+                return;
+            }
+        const auto snapshot = load_chat_snapshot(name);
+        // Written while it was read: the stamp may be of the older history.
+        nebula::platform::FileStamp after;
+        const bool keep = stamped && chat_history_stamp(name, after) && after == stamp;
+        if (view == "transcript") {
             if (limit) {
                 res.status = 400;
                 res.set_content("transcript view requires a complete history", "text/plain");
@@ -1045,12 +1061,20 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
             return;
         }
         json messages = collapse_messages_for_api(snapshot.messages, hide_thinking);
-        if (req.get_param_value("view") == "outline") {
-            const json body = {
-                {"chat", name}, {"history_revision", snapshot.revision}, {"outline", outline_of_api_messages(messages)}};
-            res.set_content(body.dump(), "application/json");
+        const auto outline = [&] {
+            return json{{"chat", name}, {"history_revision", snapshot.revision}, {"outline", outline_of_api_messages(messages)}}
+                .dump();
+        };
+        if (view == "outline") {
+            std::string body = outline();
+            if (keep)
+                views.put(outline_key, stamp, body);
+            res.set_content(std::move(body), "application/json");
             return;
         }
+        // The outline is asked for next; it is cheap while the history is loaded.
+        if (keep && latest_page)
+            views.put(outline_key, stamp, outline());
         json body = {{"chat", name}, {"history_revision", snapshot.revision}};
         if (limit) {
             json page = page_of_api_messages(messages, limit, before);
@@ -1061,7 +1085,10 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         for (auto& message : messages)
             message["history_revision"] = snapshot.revision;
         body["messages"] = std::move(messages);
-        res.set_content(body.dump(), "application/json");
+        std::string text = body.dump();
+        if (keep && latest_page)
+            views.put(page_key, stamp, text);
+        res.set_content(std::move(text), "application/json");
     });
 
     svr.Post(R"(/chat/([^/]+)/fork)", [](const httplib::Request& req, httplib::Response& res) {
