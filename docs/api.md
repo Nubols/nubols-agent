@@ -890,7 +890,10 @@ See [hooks.md](hooks.md) for configuration details.
 `requests`, `measuredRequests`, `missingUsageRequests`, `inputTokens`,
 `outputTokens`, `cachedTokens` and `totalTokens`. The token counts sum only
 requests with reported usage. Subscription usage is excluded from estimated
-API spend. These totals cover requests made through this Nubols runtime.
+API spend. The dashboard's totals, sessions, models and days have it as
+`planCostMicrousd`: what the plan's requests would cost at API list prices,
+beside `estimatedCostMicrousd` for requests billed by the token.
+These totals cover requests made through this Nubols runtime.
 Consult the provider's usage page for plan-wide usage and remaining limits.
 
 ## Cost sources

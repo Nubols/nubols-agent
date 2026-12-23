@@ -190,6 +190,25 @@ json request_usage_identity(const std::string& provider, const std::string& mode
                                           : "unknown"},
             {"pricing_snapshot", std::move(pricing)}};
 }
+// What a plan request would have cost at the API list price of its model. Plans
+// are not billed per token. Each model's price is looked up once.
+class PlanPrices {
+public:
+    std::optional<double> estimate(const json& record, const std::string& provider, const json& tokens) {
+        const std::string model = record.value("model", "");
+        auto [entry, added] = prices_.try_emplace(provider + "/" + model);
+        if (added) {
+            const auto captured = record.value("pricing_snapshot", json::object());
+            entry->second = captured.is_object() && !captured.empty() ? captured : registry_model_prices(provider, model);
+        }
+        return list_price_estimate(entry->second, tokens.value("input", 0LL), tokens.value("output", 0LL),
+                                   tokens.value("cached", 0LL));
+    }
+
+private:
+    std::map<std::string, json> prices_;
+};
+
 static json usage_snapshot_for_records(int days, long long now, const json& records) {
     if (!now)
         now = std::time(nullptr);
@@ -224,18 +243,7 @@ static json usage_snapshot_for_records(int days, long long now, const json& reco
                                           {"missing_usage_requests", 0LL}};
     }
     std::map<std::string, json> subscriptions;
-    // Plan requests are not billed per token; they are shown at the API list
-    // price of the same model, looked up once per model.
-    std::map<std::string, json> plan_prices;
-    auto plan_price_snapshot = [&](const json& record, const std::string& provider) -> const json& {
-        const std::string model = record.value("model", "");
-        auto [entry, added] = plan_prices.try_emplace(provider + "/" + model);
-        if (added) {
-            const auto captured = record.value("pricing_snapshot", json::object());
-            entry->second = captured.is_object() && !captured.empty() ? captured : registry_model_prices(provider, model);
-        }
-        return entry->second;
-    };
+    PlanPrices plan_prices;
     long long legacy_requests = 0;
     for (const auto& record : records) {
         if (!record.is_object())
@@ -286,8 +294,7 @@ static json usage_snapshot_for_records(int days, long long now, const json& reco
                 increment("outputTokens", measured.value("output", 0LL));
                 increment("cachedTokens", measured.value("cached", 0LL));
                 increment("totalTokens", measured.value("total", 0LL));
-                if (const auto amount = list_price_estimate(plan_price_snapshot(record, provider), measured.value("input", 0LL),
-                                                            measured.value("output", 0LL), measured.value("cached", 0LL))) {
+                if (const auto amount = plan_prices.estimate(record, provider, measured)) {
                     add("plan_priced_requests");
                     day["plan_api_cost"] = day["plan_api_cost"].get<double>() + *amount;
                     increment("pricedRequests");
@@ -345,9 +352,12 @@ json usage_dashboard_snapshot(int days, long long now) {
     const auto daily = usage_snapshot_for_records(days, now, records);
     const auto empty_totals = [] {
         return json{{"modelTurns", 0LL},      {"inputTokens", 0LL}, {"outputTokens", 0LL},          {"cachedTokens", 0LL},
-                    {"reasoningTokens", 0LL}, {"totalTokens", 0LL}, {"estimatedCostMicrousd", 0LL}, {"cacheSavingsMicrousd", 0LL}};
+                    {"reasoningTokens", 0LL}, {"totalTokens", 0LL}, {"estimatedCostMicrousd", 0LL}, {"cacheSavingsMicrousd", 0LL},
+                    {"planCostMicrousd", 0LL}};
     };
-    const auto accumulate = [](json& total, const json& event) {
+    PlanPrices plan_prices;
+    const auto accumulate = [](json& total, const json& event, long long plan_cost) {
+        total["planCostMicrousd"] = total["planCostMicrousd"].get<long long>() + plan_cost;
         total["modelTurns"] = total["modelTurns"].get<long long>() + 1;
         const auto tokens = event.value("tokens", json::object());
         if (tokens.value("measured", false)) {
@@ -400,14 +410,19 @@ json usage_dashboard_snapshot(int days, long long now) {
             model_timeline[daily_key] = empty_totals();
             model_timeline[daily_key].update({{"date", day}, {"provider", provider}, {"model", model}});
         }
-        for (json* target : {&totals, &timeline[day], &models[model_key], &sessions[session], &model_timeline[daily_key]})
-            accumulate(*target, event);
-        sessions[session]["lastOccurredAt"] = std::max(sessions[session]["lastOccurredAt"].get<long long>(), timestamp * 1000);
+        const auto price = event.value("price_estimate", json::object()).value("status", "unknown_pricing");
+        const bool subscription = price == "subscription" || event.value("billing_kind", "") == "subscription";
         const bool measured = event["tokens"].value("measured", false);
+        long long plan_cost = 0;
+        if (subscription && measured)
+            if (const auto amount = plan_prices.estimate(event, provider, event["tokens"]))
+                plan_cost = std::llround(*amount * 1000000.0);
+        for (json* target : {&totals, &timeline[day], &models[model_key], &sessions[session], &model_timeline[daily_key]})
+            accumulate(*target, event, plan_cost);
+        sessions[session]["lastOccurredAt"] = std::max(sessions[session]["lastOccurredAt"].get<long long>(), timestamp * 1000);
         const char* coverage = measured ? "measuredRequests" : "missingUsageRequests";
         completeness[coverage] = completeness[coverage].get<long long>() + 1;
-        const auto price = event.value("price_estimate", json::object()).value("status", "unknown_pricing");
-        if (price == "subscription" || event.value("billing_kind", "") == "subscription")
+        if (subscription)
             completeness["subscriptionRequests"] = completeness["subscriptionRequests"].get<long long>() + 1;
         else if (price != "estimated_api_cost")
             completeness["unknownPricingRequests"] = completeness["unknownPricingRequests"].get<long long>() + 1;
