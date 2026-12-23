@@ -1149,6 +1149,31 @@ private:
         warm_->proc->send({{"jsonrpc", "2.0"}, {"id", id}, {"result", {{"outcome", outcome}}}});
     }
 
+    // Antigravity counts cached input apart from inputTokens, and reports a
+    // turn's tokens added up over its steps. `used` is what the context holds.
+    void push_usage(const json& response) {
+        const json result = response.value("result", json::object());
+        const json reported = result.is_object() ? result.value("usage", json::object()) : json::object();
+        if (!reported.is_object())
+            return;
+        const auto count = [&](const char* key) {
+            const auto it = reported.find(key);
+            return it != reported.end() && it->is_number_integer() ? std::max(0LL, it->get<long long>()) : 0LL;
+        };
+        const long long cached = count("cachedReadTokens");
+        const long long input = count("inputTokens") + cached + count("cachedWriteTokens");
+        const long long output = count("outputTokens");
+        if (input + output == 0)
+            return;
+        json usage = {{"prompt_tokens", input},
+                      {"completion_tokens", output},
+                      {"total_tokens", input + output},
+                      {"prompt_tokens_details", {{"cached_tokens", cached}}}};
+        if (context_used_ > 0)
+            usage["_nebula_context_tokens"] = context_used_;
+        pending_.push_back(Event::usage_event(std::move(usage)));
+    }
+
     void drain_cancelled_turn() {
         const auto deadline = std::chrono::steady_clock::now() + 2s;
         while (std::chrono::steady_clock::now() < deadline) {
@@ -1160,8 +1185,10 @@ private:
                 }
                 continue;
             }
-            if (msg->contains("id") && (*msg)["id"] == prompt_id_)
+            if (msg->contains("id") && (*msg)["id"] == prompt_id_) {
+                push_usage(*msg);
                 return;
+            }
             if (msg->value("method", "") == "session/request_permission" && msg->contains("id"))
                 handle_permission(*msg, true);
         }
@@ -1214,9 +1241,7 @@ private:
                     return Event::error_event(err.is_object() ? err.value("message", "Antigravity request failed.")
                                                               : "Antigravity request failed.");
                 }
-                if (msg->contains("result") && (*msg)["result"].is_object() && (*msg)["result"].contains("usage") &&
-                    (*msg)["result"]["usage"].is_object())
-                    pending_.push_back(Event::usage_event((*msg)["result"]["usage"]));
+                push_usage(*msg);
                 for (const auto& [cid, info] : active_tools_) {
                     json res = {{"ok", true}};
                     if (info.first == "bash")
@@ -1246,8 +1271,8 @@ private:
                     const std::string text = update["content"].value("text", "");
                     if (!text.empty())
                         return Event::thinking_event(text);
-                } else if (kind == "usage_update" && update.contains("usage") && update["usage"].is_object()) {
-                    return Event::usage_event(update["usage"]);
+                } else if (kind == "usage_update" && update.contains("used") && update["used"].is_number_integer()) {
+                    context_used_ = update["used"].get<long long>();
                 } else if (kind == "tool_call") {
                     const std::string call_id = update.value("toolCallId", "");
                     const std::string title = update.value("title", "");
@@ -1387,6 +1412,7 @@ private:
     int prompt_id_ = 0;
     bool started_ = false;
     bool finished_ = false;
+    long long context_used_ = 0; // tokens in Antigravity's context, from its usage updates
     bool cancelled_ = false;
     std::chrono::steady_clock::time_point last_activity_{};
     std::map<std::string, std::pair<std::string, json>> active_tools_;

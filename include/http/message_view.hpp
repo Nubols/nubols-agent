@@ -13,6 +13,9 @@ json collapse_messages_for_api(const json& raw, bool hide_thinking = false);
 // by hidden events, without returning provider continuation or prompt state.
 json transcript_for_api(const json& raw, bool hide_thinking);
 
+// Each prompt (steered messages aside) with the start of its answer, from collapse_messages_for_api's view.
+json outline_of_api_messages(const json& view);
+
 // One page of an API view (see collapse_messages_for_api): the last `limit`
 // messages that start before history index `before` (all of them when
 // `before` is negative). The page widens back to its turn's user message so

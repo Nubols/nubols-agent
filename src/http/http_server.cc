@@ -1042,6 +1042,12 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
             return;
         }
         json messages = collapse_messages_for_api(snapshot.messages, hide_thinking);
+        if (req.get_param_value("view") == "outline") {
+            const json body = {
+                {"chat", name}, {"history_revision", snapshot.revision}, {"outline", outline_of_api_messages(messages)}};
+            res.set_content(body.dump(), "application/json");
+            return;
+        }
         json body = {{"chat", name}, {"history_revision", snapshot.revision}};
         if (limit) {
             json page = page_of_api_messages(messages, limit, before);

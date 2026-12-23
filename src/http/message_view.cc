@@ -166,6 +166,33 @@ json transcript_for_api(const json& raw, bool hide_thinking) {
     return transcript;
 }
 
+static std::string preview_text(const json& message, size_t limit) {
+    std::string text = message.contains("display_content") && message["display_content"].is_string()
+                           ? message["display_content"].get<std::string>()
+                       : message.contains("content") && message["content"].is_string() ? message["content"].get<std::string>()
+                                                                                       : std::string();
+    if (text.size() > limit) {
+        // Not in the middle of a UTF-8 character.
+        while (limit > 0 && (static_cast<unsigned char>(text[limit]) & 0xC0) == 0x80)
+            --limit;
+        text.resize(limit);
+    }
+    return text;
+}
+
+json outline_of_api_messages(const json& view) {
+    json outline = json::array();
+    for (const auto& message : view) {
+        const std::string role = message.value("role", "");
+        if (role == "user" && !message.value("steered", false))
+            outline.push_back(
+                {{"index", message.value("history_start_index", 0LL)}, {"prompt", preview_text(message, 300)}, {"reply", ""}});
+        else if (role == "assistant" && !outline.empty() && outline.back()["reply"].get_ref<const std::string&>().empty())
+            outline.back()["reply"] = preview_text(message, 600);
+    }
+    return outline;
+}
+
 json page_of_api_messages(const json& view, size_t limit, long long before) {
     size_t end = view.size();
     if (before >= 0)

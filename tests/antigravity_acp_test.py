@@ -174,7 +174,12 @@ while True:
             "sessionId": "acp-sess-1",
             "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"AGY_REPLY({current_model};mcps={mcps};flags={','.join(flags)};cwd={current_cwd};pid={pid};perm={perm_outcome}): {prompt_text}"}},
         }})
-        send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
+        turn_usage = {"inputTokens": 2291, "outputTokens": 18, "cachedReadTokens": 10186, "cachedWriteTokens": 0, "thoughtTokens": 16, "totalTokens": 12495}
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": "acp-sess-1",
+            "update": {"sessionUpdate": "usage_update", "used": 9000, "size": 1048576, "_meta": {"antigravity": {"turnUsage": turn_usage}}},
+        }})
+        send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn", "usage": turn_usage}})
 """
 
 
@@ -295,6 +300,14 @@ with tempfile.TemporaryDirectory(prefix="nubols-agy-") as tmp:
         assert "AGY_REPLY(gemini-4-neon-high;mcps=demo-mcp,nubols;flags=;" in body and "hello-acp" in body, body
         assert "thinking-step" in body, body
         assert '"type":"tool_call"' in body and '"type":"tool_result"' in body, body
+        assert '"created_at_ms":' in next(line for line in body.splitlines() if '"type":"tool_call"' in line), body
+        # The turn's tokens are recorded, cached input included; the context is
+        # what Antigravity says it holds, not the turn's sum.
+        saved = json.loads((state / "chats" / "agy-chat.session").read_text())
+        assert saved["cumulative_usage"]["prompt_tokens"] == 12477, saved["cumulative_usage"]
+        assert saved["cumulative_usage"]["cached_tokens"] == 10186, saved["cumulative_usage"]
+        assert saved["cumulative_usage"]["total_tokens"] == 12495, saved["cumulative_usage"]
+        assert saved["context_usage"]["usage"]["prompt_tokens"] == 9000, saved["context_usage"]
         import re
         m1 = re.search(r"pid=(\d+)", body)
         assert m1, body

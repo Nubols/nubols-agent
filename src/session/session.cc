@@ -31,7 +31,6 @@ static std::map<std::string, std::string>& transient_opencode_ids() {
     static std::map<std::string, std::string> ids;
     return ids;
 }
-static void apply_usage(json& doc, const json& usage, bool update_context, size_t message_count);
 
 // ---- Per-chat mutex ----
 
@@ -1480,9 +1479,12 @@ void discard_transient_session_state(const std::string& chat_name) {
     transient_messages().erase(chat_name);
 }
 
-static void apply_usage(json& s, const json& usage, bool update_context, size_t message_count) {
+static void apply_usage(json& s, const json& usage, bool update_context, size_t message_count, long long context_tokens) {
     if (update_context) {
-        s["context_usage"] = {{"message_count", message_count}, {"usage", usage}};
+        // A provider that reports a whole turn at once says separately what its
+        // context holds: the turn's sum counts the same messages many times.
+        const json context = context_tokens > 0 ? json{{"prompt_tokens", context_tokens}, {"completion_tokens", 0}} : usage;
+        s["context_usage"] = {{"message_count", message_count}, {"usage", context}};
     }
 
     json total = s.value("cumulative_usage", json::object());
@@ -1502,7 +1504,8 @@ static void apply_usage(json& s, const json& usage, bool update_context, size_t 
 }
 
 static void apply_llm_request(json& s, const std::string& purpose, const std::string& status, const json& usage, bool update_context,
-                              size_t message_count, const std::string& error, const json& request_identity, bool reported) {
+                              size_t message_count, const std::string& error, const json& request_identity, bool reported,
+                              long long context_tokens) {
     s["usage_storage_version"] = 1;
     json entry = {{"event_id", usage_event_id()},
                   {"created_at_ms",
@@ -1524,7 +1527,7 @@ static void apply_llm_request(json& s, const std::string& purpose, const std::st
     s["llm_request_log"].push_back(entry);
 
     if (reported)
-        apply_usage(s, usage, update_context, message_count);
+        apply_usage(s, usage, update_context, message_count, context_tokens);
 }
 
 void save_session_usage(const std::string& chat_name, const json& usage, size_t message_count) {
@@ -1540,6 +1543,7 @@ void record_llm_request(const std::string& chat_name, const std::string& purpose
                         bool update_context, size_t message_count, const std::string& error, const json& request_identity) {
     const bool reported = usage.is_object() && !usage.empty();
     json normalized_usage = stored_usage(usage);
+    const long long context_tokens = reported ? usage_token_value(usage, {"_nebula_context_tokens"}) : 0;
     json identity = request_identity;
     if (identity.is_object() && identity.value("provider", "") == "claude-agent" && usage.is_object() &&
         usage.value("_nebula_claude_billing", json{}) == "subscription")
@@ -1550,12 +1554,13 @@ void record_llm_request(const std::string& chat_name, const std::string& purpose
     if (is_transient_chat(chat_name)) {
         std::lock_guard<std::mutex> lock(transient_state_mutex());
         apply_llm_request(transient_usage_states()[chat_name], purpose, status, normalized_usage, update_context, message_count, error,
-                          identity, reported);
+                          identity, reported, context_tokens);
         (void)nebula::runtime::record_usage_event(chat_name, transient_usage_states()[chat_name]["llm_request_log"].back());
         return;
     }
     update_session_doc(chat_name, [&](json& s) {
-        apply_llm_request(s, purpose, status, normalized_usage, update_context, message_count, error, identity, reported);
+        apply_llm_request(s, purpose, status, normalized_usage, update_context, message_count, error, identity, reported,
+                          context_tokens);
         (void)nebula::runtime::record_usage_event(chat_name, s["llm_request_log"].back());
     });
 }

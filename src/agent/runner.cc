@@ -849,7 +849,7 @@ TurnResult run_turn(TurnRequest turn) {
             }
             const long long input = nebula::runtime::usage_input_tokens(latest_usage);
             if (input >= 0) {
-                context_tokens = input;
+                context_tokens = latest_usage.value("_nebula_context_tokens", input);
                 run_input_tokens += input;
             }
             run_cached_tokens += cached_input_tokens(latest_usage);
