@@ -161,6 +161,8 @@ public:
 // Capture and retain this revision with the mutable history. Snapshot metadata
 // never enters the message array or the provider context.
 ChatHistorySnapshot load_chat_snapshot(const std::string& name);
+// Identifies the saved history file without reading it. False when there is none.
+bool chat_history_stamp(const std::string& name, nebula::platform::FileStamp& out);
 std::string save_chat_snapshot(const std::string& name, const json& messages, const std::string& expected_revision);
 // Reserve the complete chat namespace and publish history plus initial settings
 // under both storage locks. Existing histories/settings/backups cause conflict.
