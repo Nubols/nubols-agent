@@ -900,8 +900,9 @@ These totals cover requests made through this Nubols runtime.
 each has `provider`, `id`, `resetsAt` (Unix seconds) and, when known,
 `usedPercent` and `windowMinutes`. A `group` names the models a window covers
 when a plan has several sets of limits. Providers report them while they answer;
-`GET /usage/limits?refresh=1` also asks ChatGPT, OpenCode Go and Antigravity
+`GET /usage/limits?refresh=1` also asks OpenCode Go and Antigravity
 now, at most once a minute each, and returns every known window in `windows`.
+`askable` lists the providers it can ask: those signed in, or with their CLI installed.
 It can take several seconds; without `refresh` it answers at once.
 
 ## Cost sources

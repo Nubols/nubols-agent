@@ -734,7 +734,8 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         set_cors(res);
         if (req.get_param_value("refresh") == "1")
             refresh_plan_limits(std::chrono::seconds(12));
-        res.set_content(nlohmann::json{{"windows", nebula::runtime::plan_windows()}}.dump(), "application/json");
+        res.set_content(nlohmann::json{{"windows", nebula::runtime::plan_windows()}, {"askable", plan_limit_providers()}}.dump(),
+                        "application/json");
     });
     svr.Delete("/usage", [](const httplib::Request&, httplib::Response& res) {
         set_cors(res);

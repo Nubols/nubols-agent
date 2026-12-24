@@ -74,6 +74,9 @@ def main():
                 assert config['provider'] == 'opencode-go' and config['model'] == 'opencode-go/old-model', config
                 index = call(port, '/agents')
                 assert index['default']['model'] == 'opencode-go/deepseek-v4-pro', index
+                tools = index['default']['tools']
+                assert tools['bash'] == 'ask' and tools['read_file'] == 'allow', tools
+                assert not {'configure', 'set_agent', 'send_message', 'create_subagent', 'update_subagent'} & set(tools), tools
                 assert all(agent['name'].lower() != 'default' for agent in index['agents']), index
                 document = call(port, '/configuration/documents/agents/Default')
                 assert document['agent']['model'] == 'opencode-go/deepseek-v4-pro', document
