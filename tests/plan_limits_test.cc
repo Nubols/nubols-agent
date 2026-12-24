@@ -52,6 +52,25 @@ int main() {
     nebula::runtime::forget_plan_windows("codex");
     assert(nebula::runtime::plan_windows().empty());
 
+    // A window that reset since it was reported stays listed as unused; one
+    // that reset long ago, or of unknown length, is dropped.
+    {
+        std::ofstream saved(std::string(root) + "/.nubols/cache/plan-limits.json");
+        saved
+            << nebula::Json{{"codex",
+                             {{"five_hour",
+                               {{"id", "five_hour"}, {"usedPercent", 80.0}, {"resetsAt", now - 60}, {"windowMinutes", 300}}},
+                              {"seven_day",
+                               {{"id", "seven_day"}, {"usedPercent", 80.0}, {"resetsAt", now - 30 * 86400}, {"windowMinutes", 10080}}},
+                              {"other", {{"id", "other"}, {"usedPercent", 80.0}, {"resetsAt", now - 60}}}}}}
+                   .dump();
+    }
+    const auto reset = nebula::runtime::plan_windows();
+    assert(reset.size() == 1);
+    assert(reset[0]["id"] == "five_hour" && reset[0]["usedPercent"] == 0.0);
+    assert(reset[0]["resetsAt"].get<long long>() - reset[0]["reportedAt"].get<long long>() == 300 * 60);
+    nebula::runtime::forget_plan_windows("codex");
+
     // Codex headers: reset-at or reset-after-seconds; incomplete windows are skipped.
     const auto windows = codex_plan_windows({{"x-codex-primary-used-percent", "37.5"},
                                              {"x-codex-primary-window-minutes", "300"},

@@ -35,10 +35,11 @@ void retain_plan_account(const std::string& provider, const std::string& account
 // Drops a provider's windows, for example when its account changes.
 void forget_plan_windows(const std::string& provider);
 
-// Unexpired windows: [{provider, id, group?, usedPercent?, resetsAt, windowMinutes?, reportedAt}].
+// Known windows: [{provider, id, group?, usedPercent?, resetsAt, windowMinutes?, reportedAt}].
+// One that reset since it was reported is listed as unused for a week.
 nebula::Json plan_windows();
 
-// Unexpired windows of one provider, without the provider field (the shape of
+// Known windows of one provider, without the provider field (the shape of
 // the older claudeUsageWindows field).
 nebula::Json plan_windows(const std::string& provider);
 
