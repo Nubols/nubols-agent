@@ -33,6 +33,21 @@ bool expired(const nebula::Json& window, long long now) {
     return !reset.is_number_integer() || reset.get<long long>() <= now;
 }
 
+// A window that reset since it was reported is unused until the next request.
+// It stays listed, so the plan does not lose it until its provider answers.
+bool start_over(nebula::Json& window, long long now) {
+    constexpr long long kForgetAfter = 7 * 24 * 3600;
+    const auto reset = window.value("resetsAt", nebula::Json{});
+    const long long minutes = window.value("windowMinutes", 0);
+    if (!reset.is_number_integer() || minutes <= 0 || now - reset.get<long long>() > kForgetAfter)
+        return false;
+    window["resetsAt"] = now + minutes * 60;
+    window["reportedAt"] = now;
+    if (window.contains("usedPercent"))
+        window["usedPercent"] = 0.0;
+    return true;
+}
+
 } // namespace
 
 std::string plan_window_id(int window_minutes) {
@@ -100,9 +115,11 @@ nebula::Json plan_windows() {
         if (!entries.is_object())
             continue;
         for (const auto& [id, window] : entries.items()) {
-            if (!window.is_object() || expired(window, now))
+            if (!window.is_object())
                 continue;
             auto value = window;
+            if (expired(window, now) && !start_over(value, now))
+                continue;
             value["provider"] = provider;
             result.push_back(std::move(value));
         }
