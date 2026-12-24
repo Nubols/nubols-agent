@@ -37,6 +37,13 @@ using namespace std::chrono_literals;
 constexpr auto kStartupLimit = 90s;
 constexpr auto kQuietLimit = 10min;
 constexpr auto kIdleSession = 30min;
+constexpr auto kIdleStandby = 10min;
+
+// Tests shorten how long an unused process may stay.
+std::chrono::seconds idle_limit(std::chrono::seconds usual) {
+    const char* value = std::getenv("NUBOLS_ANTIGRAVITY_IDLE_SECONDS");
+    return value && *value ? std::chrono::seconds(std::max(1, std::atoi(value))) : usual;
+}
 constexpr size_t kMaximumSessions = 4;
 
 std::string executable_path() {
@@ -362,6 +369,7 @@ struct CachedStatus {
 
 std::mutex status_mutex;
 CachedStatus cached_status;
+unsigned status_generation = 0; // raised when the sign-in may have changed; guarded by status_mutex
 
 std::string resolve_acp_model_id(const std::string& model, const std::string& effort, const VariantMap& session_variants) {
     auto lookup = [&](const VariantMap& map) -> std::string {
@@ -402,6 +410,7 @@ struct StandbyProcess {
     std::string executable;
     SecurityMode security_mode = SecurityMode::Default;
     bool supports_system_prompt_append = false;
+    std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now();
 };
 
 std::mutex standby_mutex;
@@ -409,7 +418,7 @@ StandbyProcess standby_process;
 
 void stash_standby_process(StandbyProcess candidate) {
     const std::lock_guard lock(standby_mutex);
-    standby_process = std::move(candidate);
+    std::swap(standby_process, candidate);
 }
 
 std::optional<StandbyProcess> take_standby_process(const std::string& exe, SecurityMode mode) {
@@ -434,6 +443,9 @@ bool has_standby_process(const std::string& exe, SecurityMode mode) {
 }
 
 std::atomic<bool> prewarm_running{false};
+// Set when an Antigravity turn is likely soon: the next check then keeps its
+// process for it. Any other check closes the process, which holds ~270 MB.
+std::atomic<bool> standby_wanted{false};
 
 CachedStatus probe_status() {
     if (g_stop.load())
@@ -466,11 +478,41 @@ CachedStatus probe_status() {
     auto parsed = parse_acp_models(*session);
     // Keep the initialized process warm so the first chat turn skips the ~1.7s
     // language-server cold start and only pays a ~35ms session/new.
-    stash_standby_process(StandbyProcess{std::move(proc), exe, SecurityMode::Default, init_supports_system_prompt_append(*init)});
+    if (standby_wanted.exchange(false))
+        stash_standby_process(StandbyProcess{std::move(proc), exe, SecurityMode::Default, init_supports_system_prompt_append(*init)});
     return {{{"status", "connected"}, {"authenticated", true}, {"executable", exe}},
             std::move(parsed.models),
             std::move(parsed.variants),
             std::chrono::steady_clock::now() + 5min};
+}
+
+std::optional<json> recent_status() {
+    const std::lock_guard lock(status_mutex);
+    if (std::chrono::steady_clock::now() < cached_status.expires && cached_status.status.is_object())
+        return cached_status.status;
+    return std::nullopt;
+}
+
+// Each check starts a whole agy process, so callers that arrive during one
+// wait for its answer instead of starting their own.
+json check_status(const std::function<bool()>& needed) {
+    static std::mutex probe_mutex;
+    const std::lock_guard probing(probe_mutex);
+    if (!needed())
+        if (auto status = recent_status())
+            return *status;
+    unsigned generation = 0;
+    {
+        const std::lock_guard lock(status_mutex);
+        generation = status_generation;
+    }
+    auto fresh = probe_status();
+    auto status = fresh.status;
+    const std::lock_guard lock(status_mutex);
+    // A sign-in that changed meanwhile makes this answer too old to keep.
+    if (generation == status_generation)
+        cached_status = std::move(fresh);
+    return status;
 }
 
 std::mutex g_tool_runner_mutex;
@@ -770,6 +812,13 @@ std::shared_ptr<WarmSession> get_warm_session(const std::string& key) {
     entry->last_used = now;
     warm_sessions[key] = entry;
     return entry;
+}
+
+bool has_warm_session(const std::string& key) {
+    const std::lock_guard lock(sessions_mutex);
+    const auto found = warm_sessions.find(key);
+    // A running turn holds its own reference and may be replacing the process.
+    return found != warm_sessions.end() && (found->second.use_count() > 1 || (found->second->proc && !found->second->proc->ended()));
 }
 
 void drop_warm_session(const std::string& key) {
@@ -1429,43 +1478,63 @@ void antigravity_forget_status() {
     {
         const std::lock_guard lock(status_mutex);
         cached_status = {};
+        ++status_generation;
     }
     clear_standby_process();
     clear_warm_sessions();
 }
 
-void antigravity_prewarm() {
+void antigravity_prewarm(const std::string& chat) {
     const std::string exe = executable_path();
-    if (exe.empty() || has_standby_process(exe, SecurityMode::Default))
+    if (exe.empty() || has_standby_process(exe, SecurityMode::Default) || (!chat.empty() && has_warm_session(chat)))
         return;
     bool expected = false;
     if (!prewarm_running.compare_exchange_strong(expected, true))
         return;
+    standby_wanted = true;
     std::thread([exe] {
         try {
-            if (!has_standby_process(exe, SecurityMode::Default)) {
-                auto fresh = probe_status();
-                const std::lock_guard lock(status_mutex);
-                cached_status = std::move(fresh);
-            }
+            check_status([&] {
+                return !has_standby_process(exe, SecurityMode::Default);
+            });
         } catch (...) {
         }
-        prewarm_running.store(false);
+        standby_wanted = false;
+        prewarm_running = false;
     }).detach();
 }
 
-nebula::Json antigravity_status() {
+void antigravity_close_idle() {
+    const auto now = std::chrono::steady_clock::now();
+    // Closing waits for the process to exit, so it happens after the locks.
+    StandbyProcess standby;
+    std::vector<std::shared_ptr<WarmSession>> idle;
     {
-        const std::lock_guard lock(status_mutex);
-        if (std::chrono::steady_clock::now() < cached_status.expires && cached_status.status.is_object())
-            return cached_status.status;
+        const std::lock_guard lock(standby_mutex);
+        if (standby_process.proc && (now - standby_process.since > idle_limit(kIdleStandby) || standby_process.proc->ended()))
+            std::swap(standby, standby_process);
     }
-    auto fresh = probe_status();
-    if (fresh.status.value("status", "") == "signed_out")
+    const std::lock_guard lock(sessions_mutex);
+    for (auto it = warm_sessions.begin(); it != warm_sessions.end();) {
+        // A running turn holds its own reference.
+        if (it->second.use_count() == 1 && now - it->second->last_used > idle_limit(kIdleSession)) {
+            idle.push_back(std::move(it->second));
+            it = warm_sessions.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+nebula::Json antigravity_status() {
+    if (auto status = recent_status())
+        return *status;
+    auto status = check_status([] {
+        return false;
+    });
+    if (status.value("status", "") == "signed_out")
         nebula::runtime::forget_plan_windows("antigravity");
-    const std::lock_guard lock(status_mutex);
-    cached_status = std::move(fresh);
-    return cached_status.status;
+    return status;
 }
 
 bool antigravity_cached_authenticated() {

@@ -172,6 +172,8 @@ void prefetch_models() {
     prefetch_running = true;
     prefetch_thread = std::thread([] {
         try {
+            if (load_config().value("provider", "") == "antigravity")
+                antigravity_prewarm();
             auto claude = std::async(std::launch::async, [] {
                 return claude_cli_models(claude_cli_status());
             });
