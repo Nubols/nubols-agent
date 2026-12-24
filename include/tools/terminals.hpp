@@ -44,6 +44,9 @@ struct TerminalSpec {
     // One command of the user's own (`!cmd`): not listed, it ends when the
     // command does, and it keeps the user's pager and terminal type.
     bool one_shot = false;
+    // The user's own shell in a client's panel: it ends when the client that
+    // shows it goes away, so closed windows leave no shells behind.
+    bool user_shell = false;
     std::string term = "xterm-256color";
     unsigned short rows = 40, columns = 160; // wide, so the agent's view rarely wraps
 };
@@ -182,6 +185,7 @@ private:
     const long long started_at_ms_;
     const bool interactive_;
     const bool notify_;
+    const bool user_shell_;
     const bool one_shot_;
     std::atomic<bool> reported_{false};
     std::atomic<bool> stop_requested_{false};

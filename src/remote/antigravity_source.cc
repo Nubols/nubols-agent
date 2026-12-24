@@ -12,6 +12,7 @@
 #include "runtime/input_images.hpp"
 #include "runtime/paths.hpp"
 #include "runtime/runtime_info.hpp"
+#include "runtime/usage/plan_limits.hpp"
 #include "security/security_mode.hpp"
 #include "session/session_manager.hpp"
 
@@ -1425,6 +1426,7 @@ std::string antigravity_executable() {
 }
 
 void antigravity_forget_status() {
+    nebula::runtime::forget_plan_windows("antigravity"); // possibly another account's
     {
         const std::lock_guard lock(status_mutex);
         cached_status = {};

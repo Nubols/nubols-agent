@@ -19,6 +19,9 @@ struct TerminalLaunchSpec {
     std::function<bool(std::string*)> apply_sandbox;
     bool interactive = false;
     bool one_shot = false;
+    // The user's own shell: their pager and rc file, and this PATH when set.
+    bool user_shell = false;
+    std::string path;
     std::string term = "xterm-256color";
     unsigned short rows = 40;
     unsigned short columns = 160;

@@ -272,6 +272,7 @@ Terminal::Terminal(long serial, const TerminalSpec& spec, bool interactive)
           std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count())
     , interactive_(interactive)
     , notify_(spec.notify)
+    , user_shell_(spec.user_shell)
     , one_shot_(spec.one_shot)
     , chat_(spec.chat)
     , log_(std::make_unique<Log>()) {
@@ -604,7 +605,8 @@ void Terminal::attach_reader() {
 }
 void Terminal::detach_reader() {
     std::lock_guard<std::mutex> lock(mutex_);
-    --raw_readers_;
+    if (--raw_readers_ == 0 && user_shell_)
+        stop_requested_.store(true);
     changed_.notify_all();
 }
 std::string Terminal::head(bool* truncated) const {
@@ -665,6 +667,13 @@ struct TerminalAccess {
         }
         launch.interactive = interactive;
         launch.one_shot = spec.one_shot;
+        launch.user_shell = spec.user_shell;
+        if (const char* path = std::getenv("PATH"); path && spec.user_shell) {
+            // The commands Nubols itself runs, such as its own Claude Code.
+            const char* claude = std::getenv("NUBOLS_CLAUDE_CODE");
+            const std::string own = claude && *claude ? std::filesystem::path(claude).parent_path().string() : std::string{};
+            launch.path = "PATH=" + (own.empty() ? nebula::platform::home_dir() + "/.local/bin" : own) + ":" + path;
+        }
         launch.term = spec.term;
         launch.rows = spec.rows;
         launch.columns = spec.columns;

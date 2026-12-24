@@ -48,6 +48,9 @@ constexpr auto kReaperDeadline = std::chrono::seconds(3);
     }
     // Nothing should stop to page output nobody is looking at. `env` sets
     // these without allocating in this forked child.
+    if (spec.command.empty() && spec.user_shell)
+        execlp("env", "env", spec.path.empty() ? "COLORTERM=truecolor" : spec.path.c_str(), "COLORTERM=truecolor", term, "bash", "-i",
+               static_cast<char*>(nullptr));
     if (spec.command.empty())
         execlp("env", "env", "PAGER=cat", "GIT_PAGER=cat", term, "bash", "--login", "-i", static_cast<char*>(nullptr));
     else

@@ -13,6 +13,7 @@
 #include "http/sse_encoder.hpp"
 #include "remote/antigravity_source.hpp"
 #include "remote/claude_cli_source.hpp"
+#include "remote/plan_limit_sources.hpp"
 #include "remote/provider_discovery.hpp"
 #include "runtime/configuration/commands.hpp"
 #include "runtime/configuration/configuration.hpp"
@@ -727,9 +728,12 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
             res.set_content(R"({"error":"Cannot read local usage statistics"})", "application/json");
         }
     });
-    // Subscription plan windows as providers last reported them (cheap; for menus).
-    svr.Get("/usage/limits", [](const httplib::Request&, httplib::Response& res) {
+    // Subscription plan windows as providers last reported them. With refresh=1
+    // the providers are asked first, which takes a few seconds.
+    svr.Get("/usage/limits", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
+        if (req.get_param_value("refresh") == "1")
+            refresh_plan_limits(std::chrono::seconds(12));
         res.set_content(nlohmann::json{{"windows", nebula::runtime::plan_windows()}}.dump(), "application/json");
     });
     svr.Delete("/usage", [](const httplib::Request&, httplib::Response& res) {

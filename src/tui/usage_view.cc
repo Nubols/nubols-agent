@@ -121,9 +121,16 @@ void tui::render_usage(const nlohmann::json& snapshot) {
         print_fields(plan.value("provider", "unknown") + " plan", fields);
     }
     for (const auto& window : snapshot.value("planWindows", snapshot.value("claudeUsageWindows", json::array()))) {
-        const auto id = window.value("id", "");
+        const auto group = window.value("group", std::string{});
+        auto id = window.value("id", std::string{});
+        if (!group.empty())
+            id = id.substr(group.size() + 1);
         const auto provider = window.value("provider", std::string("claude-agent"));
-        const std::string plan = provider == "codex" ? "Codex" : provider == "claude-agent" ? "Claude" : provider;
+        const std::string plan = provider == "codex"          ? "Codex"
+                                 : provider == "claude-agent" ? "Claude"
+                                 : provider == "antigravity"  ? "Antigravity"
+                                 : provider == "opencode-go"  ? "OpenCode Go"
+                                                              : provider;
         const auto reset_at = static_cast<std::time_t>(window.value("resetsAt", 0LL));
         char reset_time[64]{};
         if (reset_at > 0) {
@@ -133,9 +140,15 @@ void tui::render_usage(const nlohmann::json& snapshot) {
         std::vector<std::string> fields;
         if (window.contains("usedPercent") && window["usedPercent"].is_number())
             fields.push_back(field_value(std::to_string(int(std::round(window["usedPercent"].get<double>()))) + "% used"));
+        if (!group.empty())
+            fields.push_back(field_value(group));
         if (*reset_time)
             fields.push_back(field_value(std::string("resets ") + reset_time));
-        print_fields(plan + (id == "five_hour" ? " 5-hour" : id == "seven_day" ? " weekly" : " " + id), fields);
+        print_fields(plan + (id == "five_hour"   ? " 5-hour"
+                             : id == "seven_day" ? " weekly"
+                             : id == "43200m"    ? " monthly"
+                                                 : " " + id),
+                     fields);
     }
     const auto legacy = snapshot.value("undated_legacy_requests", 0LL);
     if (legacy)

@@ -13,10 +13,11 @@
 namespace nebula::runtime {
 
 struct PlanWindow {
-    std::string id;                     // "five_hour", "seven_day", or "<minutes>m"
+    std::string id;                     // "five_hour", "seven_day", or "<minutes>m"; "<group>:" before it in a group
     std::optional<double> used_percent; // 0..100
     long long resets_at = 0;            // Unix seconds
     int window_minutes = 0;             // 0 when unknown
+    std::string group{};                // the models it covers, when a plan has several sets of limits
 };
 
 // The conventional id for a window length: 300 minutes is "five_hour",
@@ -34,7 +35,7 @@ void retain_plan_account(const std::string& provider, const std::string& account
 // Drops a provider's windows, for example when its account changes.
 void forget_plan_windows(const std::string& provider);
 
-// Unexpired windows: [{provider, id, usedPercent?, resetsAt, windowMinutes?, reportedAt}].
+// Unexpired windows: [{provider, id, group?, usedPercent?, resetsAt, windowMinutes?, reportedAt}].
 nlohmann::json plan_windows();
 
 // Unexpired windows of one provider, without the provider field (the shape of
