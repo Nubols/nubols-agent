@@ -22,6 +22,8 @@ with tempfile.TemporaryDirectory(prefix='nubols-search-http-') as directory:
     (state / 'config.json').write_text(json.dumps({'port': port, 'http_token': 'search-test'}))
     (chats / 'redis.json').write_text(json.dumps([{'role': 'assistant', 'content': 'Cache ready at localhost:6379'}]))
     env = {k: v for k, v in os.environ.items() if not k.startswith('NUBOLS_')}
+    # Not the user's accounts: /usage would ask them for their limits.
+    env.update(HOME=directory, NUBOLS_ANTIGRAVITY_CLI=str(root / 'none'))
     base = f'http://127.0.0.1:{port}'
     def request(path, authenticated=True, data=None, method=None):
         headers = {'Authorization': 'Bearer search-test'} if authenticated else {}

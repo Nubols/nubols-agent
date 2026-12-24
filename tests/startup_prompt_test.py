@@ -9,13 +9,12 @@ import select
 import struct
 import subprocess
 import sys
-import tempfile
 import termios
 import time
-from nubols_home import write_config
+from nubols_home import temporary_home, write_config
 
 binary = str(Path(sys.argv[1]).resolve())
-with tempfile.TemporaryDirectory(prefix='nubols-startup-') as directory:
+with temporary_home('nubols-startup-') as directory:
     state = Path(directory) / 'state'
     state.mkdir()
     write_config(state / 'config.json', json.dumps({

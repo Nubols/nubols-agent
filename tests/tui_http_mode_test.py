@@ -11,11 +11,10 @@ import socket
 import struct
 import subprocess
 import sys
-import tempfile
 import termios
 import threading
 import time
-from nubols_home import write_config
+from nubols_home import temporary_home, write_config
 
 
 class Provider(http.server.BaseHTTPRequestHandler):
@@ -32,7 +31,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
 
 
 binary = str(Path(sys.argv[1]).resolve())
-with tempfile.TemporaryDirectory(prefix='nubols-tui-http-mode-') as directory:
+with temporary_home('nubols-tui-http-mode-') as directory:
     root = Path(directory)
     state = root / 'state'
     (state / 'chats').mkdir(parents=True)

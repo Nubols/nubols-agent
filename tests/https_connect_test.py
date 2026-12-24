@@ -1,7 +1,7 @@
 """An isolated HTTPS reverse proxy in front of a real authenticated runtime."""
-import asyncio, fcntl, json, os, pty, re, secrets, socket, ssl, struct, subprocess, sys, tempfile, termios
+import asyncio, fcntl, json, os, pty, re, secrets, socket, ssl, struct, subprocess, sys, termios
 from pathlib import Path
-from nubols_home import write_config
+from nubols_home import temporary_home, write_config
 
 binary = str(Path(sys.argv[1]).resolve())
 
@@ -175,6 +175,6 @@ async def test(root):
             await asyncio.wait_for(server.wait(), 20)
 
 
-with tempfile.TemporaryDirectory(prefix='nubols-https-') as tmp:
+with temporary_home('nubols-https-') as tmp:
     asyncio.run(test(Path(tmp)))
 print('PASS: certificate and token checks, streaming, saved name and /connect')

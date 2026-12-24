@@ -12,12 +12,11 @@ import signal
 import struct
 import subprocess
 import sys
-import tempfile
 import termios
 import threading
 import time
 from rapid_resize_test import Screen
-from nubols_home import write_config
+from nubols_home import temporary_home, write_config
 
 finish = threading.Event()
 class Provider(http.server.BaseHTTPRequestHandler):
@@ -37,7 +36,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
         self.wfile.flush()
 
 binary = str(Path(sys.argv[1]).resolve())
-with tempfile.TemporaryDirectory(prefix='nubols-position-') as directory:
+with temporary_home('nubols-position-') as directory:
     state = Path(directory) / 'state'
     (state / 'chats').mkdir(parents=True)
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Provider)
