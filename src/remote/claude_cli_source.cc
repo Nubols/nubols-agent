@@ -726,7 +726,8 @@ class ClaudeCliSource final : public EventSource {
         json usage = json::object();
         bool limit_rejected = false;
         auto last_output = std::chrono::steady_clock::now();
-        bool requested = false; // a model request started in this step
+        bool requested = false;  // a model request started in this step
+        std::string answered_by; // the model Claude says it used
         auto finish_step = [&] {
             // Claude Code makes a response's tool calls one at a time, each its
             // own step. A step without a request of its own is marked, so the
@@ -747,6 +748,8 @@ class ClaudeCliSource final : public EventSource {
                 usage["output_tokens"] = 0;
             if (!usage.empty()) {
                 usage["_nebula_claude_billing"] = status.billing;
+                if (!answered_by.empty())
+                    usage["_nebula_claude_model"] = answered_by;
                 push(Event::usage_event(usage));
             }
         };
@@ -799,6 +802,8 @@ class ClaudeCliSource final : public EventSource {
                 const std::string kind = event.value("type", "");
                 if (kind == "message_start" && event.contains("message") && event["message"].is_object()) {
                     requested = true;
+                    if (const auto name = event["message"].value("model", json{}); name.is_string())
+                        answered_by = name.get<std::string>();
                     // Output tokens are counted once, from message_delta's final figure.
                     auto start = event["message"].value("usage", json::object());
                     if (start.is_object())

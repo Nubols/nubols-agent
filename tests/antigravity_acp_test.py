@@ -341,7 +341,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-agy-") as tmp:
         status, body = request(port, token, "PUT", "/chat/agy-ready/model", {"model": "antigravity/gemini-4-neon"})
         assert status == 200, (status, body)
         settle(1)
-        request(port, token, "GET", "/chat/agy-ready/session?view=settings")
+        request(port, token, "GET", "/chat/agy-ready/session?view=settings&opened=1")
         time.sleep(0.3)
         settle(1)
 
@@ -576,6 +576,19 @@ with tempfile.TemporaryDirectory(prefix="nubols-agy-") as tmp:
         assert live_helpers(server.pid) == 0, live_helpers(server.pid)
         status, body = request(port, token, "POST", "/chat/agy-idle", {"message": "again"})
         assert status == 200 and "AGY_REPLY" in body and "again" in body, (status, body)
+        # Reading a chat's settings starts nothing; opening the chat does
+        deadline = time.time() + 10
+        while live_helpers(server.pid) and time.time() < deadline:
+            time.sleep(0.1)
+        before = launches()
+        assert request(port, token, "GET", "/chat/agy-idle/session?view=settings")[0] == 200
+        time.sleep(0.5)
+        assert launches() == before, (before, launches())
+        assert request(port, token, "GET", "/chat/agy-idle/session?view=settings&opened=1")[0] == 200
+        deadline = time.time() + 5
+        while launches() == before and time.time() < deadline:
+            time.sleep(0.05)
+        assert launches() == before + 1, (before, launches())
         print("PASS: unused Antigravity processes close, and the chat goes on after")
     finally:
         server.terminate()

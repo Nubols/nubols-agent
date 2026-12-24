@@ -3,6 +3,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -182,7 +183,7 @@ def main():
                     port = sock.getsockname()[1]
                 state.mkdir()
                 write_config(state / 'config.json', json.dumps({
-                    "provider": "claude-agent", "model": "sonnet", "auto_summarize": False,
+                    "provider": "claude-agent", "model": "" if managed else "sonnet", "auto_summarize": False,
                 }))
                 process = subprocess.Popen([binary, "--serve", "--workspace", root, "--nubols-dir", state],
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={
@@ -265,6 +266,13 @@ def main():
                         cwd_lines = (state / "claude-sessions.log").read_text().splitlines()
                         assert any(line.endswith("cwd " + str(project)) and line.split()[0] != turns[0].split()[0]
                                    for line in cwd_lines), cwd_lines
+                        if managed:
+                            # No model chosen: usage names the one Claude used
+                            with request("/chat/no-model", b'{"message":"Say hello"}') as response:
+                                assert streamed_text(response) == "claude-ok"
+                            recorded = [json.loads(file.read_text()) for file in (state / "usage").glob("*.json")]
+                            names = set(re.findall(r'"model": ?"([^"]*)"', json.dumps(recorded)))
+                            assert "claude-fixture-default" in names and "" not in names, names
                         # Image blocks must survive first send, incremental input,
                         # and history rehydration after a prompt/CWD change.
                         import base64
