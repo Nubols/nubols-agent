@@ -3,6 +3,7 @@
 #include "config/config.hpp"
 #include "platform/tls.hpp"
 #include "remote/codex_stream_parser.hpp"
+#include "remote/model_catalog.hpp"
 #include "remote/provider_headers.hpp"
 #include "remote/responses_source.hpp"
 #include "remote/stream_transfer.hpp"
@@ -295,6 +296,8 @@ public:
             curl_easy_setopt(curl, CURLOPT_XFERINFODATA, this);
 
             CURLcode rc = remote::perform_stream(curl, stop_flag);
+            char* requested = nullptr;
+            curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &requested);
             long status = 0;
             curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
             long retry_after_seconds = 0;
@@ -309,7 +312,7 @@ public:
             if (!(stop_flag && stop_flag->load())) {
                 std::lock_guard lock(mtx);
                 if (rc != CURLE_OK) {
-                    events.push(Event::error_event(std::string("curl: ") + curl_easy_strerror(rc), true));
+                    events.push(Event::error_event(connection_error(requested ? requested : "", rc), true));
                 } else if (status >= 400) {
                     const bool retryable = status == 408 || status == 409 || status == 425 || status == 429 || status == 500 ||
                                            status == 502 || status == 503 || status == 504;

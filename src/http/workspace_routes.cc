@@ -13,6 +13,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <memory>
 #include <mutex>
 
 namespace fs = std::filesystem;
@@ -129,6 +131,35 @@ static bool valid_workspace_text(const std::string& text) {
         i += count;
     }
     return true;
+}
+
+// An existing file or folder of the workspace, never through a link.
+// Otherwise answers the request and returns false.
+static bool resolve_workspace_entry(const std::string& path, fs::path& target, httplib::Response& res) {
+    fs::path relative, directory;
+    const bool valid = !path.empty() && workspace_relative_path(path, relative) && !relative.empty();
+    std::error_code ec;
+    if (valid && resolve_workspace_directory(relative.parent_path(), directory)) {
+        target = directory / relative.filename();
+        const auto st = fs::symlink_status(target, ec);
+        if (!ec && !fs::is_symlink(st) && (fs::is_regular_file(st) || fs::is_directory(st)))
+            return true;
+    }
+    res.status = valid ? 404 : 400;
+    res.set_content(json{{"error", valid ? "Workspace file not found" : "Invalid workspace path"}}.dump(), "application/json");
+    return false;
+}
+
+static std::string image_content_type(const fs::path& path) {
+    static const std::map<std::string, std::string> types = {
+        {".png", "image/png"},   {".jpg", "image/jpeg"}, {".jpeg", "image/jpeg"},  {".gif", "image/gif"},    {".webp", "image/webp"},
+        {".avif", "image/avif"}, {".bmp", "image/bmp"},  {".ico", "image/x-icon"}, {".svg", "image/svg+xml"}};
+    std::string extension = path.extension().string();
+    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    const auto found = types.find(extension);
+    return found == types.end() ? "application/octet-stream" : found->second;
 }
 
 void nebula::http::setup_workspace_routes(httplib::Server& svr) {
@@ -354,6 +385,76 @@ void nebula::http::setup_workspace_routes(httplib::Server& svr) {
             json{{"path", relative.generic_string()}, {"content", binary ? "" : content}, {"size", content.size()}, {"binary", binary}}
                 .dump(),
             "application/json");
+    });
+
+    // The file's bytes, for images and downloads. Always an attachment, so a
+    // browser never runs an HTML or SVG file as a page of this origin.
+    svr.Get("/workspace/raw", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        res.set_header("Cache-Control", "no-store");
+        res.set_header("X-Content-Type-Options", "nosniff");
+        res.set_header("Content-Security-Policy", "default-src 'none'; sandbox");
+        fs::path target;
+        if (!resolve_workspace_entry(req.get_param_value("path"), target, res))
+            return;
+        std::error_code ec;
+        const auto size = fs::file_size(target, ec);
+        auto file = std::make_shared<std::ifstream>(target, std::ios::binary);
+        if (ec || !fs::is_regular_file(target, ec) || !*file) {
+            res.status = 400;
+            res.set_content(json{{"error", "Cannot read this file"}}.dump(), "application/json");
+            return;
+        }
+        res.set_header("Content-Disposition", "attachment");
+        const std::string type = image_content_type(target);
+        if (size == 0) {
+            res.set_content("", type);
+            return;
+        }
+        res.set_content_provider(static_cast<std::size_t>(size), type,
+                                 [file](std::size_t offset, std::size_t length, httplib::DataSink& sink) {
+                                     char buffer[65536];
+                                     file->clear();
+                                     file->seekg(static_cast<std::streamoff>(offset));
+                                     file->read(buffer, static_cast<std::streamsize>(std::min(length, sizeof buffer)));
+                                     // Nothing read: the file got shorter meanwhile.
+                                     return file->gcount() > 0 && sink.write(buffer, static_cast<std::size_t>(file->gcount()));
+                                 });
+    });
+
+    svr.Post("/workspace/rename", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        auto refuse = [&](int status, const char* message) {
+            res.status = status;
+            res.set_content(json{{"error", message}}.dump(), "application/json");
+        };
+        const json body = json::parse(req.body, nullptr, false);
+        if (!body.is_object() || !body.contains("path") || !body["path"].is_string() || !body.contains("name") ||
+            !body["name"].is_string())
+            return refuse(400, "path and name are required");
+        const std::string name = body["name"];
+        const bool unusable = name.empty() || name == "." || name == ".." || name.size() > 255 || !valid_workspace_text(name) ||
+                              std::any_of(name.begin(), name.end(), [](unsigned char c) {
+                                  return c < 32 || c == 127 || c == '/' || c == '\\';
+                              });
+        if (unusable)
+            return refuse(400, "This name cannot be used. Leave out / and \\.");
+        fs::path source;
+        if (!resolve_workspace_entry(body["path"], source, res))
+            return;
+        const fs::path target = source.parent_path() / name;
+        std::error_code ec;
+        const bool taken = fs::exists(fs::symlink_status(target, ec));
+        // Changing only the case names the same file on macOS.
+        if (taken && !fs::equivalent(source, target, ec))
+            return refuse(409, "A file or folder with this name already exists.");
+        ec.clear();
+        fs::rename(source, target, ec);
+        if (ec)
+            return refuse(500, "Could not rename it. Check that you may change this folder.");
+        fs::path relative;
+        workspace_relative_path(body["path"], relative);
+        res.set_content(json{{"path", (relative.parent_path() / name).generic_string()}}.dump(), "application/json");
     });
 
     svr.Put("/workspace/file", [](const httplib::Request& req, httplib::Response& res) {

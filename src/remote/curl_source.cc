@@ -1,5 +1,6 @@
 #include "remote/curl_source.hpp"
 #include "platform/tls.hpp"
+#include "remote/model_catalog.hpp"
 #include "remote/stream_parser.hpp"
 #include "remote/stream_transfer.hpp"
 
@@ -94,6 +95,8 @@ public:
                 });
 
             CURLcode result = remote::perform_stream(curl, stop_flag);
+            char* requested = nullptr;
+            curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &requested);
             long http_status = 0;
             curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_status);
             long retry_after_seconds = 0;
@@ -106,7 +109,7 @@ public:
                 // User interrupted — push nothing, runner returns cleanly to REPL.
             } else if (result != CURLE_OK) {
                 std::lock_guard<std::mutex> lock(mtx);
-                events.push(Event::error_event(std::string("curl: ") + curl_easy_strerror(result), true));
+                events.push(Event::error_event(connection_error(requested ? requested : "", result), true));
             } else if (http_status >= 400) {
                 const bool retryable = http_status == 408 || http_status == 409 || http_status == 425 || http_status == 429 ||
                                        http_status == 500 || http_status == 502 || http_status == 503 || http_status == 504;

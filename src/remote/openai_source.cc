@@ -2,6 +2,7 @@
 #include "config/config.hpp"
 #include "platform/tls.hpp"
 #include "remote/event_source.hpp"
+#include "remote/model_catalog.hpp"
 #include "remote/provider_error.hpp"
 #include "remote/provider_headers.hpp"
 #include "remote/stream_transfer.hpp"
@@ -476,6 +477,8 @@ public:
                 });
 
             CURLcode res = remote::perform_stream(curl, stop_flag);
+            char* requested = nullptr;
+            curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &requested);
             long retry_after_seconds = 0;
 #if LIBCURL_VERSION_NUM >= 0x074200
             curl_easy_getinfo(curl, CURLINFO_RETRY_AFTER, &retry_after_seconds);
@@ -485,7 +488,7 @@ public:
             if (stop_flag && stop_flag->load()) {
                 // User cancelled — clean exit.
             } else if (res != CURLE_OK) {
-                std::string err = std::string("curl: ") + curl_easy_strerror(res);
+                std::string err = connection_error(requested ? requested : "", res);
                 std::lock_guard lock(mtx);
                 events.push(Event::error_event(err, true));
             } else {

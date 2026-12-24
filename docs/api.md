@@ -109,6 +109,8 @@ available in the running runtime.
     "transient_chats":true,
     "user_subagents":true,
     "workspace_changes":true,
+    "workspace_raw":true,
+    "workspace_rename":true,
     "workspace_revert":true
   }
 }
@@ -677,6 +679,18 @@ Clients place names the lists don't include where they would be by default
 (new sessions on top), and ignore names that no longer exist.
 
 ---
+
+### Workspace file bytes and renaming
+
+With `features.workspace_raw`, `GET /workspace/raw?path=<path in the workspace>`
+returns a file's bytes: images with their type, anything else as
+`application/octet-stream`, always as an attachment.
+
+With `features.workspace_rename`, `POST /workspace/rename` with
+`{ "path": "art/old.png", "name": "new.png" }` renames a file or folder in place
+and returns its new `path`. It returns 409 when the name is taken.
+
+Neither follows links nor leaves the workspace; a link is reported as missing.
 
 ## Messaging
 
