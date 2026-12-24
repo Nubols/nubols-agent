@@ -1,5 +1,6 @@
 #pragma once
 #include "util/json.hpp"
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -29,6 +30,10 @@ bool record_usage_event(const std::string& session, const nebula::Json& event);
 bool record_usage_events_batch(const std::vector<std::pair<std::string, nebula::Json>>& events);
 void clear_usage_statistics();
 // Internal consistent record/cutoff snapshot, without session locks.
-nebula::Json usage_ledger_snapshot(int days = 0, long long now = 0);
+struct UsageLedger {
+    std::vector<std::shared_ptr<const nebula::Json>> days; // Each day's records by event id
+    long long cleared_at_ms = 0;
+};
+UsageLedger usage_ledger_snapshot(int days = 0, long long now = 0);
 nebula::Json usage_dashboard_snapshot(int days = 30, long long now = 0);
 } // namespace nebula::runtime

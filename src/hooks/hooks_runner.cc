@@ -22,6 +22,7 @@
 #include "session/session.hpp"
 #include "session/session_manager.hpp"
 
+#include "util/allocator.hpp"
 #include <algorithm>
 #include <condition_variable>
 #include <map>
@@ -384,6 +385,7 @@ void hook_worker_run() {
             nebula::runtime::reconcile_hook_sources();
             antigravity_close_idle();
             claude_cli_close_idle();
+            nebula::release_memory_after_load();
             next_reconcile = std::chrono::steady_clock::now() + std::chrono::seconds(1);
         }
         std::unique_lock<std::mutex> lock(g_queue_mtx);

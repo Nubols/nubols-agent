@@ -35,6 +35,9 @@ void writes_the_same_bytes() {
                                "18446744073709551615", "-9223372036854775808"})
         same(json::parse(number).dump(), number);
     same(json::parse("1e2").dump(), "100.0");
+    for (const std::string text : {R"({"a":[1,"b"]})", "[]", "\xEF\xBB\xBF{}", "", "[1", R"({"a":1} x)", "[1]\n"})
+        same(json::valid(std::string(text)) ? "valid" : "invalid",
+             json::parse(text, nullptr, false).is_discarded() ? "invalid" : "valid");
     same(json::parse("-0").dump(), "0");
     same(json(std::string("\"\\/\b\f\n\r\t\x01\x7f", 10)).dump(), "\"\\\"\\\\/\\b\\f\\n\\r\\t\\u0001\x7f\"");
     same(json("\u00e9\U0001F600").dump(), "\"\u00e9\U0001F600\"");

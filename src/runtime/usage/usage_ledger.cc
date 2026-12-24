@@ -1,6 +1,7 @@
 #include "platform/process.hpp"
 #include "runtime/usage/usage.hpp"
 #include "session/session.hpp"
+#include "util/allocator.hpp"
 #include "util/file_lock.hpp"
 #include "util/json_io.hpp"
 #include <chrono>
@@ -8,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <unordered_map>
@@ -17,7 +19,7 @@ namespace fs = std::filesystem;
 struct CachedDayFile {
     fs::file_time_type mtime{};
     std::uintmax_t size = 0;
-    json data;
+    std::shared_ptr<const json> data; // Shared, never copied: a busy month is tens of MB
 };
 std::mutex g_day_cache_mutex;
 std::unordered_map<std::string, CachedDayFile> g_day_cache;
@@ -37,14 +39,15 @@ json read_statistics(const fs::path& path) {
         throw std::runtime_error("Invalid local usage statistics");
     return value;
 }
-json read_day_cached(const fs::path& path) {
+std::shared_ptr<const json> read_day_cached(const fs::path& path) {
+    static const auto empty = std::make_shared<const json>(json::object());
     std::error_code ec;
     const auto mtime = fs::last_write_time(path, ec);
     if (ec)
-        return json::object();
+        return empty;
     const auto size = fs::file_size(path, ec);
     if (ec)
-        return json::object();
+        return empty;
     const std::string key = path.string();
     {
         std::lock_guard<std::mutex> lock(g_day_cache_mutex);
@@ -52,7 +55,8 @@ json read_day_cached(const fs::path& path) {
         if (it != g_day_cache.end() && it->second.mtime == mtime && it->second.size == size)
             return it->second.data;
     }
-    json parsed = read_statistics(path);
+    auto parsed = std::make_shared<const json>(read_statistics(path));
+    nebula::note_heavy_load();
     {
         std::lock_guard<std::mutex> lock(g_day_cache_mutex);
         g_day_cache[key] = CachedDayFile{mtime, size, parsed};
@@ -116,7 +120,7 @@ bool record_usage_events_batch(const std::vector<std::pair<std::string, json>>& 
         }
         for (const auto& [day_key, day_events] : by_day) {
             const auto file = directory / (day_key + ".json");
-            json day = read_day_cached(file);
+            json day = *read_day_cached(file);
             bool modified = false;
             for (const auto& [session, event] : day_events) {
                 const std::string id = event.value("event_id", "");
@@ -164,7 +168,7 @@ void clear_usage_statistics() {
     }
     clear_day_cache();
 }
-json usage_ledger_snapshot(int days, long long now) {
+UsageLedger usage_ledger_snapshot(int days, long long now) {
     const auto directory = usage_directory();
     persistence::FileLock lock((directory / "ledger").string());
     const auto cleared = read_statistics(directory / "metadata.json").value("cleared_at_ms", 0LL);
@@ -174,7 +178,8 @@ json usage_ledger_snapshot(int days, long long now) {
         // Include a 1-day margin on the filename filter so timezone boundaries never drop valid records.
         min_day = date(std::max(0LL, reference - static_cast<long long>(days + 1) * 86400LL));
     }
-    json records = json::object();
+    UsageLedger ledger;
+    ledger.cleared_at_ms = cleared;
     for (const auto& item : fs::directory_iterator(directory)) {
         if (!day_file(item.path()))
             continue;
@@ -183,8 +188,8 @@ json usage_ledger_snapshot(int days, long long now) {
             if (stem < min_day)
                 continue;
         }
-        records.update(read_day_cached(item.path()));
+        ledger.days.push_back(read_day_cached(item.path()));
     }
-    return {{"records", records}, {"cleared_at_ms", cleared}};
+    return ledger;
 }
 } // namespace nebula::runtime
