@@ -32,6 +32,9 @@ void follow_runtime();
 void unfollow_runtime();
 // The runtime stopped answering: nothing more can be done here.
 bool runtime_lost();
+// After a request that got no answer: returns once the runtime's events are
+// back, or it is lost, so the caller does not repeat the request in a loop.
+void wait_for_runtime();
 
 // The chat's run that started first.
 std::optional<Run> running(const std::string& chat);

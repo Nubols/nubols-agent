@@ -567,6 +567,8 @@ int tui::run(const Options& options) {
             if (!step(app))
                 break;
         } catch (const RuntimeError& error) {
+            if (error.status == 0)
+                wait_for_runtime();
             if (finished())
                 break;
             recover(app);

@@ -110,16 +110,24 @@ def run(how):
                 time.sleep(1)  # The draft is written just after the text is shown.
             if how.startswith('runtime dies'):
                 os.kill(runtime, signal.SIGKILL)
+                if how == 'runtime dies idle':
+                    os.write(master, b'hello\r')  # Its request finds no runtime.
             elif how == 'terminal dies':
                 process.kill()
             else:
                 os.write(master, b'\x04')
             until(lambda: process.poll() is not None)
+            while select.select([master], [], [], .2)[0]:  # What it printed last.
+                try:
+                    output.extend(os.read(master, 65536))
+                except OSError:
+                    break
             until(lambda: not alive(runtime))
             until(lambda: folder is None or not folder.exists())
             if how.startswith('runtime dies'):
                 assert process.returncode == 1, process.returncode
                 assert b'Nubols stopped unexpectedly.' in output, output.decode(errors='replace')[-1500:]
+                assert output.count(b'Cannot reach the runtime') <= 1, 'a lost runtime is not asked over and over'
             elif how == 'quit':
                 assert process.returncode == 0 and b'Exiting...' in output, output.decode(errors='replace')[-1500:]
             if working:
