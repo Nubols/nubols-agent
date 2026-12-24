@@ -33,7 +33,7 @@
 #include <thread>
 
 namespace {
-using json = nlohmann::json;
+using json = nebula::Json;
 using namespace std::chrono_literals;
 
 struct Connection {
@@ -1045,13 +1045,13 @@ void claude_cli_forget_status() {
     recent_expires = {};
 }
 
-nlohmann::json claude_cli_status() {
+nebula::Json claude_cli_status() {
     const auto status = recent_connection();
     observe_connection(status);
     return {{"status", status.status}, {"authenticated", status.status == "connected"}};
 }
 
-std::vector<RuntimeModelInfo> claude_cli_models(const nlohmann::json& status) {
+std::vector<RuntimeModelInfo> claude_cli_models(const nebula::Json& status) {
     if (status.value("status", "") != "connected")
         return {};
     const auto active = recent_connection();
@@ -1079,7 +1079,7 @@ std::vector<RuntimeModelInfo> claude_cli_models(const nlohmann::json& status) {
     return models;
 }
 
-nlohmann::json claude_cli_usage_windows() {
+nebula::Json claude_cli_usage_windows() {
     return nebula::runtime::plan_windows("claude-agent");
 }
 

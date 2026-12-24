@@ -50,7 +50,7 @@ bool valid_base_url(const std::string& url) {
     return url.rfind("https://", 0) == 0 || url.rfind("http://", 0) == 0;
 }
 
-std::string response_error(const nlohmann::json& payload) {
+std::string response_error(const nebula::Json& payload) {
     if (!payload.is_object())
         return {};
     for (const char* key : {"error", "message", "error_description"}) {
@@ -63,7 +63,7 @@ std::string response_error(const nlohmann::json& payload) {
 
 } // namespace
 
-FirecrawlResponse firecrawl_post(const std::string& endpoint, const nlohmann::json& body) {
+FirecrawlResponse firecrawl_post(const std::string& endpoint, const nebula::Json& body) {
     FirecrawlResponse response;
     const std::string url = firecrawl_url(endpoint);
     if (!valid_base_url(url)) {
@@ -128,9 +128,9 @@ FirecrawlResponse firecrawl_post(const std::string& endpoint, const nlohmann::js
         return response;
     }
 
-    response.payload = nlohmann::json::parse(buffer.body, nullptr, false);
+    response.payload = nebula::Json::parse(buffer.body, nullptr, false);
     if (response.payload.is_discarded()) {
-        response.payload = nlohmann::json();
+        response.payload = nebula::Json();
         response.error = "Firecrawl returned malformed JSON";
         return response;
     }

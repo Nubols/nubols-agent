@@ -67,14 +67,14 @@ int main() {
     assert(codex_plan_windows({{"x-codex-primary-window-minutes", "abc"}, {"x-codex-primary-reset-at", "1"}}, now).empty());
 
     // What each provider answers when asked for its limits.
-    const auto chatgpt = chatgpt_usage_windows(nlohmann::json::parse(R"({"plan_type":"plus","rate_limit":{"allowed":true,
+    const auto chatgpt = chatgpt_usage_windows(nebula::Json::parse(R"({"plan_type":"plus","rate_limit":{"allowed":true,
         "primary_window":{"used_percent":37,"limit_window_seconds":18000,"reset_after_seconds":60,"reset_at":2000000000},
         "secondary_window":{"used_percent":8,"limit_window_seconds":604800,"reset_after_seconds":60,"reset_at":2000000100}},
         "additional_rate_limits":[{"limit_name":"Spark","metered_feature":"spark","rate_limit":{"primary_window":
         {"used_percent":5,"limit_window_seconds":18000,"reset_at":2000000200},"secondary_window":null}}]})"));
     assert(chatgpt.size() == 3 && chatgpt[0].id == "five_hour" && *chatgpt[0].used_percent == 37 && chatgpt[1].id == "seven_day");
     assert(chatgpt[2].id == "Spark:five_hour" && chatgpt[2].group == "Spark" && chatgpt[2].resets_at == 2000000200);
-    const auto go = opencode_usage_windows(nlohmann::json::parse(R"({"usage":{"rolling":{"status":"ok","percent":42,
+    const auto go = opencode_usage_windows(nebula::Json::parse(R"({"usage":{"rolling":{"status":"ok","percent":42,
         "resetsAt":"2026-10-24T17:00:00.000Z"},"weekly":{"status":"ok","percent":18,"resetsAt":"2026-10-26T00:00:00Z"},
         "monthly":{"status":"rate-limited","percent":100,"resetsAt":"2028-02-29T00:00:00Z"}}})"));
     assert(go.size() == 3 && go[0].id == "five_hour" && go[0].resets_at == 1792861200 && go[2].id == "43200m");
@@ -82,11 +82,11 @@ int main() {
     const char* quota = R"({"command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[
         {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.25,"reset_time":"2099-12-27T14:13:28Z"},
         {"id":"gemini-5h","window":"5h","remaining_fraction":1}]}]}}})";
-    const auto agy = antigravity_usage_windows(nlohmann::json::parse(quota), now);
+    const auto agy = antigravity_usage_windows(nebula::Json::parse(quota), now);
     assert(agy.size() == 2 && agy[0].group == "Gemini Models" && *agy[0].used_percent == 75);
     assert(agy[1].id == "Gemini Models:five_hour" && *agy[1].used_percent == 0 && agy[1].resets_at == now + 18000);
     for (const char* odd : {"null", "[]", "{}", R"({"usage":[],"rate_limit":3,"command":{"data":{"groups":[1,{"buckets":[2]}]}}})"}) {
-        const auto value = nlohmann::json::parse(odd);
+        const auto value = nebula::Json::parse(odd);
         assert(chatgpt_usage_windows(value).empty() && opencode_usage_windows(value).empty() &&
                antigravity_usage_windows(value, now).empty());
     }
@@ -114,11 +114,11 @@ int main() {
     std::filesystem::create_directories(std::string(root) + "/.nubols/oauth");
     const std::string first = "h.eyJlbWFpbCI6ICJGaXJzdEBleGFtcGxlLmNvbSJ9.s",
                       second = "h.eyJlbWFpbCI6ICJzZWNvbmRAZXhhbXBsZS5jb20ifQ.s";
-    std::ofstream(std::string(root) + "/.nubols/oauth/chatgpt-plan.json") << nlohmann::json{{"id_token", first}};
+    std::ofstream(std::string(root) + "/.nubols/oauth/chatgpt-plan.json") << nebula::Json{{"id_token", first}};
     assert(!codex_cli_session());
     const auto sign_in = [&](const std::string& id_token) {
         std::ofstream(codex_home + "/auth.json")
-            << nlohmann::json{{"tokens", {{"id_token", id_token}, {"access_token", "token"}, {"account_id", "account"}}}};
+            << nebula::Json{{"tokens", {{"id_token", id_token}, {"access_token", "token"}, {"account_id", "account"}}}};
     };
     sign_in(second);
     assert(!codex_cli_session());

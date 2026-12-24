@@ -1,7 +1,7 @@
 #pragma once
 
-#include "json.hpp"
 #include "tools/terminals.hpp"
+#include "util/json.hpp"
 
 #include <future>
 #include <memory>
@@ -25,7 +25,7 @@ struct ShellRun {
     std::shared_ptr<Terminal> terminal;
     // {"exit_code","output","output_truncated","cancelled","history_revision"},
     // ready once the command ended and its history entry is saved.
-    std::shared_future<nlohmann::json> result;
+    std::shared_future<nebula::Json> result;
 };
 
 // Nonempty error: nothing ran. "busy" when the chat has a running turn.
@@ -39,6 +39,6 @@ std::shared_ptr<ShellRun> start_claude_login(const ShellRequest& request, std::s
 std::shared_ptr<ShellRun> start_antigravity_login(const ShellRequest& request, std::string* error);
 
 // The history entry for a finished command; `context` is what the model sees.
-nlohmann::json shell_message(const std::string& command, const nlohmann::json& result);
+nebula::Json shell_message(const std::string& command, const nebula::Json& result);
 
 } // namespace nebula::runtime

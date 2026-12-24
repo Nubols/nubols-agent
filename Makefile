@@ -81,6 +81,7 @@ CORE_SRCS = \
     $(SRC_DIR)/util/allocator.cc \
     $(SRC_DIR)/util/crypto.cc \
     $(SRC_DIR)/util/debug_log.cc \
+    $(SRC_DIR)/util/json.cc \
     $(SRC_DIR)/util/json_io.cc \
     $(SRC_DIR)/session/session.cc \
     $(SRC_DIR)/session/chat_title.cc \
@@ -244,6 +245,7 @@ NUBOLS_SRCS = \
     $(SRC_DIR)/client/callback_listener.cc \
     $(SRC_DIR)/cli/update.cc \
     $(SRC_DIR)/http/agent_request.cc \
+    $(SRC_DIR)/http/chat_file.cc \
     $(SRC_DIR)/http/command_view.cc \
     $(SRC_DIR)/http/message_view.cc \
     $(SRC_DIR)/http/session_json.cc \
@@ -264,7 +266,7 @@ NUBOLS_SRCS = \
 NEBULAD_SRCS = \
     $(SRC_DIR)/nebulad/main.cc
 
-C_SRCS = $(SRC_DIR)/linenoise.c
+C_SRCS = $(SRC_DIR)/linenoise.c $(SRC_DIR)/yyjson.c
 
 # ── Object lists ──────────────────────────────────────────────────────────────
 SHARED_OBJS  = $(SHARED_SRCS:$(SRC_DIR)/%.cc=$(OBJ_DIR)/%.o) $(C_OBJS)
@@ -294,6 +296,9 @@ $(OBJ_DIR)/%.o: $(SRC_DIR)/%.cc
 $(OBJ_DIR)/%.o: $(SRC_DIR)/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+# Only strict JSON is read, and never nested deeper than a small thread's stack allows.
+$(OBJ_DIR)/yyjson.o: CFLAGS += -DYYJSON_READER_DEPTH_LIMIT=2000 -DYYJSON_DISABLE_INCR_READER=1 -DYYJSON_DISABLE_FILE=1 -DYYJSON_DISABLE_UTILS=1
 
 clean:
 	rm -rf $(OBJ_DIR) nubols nubolsd

@@ -1,8 +1,8 @@
 #pragma once
-#include "json.hpp"
+#include "util/json.hpp"
 #include <string>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 // Builds the hard prompt using all registered tools.
 std::string build_hard_prompt();

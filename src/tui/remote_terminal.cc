@@ -6,7 +6,7 @@ namespace tui {
 
 using nebula::client::route;
 using Stream = nebula::client::RuntimeClient::Stream;
-using json = nlohmann::json;
+using json = nebula::Json;
 
 namespace {
 constexpr std::size_t kRawBytes = 256 * 1024; // what the runtime keeps too

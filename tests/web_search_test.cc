@@ -30,16 +30,16 @@ int main() {
     std::filesystem::create_directories(root + "/workspace/.nubols/oauth");
     nebula::runtime::configure_paths({root + "/workspace", root + "/workspace/.nubols"});
 
-    const nlohmann::json fixture = {
+    const nebula::Json fixture = {
         {"success", true},
         {"data",
-         {{"web", nlohmann::json::array({{{"title", "Firecrawl docs"},
-                                          {"url", "https://docs.firecrawl.dev/introduction"},
-                                          {"description", "Official introduction."}},
-                                         {{"metadata", {{"title", "Metadata title"}}}, {"url", "https://example.com/page?x=1"}},
-                                         {{"title", "Duplicate"}, {"url", "https://example.com/page?x=1"}},
-                                         {{"title", 42}, {"url", 99}},
-                                         {{"title", "Invalid"}, {"url", "ftp://example.com/file"}}})}}}};
+         {{"web", nebula::Json::array({{{"title", "Firecrawl docs"},
+                                        {"url", "https://docs.firecrawl.dev/introduction"},
+                                        {"description", "Official introduction."}},
+                                       {{"metadata", {{"title", "Metadata title"}}}, {"url", "https://example.com/page?x=1"}},
+                                       {{"title", "Duplicate"}, {"url", "https://example.com/page?x=1"}},
+                                       {{"title", 42}, {"url", 99}},
+                                       {{"title", "Invalid"}, {"url", "ftp://example.com/file"}}})}}}};
     const std::vector<WebSearchResult> parsed = parse_firecrawl_search_results(fixture, 10);
     require(parsed.size() == 2, "Firecrawl parser filters duplicate and non-HTTP results");
     require(parsed[0].title == "Firecrawl docs" && parsed[0].snippet == "Official introduction." &&
@@ -48,7 +48,7 @@ int main() {
     require(parsed[1].title == "Metadata title" && parsed[1].display_url == "example.com/page",
             "Firecrawl parser uses metadata title and strips query display text");
 
-    nlohmann::json invalid = handle_web_search({{"query", ""}});
+    nebula::Json invalid = handle_web_search({{"query", ""}});
     require(!invalid.value("ok", true), "empty query is rejected");
     require(invalid.value("warning", "") == SEARCH_RESULTS_WARNING, "search responses retain the untrusted-content warning");
     require(invalid.value("failure_instruction", "") == SEARCH_FAILURE_INSTRUCTION,
@@ -67,7 +67,7 @@ int main() {
     ::unsetenv("NUBOLS_FIRECRAWL_API_KEY");
     ::setenv("FIRECRAWL_API_KEY", "unrelated-program-key", 1);
 
-    const nlohmann::json response = web_search("test query", 2);
+    const nebula::Json response = web_search("test query", 2);
     require(response.value("ok", false), "keyless Firecrawl search succeeds");
     require(response["untrusted_search_results"]["engine"] == "firecrawl" &&
                 response["untrusted_search_results"]["results"].size() == 2,
@@ -79,9 +79,9 @@ int main() {
     const CapturedHttpRequest request = server.request();
     require(request.method == "POST" && request.path == "/v2/search", "web_search calls Firecrawl v2 search directly");
     require(request.headers.find("Authorization:") == std::string::npos, "keyless search omits the authorization header");
-    const nlohmann::json request_body = nlohmann::json::parse(request.body);
+    const nebula::Json request_body = nebula::Json::parse(request.body);
     require(request_body["query"] == "test query" && request_body["limit"] == 2 &&
-                request_body["sources"] == nlohmann::json::array({"web"}),
+                request_body["sources"] == nebula::Json::array({"web"}),
             "web_search sends the documented Firecrawl request body");
 
     {
@@ -110,7 +110,7 @@ int main() {
     ::unsetenv("NUBOLS_FIRECRAWL_API_URL");
     ::unsetenv("FIRECRAWL_API_KEY");
     if (const char* live = std::getenv("NUBOLS_LIVE_SEARCH_TEST"); live && std::string(live) == "1") {
-        const nlohmann::json live_response = web_search("Firecrawl API documentation", 1);
+        const nebula::Json live_response = web_search("Firecrawl API documentation", 1);
         require(live_response.value("ok", false), "live keyless Firecrawl search succeeds: " + live_response.value("error", ""));
         require(live_response["untrusted_search_results"]["results"].size() == 1, "live keyless search returns one result");
     }

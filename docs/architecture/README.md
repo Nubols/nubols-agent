@@ -21,7 +21,7 @@ runtime: the terminal UI, batch mode (`--batch`) and the HTTP API (`--serve`).
 | `src/security` | Security modes and the Landlock sandbox |
 | `src/hooks`, `src/nebulad` | Hook routing, cron, inotify and Telegram sources |
 
-Headers mirror this layout under `include/`. `include/json.hpp` and
+Headers mirror this layout under `include/`. `include/yyjson.h` and
 `include/httplib.h` are vendored third-party libraries.
 
 ## One turn

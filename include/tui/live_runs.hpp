@@ -1,7 +1,7 @@
 #pragma once
 
 #include "client/runtime_client.hpp"
-#include "json.hpp"
+#include "util/json.hpp"
 
 #include <condition_variable>
 #include <deque>
@@ -55,16 +55,16 @@ public:
 
     // Waits for the next event; nothing when the stream ended. Throws
     // RuntimeError when the runtime refused it.
-    std::optional<nlohmann::json> wait();
+    std::optional<nebula::Json> wait();
     // Never waits.
-    std::optional<nlohmann::json> take();
+    std::optional<nebula::Json> take();
     bool ended(); // and everything was taken
 
 private:
     std::shared_ptr<nebula::client::RuntimeClient::Stream> stream_;
     std::mutex mutex_;
     std::condition_variable changed_;
-    std::deque<nlohmann::json> events_;
+    std::deque<nebula::Json> events_;
     std::optional<nebula::client::RuntimeError> refused_;
     bool done_ = false;
     std::thread thread_;

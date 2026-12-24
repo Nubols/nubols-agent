@@ -15,7 +15,7 @@
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
-using json = nlohmann::json;
+using json = nebula::Json;
 namespace fs = std::filesystem;
 using namespace nebula::runtime;
 void check(bool ok, const char* message) {

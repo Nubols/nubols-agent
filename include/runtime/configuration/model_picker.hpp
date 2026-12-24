@@ -1,6 +1,6 @@
 #pragma once
 
-#include "json.hpp"
+#include "util/json.hpp"
 
 #include <string>
 
@@ -11,7 +11,7 @@ namespace nebula::runtime {
 // Asks every provider that is set up. Rows: name, provider, provider_name,
 // url, model, efforts, effort, default and current. "warnings" are providers
 // that could not answer.
-nlohmann::json model_choices(const std::string& chat);
+nebula::Json model_choices(const std::string& chat);
 
 // Warms what model_choices reads on a short-lived background thread; nothing
 // happens while it is fresh.

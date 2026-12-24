@@ -38,7 +38,7 @@ extern "C" {
 
 using nebula::client::route;
 using nebula::client::RuntimeError;
-using json = nlohmann::json;
+using json = nebula::Json;
 
 namespace {
 struct PendingTitle {

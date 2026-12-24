@@ -1,12 +1,12 @@
 #pragma once
 
-#include "json.hpp"
+#include "util/json.hpp"
 
 #include <memory>
 #include <string>
 #include <vector>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 struct SessionValueExplanation {
     std::string value;

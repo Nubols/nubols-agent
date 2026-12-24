@@ -1,7 +1,7 @@
 #include "cli/private_runtime.hpp"
-#include "json.hpp"
 #include "platform/process.hpp"
 #include "platform/subprocess.hpp"
+#include "util/json.hpp"
 
 #include <chrono>
 #include <iostream>
@@ -78,7 +78,7 @@ std::optional<PrivateRuntime::Ready> PrivateRuntime::wait_until_ready() {
         if (ch != '\r')
             line += ch;
     }
-    const auto ready = nlohmann::json::parse(line, nullptr, false);
+    const auto ready = nebula::Json::parse(line, nullptr, false);
     if (!ready.is_object())
         return std::nullopt;
     return Ready{{ready.value("socket", ""), ready.value("host", ""), ready.value("port", 0), ready.at("token")},

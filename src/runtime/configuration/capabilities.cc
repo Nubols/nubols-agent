@@ -283,7 +283,7 @@ std::shared_ptr<const CapabilitySnapshot> capabilities(const std::string& cwd) {
                 def.source_revision.assign(reinterpret_cast<const char*>(file.fingerprint.data()), file.fingerprint.size());
                 snapshot->agents[name] = std::move(def);
             } else if (file.kind == "config" && file.name == "hooks.json") {
-                const auto config = nlohmann::json::parse(file.content);
+                const auto config = nebula::Json::parse(file.content);
                 if (!config.is_object())
                     throw std::runtime_error("hooks config must be an object");
                 if (config.contains("port") && (!config["port"].is_number_integer() || config["port"].get<long long>() < 1 ||
@@ -336,7 +336,7 @@ std::shared_ptr<const CapabilitySnapshot> capabilities(const std::string& cwd) {
                     }
                 }
             } else if (file.kind == "config" && file.name == "mcp.json") {
-                const auto config = nlohmann::json::parse(file.content);
+                const auto config = nebula::Json::parse(file.content);
                 if (!config.is_object())
                     throw std::runtime_error("MCP config must be an object");
                 if (config.contains("excluded")) {
@@ -443,7 +443,7 @@ bool validate_skill_content(const std::string& path, const std::string& content,
     file.path = path;
     return skill(file, content, out, diagnostics);
 }
-bool valid_mcp_definition(const nlohmann::json& server) {
+bool valid_mcp_definition(const nebula::Json& server) {
     if (!server.is_object() || !server.contains("name") || !server["name"].is_string())
         return false;
     const auto server_name = server["name"].get<std::string>();

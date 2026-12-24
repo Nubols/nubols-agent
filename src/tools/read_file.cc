@@ -47,7 +47,7 @@ std::size_t safe_utf8_prefix(const std::string& text, std::size_t limit) {
 
 } // namespace
 
-nlohmann::json handle_read_file(const nlohmann::json& args) {
+nebula::Json handle_read_file(const nebula::Json& args) {
     const std::string path = args.value("path", "");
     if (path.empty())
         return {{"error", "path is required"}};
@@ -114,8 +114,8 @@ nlohmann::json handle_read_file(const nlohmann::json& args) {
             {"truncated", truncated}};
 }
 
-nlohmann::json handle_read_file(const nlohmann::json& args, const ToolContext& context) {
-    nlohmann::json resolved = args;
+nebula::Json handle_read_file(const nebula::Json& args, const ToolContext& context) {
+    nebula::Json resolved = args;
     resolved["path"] = resolve_tool_path(context, args.value("path", ""));
     return handle_read_file(resolved);
 }
@@ -132,7 +132,7 @@ void register_read_file_tool() {
             {"max_bytes",
              {{"type", "integer"}, {"minimum", 1}, {"maximum", MAX_FILE_OUTPUT_BYTES}, {"default", DEFAULT_FILE_OUTPUT_BYTES}}}}},
           {"required", {"path"}}},
-         [](const nlohmann::json& args, const ToolContext& context) {
+         [](const nebula::Json& args, const ToolContext& context) {
              return handle_read_file(args, context);
          }});
 }

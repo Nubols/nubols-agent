@@ -31,7 +31,7 @@
 #include <thread>
 
 namespace {
-using json = nlohmann::json;
+using json = nebula::Json;
 using namespace std::chrono_literals;
 
 constexpr auto kStartupLimit = 90s;
@@ -1454,7 +1454,7 @@ void antigravity_prewarm() {
     }).detach();
 }
 
-nlohmann::json antigravity_status() {
+nebula::Json antigravity_status() {
     {
         const std::lock_guard lock(status_mutex);
         if (std::chrono::steady_clock::now() < cached_status.expires && cached_status.status.is_object())
@@ -1474,7 +1474,7 @@ bool antigravity_cached_authenticated() {
            cached_status.status.value("authenticated", false);
 }
 
-std::vector<RuntimeModelInfo> antigravity_models(const nlohmann::json& status) {
+std::vector<RuntimeModelInfo> antigravity_models(const nebula::Json& status) {
     if (!status.is_object() || !status.value("authenticated", false))
         return {};
     const std::lock_guard lock(status_mutex);
@@ -1486,7 +1486,7 @@ void set_antigravity_tool_runner(AntigravityToolRunner runner) {
     g_tool_runner = std::move(runner);
 }
 
-std::unique_ptr<EventSource> make_antigravity_source(const nlohmann::json& request, const std::string& model,
+std::unique_ptr<EventSource> make_antigravity_source(const nebula::Json& request, const std::string& model,
                                                      std::atomic<bool>* stop_flag) {
     return std::make_unique<AntigravityEventSource>(request, model, stop_flag);
 }

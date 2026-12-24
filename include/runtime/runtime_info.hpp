@@ -1,8 +1,8 @@
 #pragma once
 
-#include "json.hpp"
+#include "util/json.hpp"
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 namespace nebula::runtime {
 

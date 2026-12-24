@@ -22,7 +22,7 @@
 #include <map>
 #include <sstream>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 namespace {
 bool frontmatter_trimmed_empty(const std::string& text) {
     return text.find_first_not_of(" \t\r\n") == std::string::npos;

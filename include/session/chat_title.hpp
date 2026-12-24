@@ -1,11 +1,11 @@
 #pragma once
 
-#include "json.hpp"
+#include "util/json.hpp"
 
 #include <atomic>
 #include <string>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 struct Session;
 

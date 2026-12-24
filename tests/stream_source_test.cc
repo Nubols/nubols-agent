@@ -15,7 +15,7 @@ using Clock = std::chrono::steady_clock;
 std::vector<Event> collect(const std::string& url, const std::string& prompt) {
     std::atomic<bool> stop{false};
     auto source = make_curl_source(
-        url, nlohmann::json{{"messages", nlohmann::json::array({{{"role", "user"}, {"content", prompt}}})}}.dump(), &stop);
+        url, nebula::Json{{"messages", nebula::Json::array({{{"role", "user"}, {"content", prompt}}})}}.dump(), &stop);
 
     std::vector<Event> events;
     while (auto event = source->next())

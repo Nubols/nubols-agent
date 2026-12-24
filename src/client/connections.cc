@@ -1,6 +1,6 @@
 #include "client/connections.hpp"
-#include "json.hpp"
 #include "platform/fs.hpp"
+#include "util/json.hpp"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -33,7 +33,7 @@ std::optional<Connection> find_connection(const std::string& name) {
     if (!fs::exists(path))
         return std::nullopt;
     std::ifstream input(path);
-    auto data = nlohmann::json::parse(input, nullptr, false);
+    auto data = nebula::Json::parse(input, nullptr, false);
     if (!data.is_object() || !data["address"].is_string() || !data["workspace"].is_string())
         throw std::runtime_error("Cannot read saved connection " + name);
     for (const char* key : {"address", "workspace"}) {
@@ -64,7 +64,7 @@ std::vector<Connection> connections() {
 
 void save_connection(const Connection& entry) {
     const auto path = file(entry.name);
-    const auto bytes = nlohmann::json{{"address", entry.address}, {"workspace", entry.workspace}}.dump() + "\n";
+    const auto bytes = nebula::Json{{"address", entry.address}, {"workspace", entry.workspace}}.dump() + "\n";
     if (!nebula::platform::create_new_file(path, bytes.data(), bytes.size(), 0600))
         throw std::runtime_error("Cannot save connection. Choose an unused name with --name.");
 }
@@ -94,7 +94,7 @@ std::optional<CloudSession> load_cloud_session() {
         if (!fs::exists(path))
             return std::nullopt;
         std::ifstream input(path);
-        auto data = nlohmann::json::parse(input, nullptr, false);
+        auto data = nebula::Json::parse(input, nullptr, false);
         if (!data.is_object() || !data.value("token", std::string{}).size() || !data.value("url", std::string{}).size())
             return std::nullopt;
         CloudSession s;
@@ -111,11 +111,11 @@ std::optional<CloudSession> load_cloud_session() {
 
 void save_cloud_session(const CloudSession& session) {
     const auto path = cloud_file();
-    const auto bytes = nlohmann::json{{"origin", session.origin},
-                                      {"workspace_id", session.workspace_id},
-                                      {"token", session.token},
-                                      {"url", session.url},
-                                      {"auto_connect", session.auto_connect}}
+    const auto bytes = nebula::Json{{"origin", session.origin},
+                                    {"workspace_id", session.workspace_id},
+                                    {"token", session.token},
+                                    {"url", session.url},
+                                    {"auto_connect", session.auto_connect}}
                            .dump() +
                        "\n";
     (void)nebula::platform::atomic_write_file(

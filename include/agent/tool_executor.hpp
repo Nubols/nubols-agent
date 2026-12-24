@@ -1,15 +1,15 @@
 #pragma once
 
 #include "agent/callbacks.hpp"
-#include "json.hpp"
 #include "runtime/execution/run_context.hpp"
 #include "session/session_manager.hpp"
 #include "tools/registry.hpp"
+#include "util/json.hpp"
 
 #include <atomic>
 #include <string>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 struct PendingToolCall {
     std::string name;

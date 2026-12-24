@@ -6,7 +6,7 @@
 #include <atomic>
 #include <thread>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 namespace nebula::client {
 namespace {

@@ -2,7 +2,7 @@
 #include "platform/process.hpp"
 #include "platform/tls.hpp"
 
-#include "json.hpp"
+#include "util/json.hpp"
 
 #include <curl/curl.h>
 
@@ -23,7 +23,7 @@
 #include "model_registry_snapshot.hpp"
 
 namespace {
-using json = nlohmann::json;
+using json = nebula::Json;
 namespace fs = std::filesystem;
 
 constexpr const char* kDefaultSource = "https://models.dev/api.json";
@@ -404,7 +404,7 @@ std::optional<ModelLimits> registry_model_limits(const std::string& provider, co
     return limits;
 }
 
-nlohmann::json registry_model_prices(const std::string& provider, const std::string& model) {
+nebula::Json registry_model_prices(const std::string& provider, const std::string& model) {
     auto& state = registry();
     const std::lock_guard lock(state.mutex);
     const auto [found, registry_provider] = find_entry(state, provider, model);

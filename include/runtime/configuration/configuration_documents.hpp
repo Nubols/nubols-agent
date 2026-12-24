@@ -1,6 +1,6 @@
 #pragma once
 #include "config/agent_md.hpp"
-#include "json.hpp"
+#include "util/json.hpp"
 #include <functional>
 #include <optional>
 #include <stdexcept>
@@ -31,13 +31,13 @@ bool delete_configuration_document(const std::string& kind, const std::string& n
 // supplies it, creating ~/.nubols/agents/default.md from the built-in profile.
 void update_default_agent(const std::function<void(AgentDef&)>& mutate, const std::string& cwd = "");
 struct ConfigurationEntry {
-    nlohmann::json value;
+    nebula::Json value;
     std::string revision, path;
     bool exists = false;
     std::string shared_revision;
 };
 ConfigurationEntry read_configuration_entry(const std::string& kind, const std::string& name, const std::string& cwd = "");
-ConfigurationEntry save_configuration_entry(const std::string& kind, const std::string& name, const nlohmann::json& value,
+ConfigurationEntry save_configuration_entry(const std::string& kind, const std::string& name, const nebula::Json& value,
                                             const std::string& expected_revision, const std::string& cwd = "");
 bool delete_configuration_entry(const std::string& kind, const std::string& name, const std::string& expected_revision,
                                 const std::string& cwd = "");

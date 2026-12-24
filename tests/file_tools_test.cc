@@ -9,7 +9,7 @@
 #include <unistd.h>
 
 namespace fs = std::filesystem;
-using json = nlohmann::json;
+using json = nebula::Json;
 
 namespace {
 

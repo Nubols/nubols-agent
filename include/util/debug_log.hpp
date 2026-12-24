@@ -1,6 +1,6 @@
 #pragma once
 
-#include "json.hpp"
+#include "util/json.hpp"
 
 #include <filesystem>
 #include <string>
@@ -14,6 +14,6 @@ void initialize(const std::filesystem::path& path);
 void shutdown() noexcept;
 bool enabled() noexcept;
 std::filesystem::path path();
-void write(const std::string& event, const nlohmann::json& fields = nlohmann::json::object()) noexcept;
+void write(const std::string& event, const nebula::Json& fields = nebula::Json::object()) noexcept;
 
 } // namespace nebula::debug

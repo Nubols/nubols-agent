@@ -1,6 +1,6 @@
 #pragma once
 
-#include "json.hpp"
+#include "util/json.hpp"
 
 #include <chrono>
 #include <condition_variable>
@@ -10,7 +10,7 @@
 #include <mutex>
 #include <optional>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 // Bounded, replayable status bus used by long-lived activity views.
 // Each consumer owns a cursor; new consumers start at the current cursor after

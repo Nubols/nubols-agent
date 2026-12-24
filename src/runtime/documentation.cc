@@ -8,8 +8,8 @@ struct DocumentationEntry {
 };
 #include "bundled_documentation.hpp"
 } // namespace
-nlohmann::json documentation_index() {
-    auto topics = nlohmann::json::array();
+nebula::Json documentation_index() {
+    auto topics = nebula::Json::array();
     for (const auto& doc : kDocumentation)
         topics.push_back({{"topic", doc.topic}, {"source", doc.source}});
     return {
@@ -17,7 +17,7 @@ nlohmann::json documentation_index() {
         {"topics", topics},
         {"read", "Call inspect_configuration with documentation set to one listed topic; no checkout or filesystem access needed."}};
 }
-nlohmann::json read_documentation(const std::string& topic) {
+nebula::Json read_documentation(const std::string& topic) {
     for (const auto& doc : kDocumentation)
         if (topic == doc.topic)
             return {{"topic", doc.topic}, {"source", doc.source}, {"content", doc.content}};

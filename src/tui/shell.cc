@@ -42,8 +42,8 @@ struct TerminalGuard {
 
 // Starts a command in the runtime on a terminal like this one and shows it
 // until it ends. `start` sends the request; `stop_it` ends the command early.
-bool show_command(nlohmann::json request, const std::function<nlohmann::json(const nlohmann::json&)>& start,
-                  const std::function<void(const nlohmann::json&)>& stop_it, std::atomic<bool>& stop) {
+bool show_command(nebula::Json request, const std::function<nebula::Json(const nebula::Json&)>& start,
+                  const std::function<void(const nebula::Json&)>& stop_it, std::atomic<bool>& stop) {
     using nebula::client::RuntimeError;
     std::lock_guard<std::recursive_mutex> display(display_mutex());
     if (!nebula::platform::is_stdin_tty()) {
@@ -55,7 +55,7 @@ bool show_command(nlohmann::json request, const std::function<nlohmann::json(con
         request.update({{"rows", dimensions.rows}, {"columns", dimensions.cols}});
     if (const char* term = std::getenv("TERM"); term && *term)
         request["term"] = term;
-    nlohmann::json started;
+    nebula::Json started;
     try {
         started = start(request);
     } catch (const RuntimeError& error) {
@@ -134,12 +134,12 @@ using nebula::client::route;
 bool run_shell_command(const std::string& chat, const std::string& command, std::atomic<bool>& stop) {
     return show_command(
         {{"command", command}},
-        [&](const nlohmann::json& request) {
+        [&](const nebula::Json& request) {
             auto started = runtime().post(route({"chat", chat, "shell"}), request);
             started["chat"] = chat;
             return started;
         },
-        [](const nlohmann::json& started) {
+        [](const nebula::Json& started) {
             runtime().post(route({"runs", started.at("run_id"), "cancel"}));
         },
         stop);
@@ -147,11 +147,11 @@ bool run_shell_command(const std::string& chat, const std::string& command, std:
 
 bool show_claude_login(std::atomic<bool>& stop) {
     return show_command(
-        nlohmann::json::object(),
-        [](const nlohmann::json& request) {
+        nebula::Json::object(),
+        [](const nebula::Json& request) {
             return runtime().post("/auth/claude", request);
         },
-        [](const nlohmann::json& started) {
+        [](const nebula::Json& started) {
             runtime().post(route({"chat", started.at("chat"), "terminals", started.at("terminal"), "stop"}));
         },
         stop);
@@ -159,11 +159,11 @@ bool show_claude_login(std::atomic<bool>& stop) {
 
 bool show_antigravity_login(std::atomic<bool>& stop) {
     return show_command(
-        nlohmann::json::object(),
-        [](const nlohmann::json& request) {
+        nebula::Json::object(),
+        [](const nebula::Json& request) {
             return runtime().post("/auth/antigravity", request);
         },
-        [](const nlohmann::json& started) {
+        [](const nebula::Json& started) {
             runtime().post(route({"chat", started.at("chat"), "terminals", started.at("terminal"), "stop"}));
         },
         stop);

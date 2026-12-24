@@ -16,7 +16,7 @@ void setup_terminal_routes(httplib::Server& server, const std::shared_ptr<Stream
 // /frontend/*: what a frontend that shows one chat at a time, such as the terminal, needs besides the rest.
 void setup_frontend_routes(httplib::Server& server, const std::shared_ptr<StreamSlots>& stream_slots);
 // Optional "rows" and "columns" of a terminal; false when they are not usable.
-bool read_terminal_size(const nlohmann::json& body, unsigned short& rows, unsigned short& columns);
+bool read_terminal_size(const nebula::Json& body, unsigned short& rows, unsigned short& columns);
 // Stop the chat's running turn, whatever started it (a send, a queued message,
 // a hook, a notice), as Ctrl+C does in the TUI / stop every registered run of
 // the chat and answer its pending questions (delete route).

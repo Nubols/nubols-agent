@@ -12,10 +12,10 @@
 // exactly once: in a tool result that shows the exit, as a notice before the
 // next model request of a running turn, or as a new turn when the chat is idle.
 
-#include "json.hpp"
 #include "platform/pty.hpp"
 #include "security/security_mode.hpp"
 #include "tools/command_output.hpp"
+#include "util/json.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -30,7 +30,7 @@
 #include <thread>
 #include <vector>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 struct TerminalSpec {
     std::string chat;

@@ -1,14 +1,14 @@
 #pragma once
 
-#include "json.hpp"
 #include "remote/event_source.hpp"
 #include "remote/tool_protocol.hpp"
+#include "util/json.hpp"
 
 #include <atomic>
 #include <memory>
 #include <string>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 // Pure protocol conversion shared by Codex OAuth and API-key providers.
 json build_openai_responses_request(const json& agent_request, const json& settings, remote::ToolNameMap* names = nullptr,

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "json.hpp"
 #include "runtime/usage/plan_limits.hpp"
+#include "util/json.hpp"
 
 #include <chrono>
 #include <string>
@@ -22,6 +22,6 @@ void refresh_plan_limits(std::chrono::milliseconds wait);
 std::vector<std::string> plan_limit_providers();
 
 // Their answers as windows. Anything unexpected is left out.
-std::vector<nebula::runtime::PlanWindow> chatgpt_usage_windows(const nlohmann::json& response);
-std::vector<nebula::runtime::PlanWindow> opencode_usage_windows(const nlohmann::json& response);
-std::vector<nebula::runtime::PlanWindow> antigravity_usage_windows(const nlohmann::json& response, long long now);
+std::vector<nebula::runtime::PlanWindow> chatgpt_usage_windows(const nebula::Json& response);
+std::vector<nebula::runtime::PlanWindow> opencode_usage_windows(const nebula::Json& response);
+std::vector<nebula::runtime::PlanWindow> antigravity_usage_windows(const nebula::Json& response, long long now);

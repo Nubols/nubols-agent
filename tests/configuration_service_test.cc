@@ -16,7 +16,7 @@
 #include <iostream>
 #include <limits>
 #include <sstream>
-using json = nlohmann::json;
+using json = nebula::Json;
 namespace fs = std::filesystem;
 void require(bool ok, const std::string& why) {
     if (!ok) {

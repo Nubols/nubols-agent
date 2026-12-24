@@ -1,5 +1,5 @@
 #pragma once
-#include "json.hpp"
+#include "util/json.hpp"
 #include <atomic>
 #include <functional>
 #include <optional>
@@ -14,7 +14,7 @@ struct CommandOutput {
 };
 struct CommandOutcome {
     std::vector<CommandOutput> output;
-    nlohmann::json data = nlohmann::json::object();
+    nebula::Json data = nebula::Json::object();
     std::string user_message;
     bool run_agent = false;
     bool history_changed = false; // caller persists with its captured revision
@@ -28,13 +28,13 @@ std::string expand_command_template(const std::string& prompt, const std::string
                                     const std::function<bool(const std::string&, std::string&, std::string&)>& run_shell,
                                     std::string& error);
 // Same API allowlist as before; terminal-only builtins remain excluded.
-nlohmann::json command_catalog(const std::string& cwd = "");
+nebula::Json command_catalog(const std::string& cwd = "");
 bool is_command_line(const std::string& line);
 // Inspect a built-in snapshot without taking a turn lease or recording a
 // message. A shadowing custom command must never execute here.
 std::optional<CommandOutcome> inspect_session_command(const std::string& chat, const std::string& line);
 // Caller owns the conversation lock and chooses how to present output or inject
 // user_message. No terminal IO or process-wide output capture.
-CommandOutcome dispatch_session_command(const std::string& chat, const std::string& line, nlohmann::json& messages,
+CommandOutcome dispatch_session_command(const std::string& chat, const std::string& line, nebula::Json& messages,
                                         std::atomic<bool>* stop_flag = nullptr, std::function<bool()> cancel_poll = {});
 } // namespace nebula::runtime

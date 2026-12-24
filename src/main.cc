@@ -72,7 +72,7 @@ static int run_cli(int argc, char** argv) {
         if (cli.batch_output_set && cli.batch_output != BatchOutputFormat::Text) {
             BatchOutput output(cli.batch_output);
             output.error(cli.error, "invalid_request");
-            if (!output.finish(2, nlohmann::json::object()))
+            if (!output.finish(2, nebula::Json::object()))
                 return 1;
         }
         return 2;

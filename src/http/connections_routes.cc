@@ -1,13 +1,13 @@
 #include "http/connections_routes.hpp"
 #include "client/connections.hpp"
 #include "http/response.hpp"
-#include "json.hpp"
+#include "util/json.hpp"
 
 #include <stdexcept>
 
 namespace nebula::http {
 namespace {
-using json = nlohmann::json;
+using json = nebula::Json;
 using namespace nebula::client;
 
 void reply(httplib::Response& res, int status, const json& body) {

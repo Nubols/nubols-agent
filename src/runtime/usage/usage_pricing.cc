@@ -1,7 +1,7 @@
 #include "runtime/usage/usage.hpp"
 #include <algorithm>
 #include <cmath>
-using json = nlohmann::json;
+using json = nebula::Json;
 namespace nebula::runtime {
 namespace {
 long long tokens(const json& usage, std::initializer_list<const char*> names) {

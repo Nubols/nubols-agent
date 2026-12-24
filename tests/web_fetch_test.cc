@@ -29,25 +29,25 @@ int main() {
     std::filesystem::create_directories(scratch_root + "/workspace/.nubols");
     nebula::runtime::configure_paths({scratch_root + "/workspace", scratch_root + "/workspace/.nubols"});
 
-    nlohmann::json invalid = handle_web_fetch({{"url", "file:///etc/passwd"}});
+    nebula::Json invalid = handle_web_fetch({{"url", "file:///etc/passwd"}});
     require(!invalid.value("ok", true), "non-HTTP fetch URLs are rejected");
 
     const std::string markdown = "# Firecrawl page\n\n" + std::string(MAX_TOOL_OUTPUT + 1000, 'x');
-    const nlohmann::json success_payload = {{"success", true},
-                                            {"data",
-                                             {{"markdown", markdown},
-                                              {"metadata",
-                                               {{"title", "Fetched title"},
-                                                {"url", "https://example.com/final"},
-                                                {"statusCode", 200},
-                                                {"contentType", "text/html; charset=utf-8"}}}}},
-                                            {"creditsUsed", 1},
-                                            {"id", "scrape-request"}};
+    const nebula::Json success_payload = {{"success", true},
+                                          {"data",
+                                           {{"markdown", markdown},
+                                            {"metadata",
+                                             {{"title", "Fetched title"},
+                                              {"url", "https://example.com/final"},
+                                              {"statusCode", 200},
+                                              {"contentType", "text/html; charset=utf-8"}}}}},
+                                          {"creditsUsed", 1},
+                                          {"id", "scrape-request"}};
     FirecrawlTestServer server(success_payload.dump());
     ::setenv("NUBOLS_FIRECRAWL_API_URL", (server.base_url() + "/v2").c_str(), 1);
     ::setenv("NUBOLS_FIRECRAWL_API_KEY", "test-firecrawl-key", 1);
 
-    const nlohmann::json response = web_fetch("https://example.com/source");
+    const nebula::Json response = web_fetch("https://example.com/source");
     require(response.value("ok", false) && response["backend"] == "firecrawl", "web_fetch returns a successful Firecrawl result");
     require(response["url"] == "https://example.com/final" && response["status"] == 200 && response["title"] == "Fetched title",
             "web_fetch projects Firecrawl target metadata");
@@ -61,8 +61,8 @@ int main() {
     require(request.method == "POST" && request.path == "/v2/scrape", "web_fetch calls Firecrawl v2 scrape directly");
     require(request.headers.find("Authorization: Bearer test-firecrawl-key") != std::string::npos,
             "configured Firecrawl key is sent as a bearer token");
-    const nlohmann::json request_body = nlohmann::json::parse(request.body);
-    require(request_body["url"] == "https://example.com/source" && request_body["formats"] == nlohmann::json::array({"markdown"}) &&
+    const nebula::Json request_body = nebula::Json::parse(request.body);
+    require(request_body["url"] == "https://example.com/source" && request_body["formats"] == nebula::Json::array({"markdown"}) &&
                 request_body["onlyMainContent"] == true,
             "web_fetch sends the documented Firecrawl scrape body");
 
@@ -71,7 +71,7 @@ int main() {
 
     FirecrawlTestServer limited(R"({"success":false,"error":"Keyless rate limit exceeded"})", "429 Too Many Requests");
     ::setenv("NUBOLS_FIRECRAWL_API_URL", limited.base_url().c_str(), 1);
-    const nlohmann::json failed = web_fetch("https://example.com/rate-limited");
+    const nebula::Json failed = web_fetch("https://example.com/rate-limited");
     const std::string error = failed.value("error", "");
     require(!failed.value("ok", true) && failed["status"] == 429 && error.rfind("Keyless rate limit exceeded", 0) == 0 &&
                 error.find("/auth firecrawl") != std::string::npos,
@@ -79,7 +79,7 @@ int main() {
     ::unsetenv("NUBOLS_FIRECRAWL_API_URL");
 
     if (const char* live_url = std::getenv("NUBOLS_LIVE_FETCH_URL"); live_url && *live_url) {
-        const nlohmann::json live = web_fetch(live_url);
+        const nebula::Json live = web_fetch(live_url);
         require(live.value("ok", false), "live keyless Firecrawl scrape succeeds: " + live.value("error", ""));
         require(live.value("backend", "") == "firecrawl" && !live.value("text", "").empty(),
                 "live keyless scrape returns Firecrawl Markdown");

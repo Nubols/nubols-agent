@@ -10,8 +10,8 @@ const nebula::client::RuntimeClient& runtime() {
     return *runtime_connections.at(active).client;
 }
 
-std::optional<nlohmann::json> wait_for_chat(const std::string& method, const std::string& path, const nlohmann::json& body,
-                                            const std::function<bool()>& stopped) {
+std::optional<nebula::Json> wait_for_chat(const std::string& method, const std::string& path, const nebula::Json& body,
+                                          const std::function<bool()>& stopped) {
     // The continuous editor leaves ISIG disabled between prompts, and no
     // editor reads Ctrl+C now: let the terminal deliver SIGINT meanwhile,
     // without flushing queued input.
@@ -23,7 +23,7 @@ std::optional<nlohmann::json> wait_for_chat(const std::string& method, const std
             return std::nullopt;
         if (error.status == 0)
             throw;
-        return nlohmann::json{{"error", error.what()}};
+        return nebula::Json{{"error", error.what()}};
     }
 }
 

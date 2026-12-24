@@ -1,5 +1,5 @@
 #pragma once
-#include "json.hpp"
+#include "util/json.hpp"
 namespace tui {
-void render_usage(const nlohmann::json& snapshot);
+void render_usage(const nebula::Json& snapshot);
 }

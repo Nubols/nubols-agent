@@ -189,7 +189,7 @@ void update_default_agent(const std::function<void(AgentDef&)>& mutate, const st
 }
 
 namespace {
-using json = nlohmann::json;
+using json = nebula::Json;
 const char* entries_key(const std::string& kind) {
     if (kind == "hooks")
         return "hooks";
@@ -267,7 +267,7 @@ ConfigurationEntry read_configuration_entry(const std::string& kind, const std::
     const auto path = target(kind, name, cwd);
     return entry_snapshot(entry_document(path, kind), kind, name, path);
 }
-ConfigurationEntry save_configuration_entry(const std::string& kind, const std::string& name, const nlohmann::json& value,
+ConfigurationEntry save_configuration_entry(const std::string& kind, const std::string& name, const nebula::Json& value,
                                             const std::string& expected_revision, const std::string& cwd) {
     (void)entries_key(kind);
     if (!value.is_object())

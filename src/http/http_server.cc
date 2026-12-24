@@ -4,6 +4,7 @@
 #include "config/config.hpp"
 #include "hooks/hooks_runner.hpp"
 #include "http/agent_request.hpp"
+#include "http/chat_file.hpp"
 #include "http/chat_view_cache.hpp"
 #include "http/configuration_routes.hpp"
 #include "http/message_view.hpp"
@@ -748,7 +749,7 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         set_cors(res);
         if (req.get_param_value("refresh") == "1")
             refresh_plan_limits(std::chrono::seconds(12));
-        res.set_content(nlohmann::json{{"windows", nebula::runtime::plan_windows()}, {"askable", plan_limit_providers()}}.dump(),
+        res.set_content(nebula::Json{{"windows", nebula::runtime::plan_windows()}, {"askable", plan_limit_providers()}}.dump(),
                         "application/json");
     });
     svr.Delete("/usage", [](const httplib::Request&, httplib::Response& res) {
@@ -1068,8 +1069,8 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
                 res.set_content(std::move(*body), "application/json");
                 return;
             }
-        // Building a page parses the whole history. Declared first, so it hands
-        // that memory back to the system after everything below is freed.
+        // Declared first, so it hands the memory used below back to the system
+        // after all of it is freed. The whole history needs the most.
         struct TrimOnExit {
             TrimOnExit() = default;
             TrimOnExit(const TrimOnExit&) = delete;
@@ -1078,6 +1079,44 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
                 nebula::trim_process_memory();
             }
         } trim_on_exit;
+        // One page, or the outline, without loading the whole history.
+        if ((view.empty() && limit) || view == "outline") {
+            static nebula::http::ChatIndexCache indexes;
+            json outline, page;
+            std::shared_ptr<const nebula::http::ChatFileIndex> index;
+            read_chat_history(name, [&](const std::string& file) {
+                index = view == "outline" ? nullptr : indexes.get(file);
+                if (!index) {
+                    auto built = nebula::http::index_chat_file(file, &outline);
+                    if (!built)
+                        return;
+                    index = std::make_shared<const nebula::http::ChatFileIndex>(std::move(*built));
+                    indexes.put(file, index);
+                }
+                if (view.empty())
+                    if (auto found = nebula::http::read_chat_page(file, *index, limit, before))
+                        page = std::move(*found);
+            });
+            std::string text;
+            if (outline.is_array() && index) {
+                text = json{{"chat", name}, {"history_revision", index->revision}, {"outline", std::move(outline)}}.dump();
+                // The outline is asked for right after the page.
+                views.put(outline_key, index->stamp, text);
+            }
+            if (page.is_object()) {
+                for (auto& message : page["messages"])
+                    message["history_revision"] = index->revision;
+                page["chat"] = name;
+                page["history_revision"] = index->revision;
+                text = page.dump();
+                if (latest_page)
+                    views.put(page_key, index->stamp, text);
+            }
+            if (page.is_object() || (view == "outline" && !text.empty())) {
+                res.set_content(std::move(text), "application/json");
+                return;
+            }
+        }
         const auto snapshot = load_chat_snapshot(name);
         // Written while it was read: the stamp may be of the older history.
         nebula::platform::FileStamp after;

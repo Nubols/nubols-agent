@@ -28,14 +28,14 @@ bool steering_pending(const std::string& chat) {
     return pending.count(chat) > 0;
 }
 
-std::vector<nlohmann::json> take_steering_messages(const std::string& chat) {
+std::vector<nebula::Json> take_steering_messages(const std::string& chat) {
     std::vector<SteeringSource> current;
     {
         std::lock_guard lock(mutex);
         current = sources();
         pending.erase(chat);
     }
-    std::vector<nlohmann::json> out;
+    std::vector<nebula::Json> out;
     for (const auto& source : current)
         for (auto& message : source(chat))
             out.push_back(std::move(message));

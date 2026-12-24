@@ -17,7 +17,7 @@
 #include <sys/stat.h>
 
 namespace nebula::runtime {
-using json = nlohmann::json;
+using json = nebula::Json;
 namespace {
 long long now() {
     return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();

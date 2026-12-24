@@ -1,11 +1,11 @@
 #pragma once
 
-#include "json.hpp"
+#include "util/json.hpp"
 
 #include <map>
 #include <string>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 namespace remote {
 

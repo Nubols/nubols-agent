@@ -1,10 +1,10 @@
 #pragma once
 
-#include "json.hpp"
+#include "util/json.hpp"
 
 #include <string>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 namespace nebula::json_io {
 

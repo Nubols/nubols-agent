@@ -1,9 +1,9 @@
 #pragma once
-#include "json.hpp"
+#include "util/json.hpp"
 #include <string>
 #include <vector>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 struct Hook {
     std::string source_file; // definition provenance; internal, never a credential

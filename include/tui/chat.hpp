@@ -1,7 +1,7 @@
 #pragma once
 
-#include "json.hpp"
 #include "tui/queued_input.hpp"
+#include "util/json.hpp"
 
 #include <deque>
 #include <stdexcept>
@@ -27,19 +27,19 @@ const std::string& local_folder();
 std::string new_unsaved_chat();
 
 // Its header and settings (GET /frontend/chats/:name). `agent` is "saved", "session" or "none".
-nlohmann::json chat_info(const std::string& chat, const std::string& agent = "saved");
+nebula::Json chat_info(const std::string& chat, const std::string& agent = "saved");
 
 // What the screen knows of the open chat's history.
 struct ChatView {
-    nlohmann::json messages = nlohmann::json::array();
+    nebula::Json messages = nebula::Json::array();
     std::string revision = "transient"; // the history these messages are
     std::string summary;                // of older messages, when they were compacted
-    nlohmann::json turn;                // what the next turn adds: {"message": text}, {"event": event} or {}
+    nebula::Json turn;                  // what the next turn adds: {"message": text}, {"event": event} or {}
 
     void load(const std::string& chat);
     void clear();
     void add_message(const std::string& text);
-    void add_event(const nlohmann::json& event);
+    void add_event(const nebula::Json& event);
 };
 
 // The chat's saved history is newer than the one on screen.

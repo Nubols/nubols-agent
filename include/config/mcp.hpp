@@ -1,13 +1,13 @@
 #pragma once
-#include "json.hpp"
 #include "tools/registry.hpp"
+#include "util/json.hpp"
 #include <cstdint>
 #include <map>
 #include <memory>
 #include <string>
 struct McpState;
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 // Loads mcp.json from every .nubols/ directory in the hierarchy
 // (global → workspace, workspace name wins) into an in-memory catalog.

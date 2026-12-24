@@ -20,7 +20,7 @@ namespace {
 
 using nebula::client::route;
 using nebula::client::RuntimeError;
-using json = nlohmann::json;
+using json = nebula::Json;
 
 json terminals_of(const std::string& chat) {
     return runtime().get(route({"chat", chat, "terminals"})).value("items", json::array());

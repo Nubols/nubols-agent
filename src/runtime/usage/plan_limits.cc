@@ -17,19 +17,19 @@ std::string limits_path() {
 }
 
 // {provider: {id: window}}
-nlohmann::json load_limits() {
+nebula::Json load_limits() {
     auto data = json_io::load_object(limits_path());
-    return data.is_object() ? data : nlohmann::json::object();
+    return data.is_object() ? data : nebula::Json::object();
 }
 
-void save_limits(const nlohmann::json& data) {
+void save_limits(const nebula::Json& data) {
     std::error_code ignored;
     std::filesystem::create_directories(nebula_root() / "cache", ignored);
     json_io::atomic_write_json(limits_path(), data, 2, 0600);
 }
 
-bool expired(const nlohmann::json& window, long long now) {
-    const auto reset = window.value("resetsAt", nlohmann::json{});
+bool expired(const nebula::Json& window, long long now) {
+    const auto reset = window.value("resetsAt", nebula::Json{});
     return !reset.is_number_integer() || reset.get<long long>() <= now;
 }
 
@@ -52,13 +52,13 @@ void record_plan_windows(const std::string& provider, const std::vector<PlanWind
     auto& entries = data[provider];
     const auto account_key = account.empty() ? std::string{} : std::to_string(std::hash<std::string>{}(account));
     if (!entries.is_object() || (!account_key.empty() && entries.value("account", std::string{}) != account_key))
-        entries = nlohmann::json::object();
+        entries = nebula::Json::object();
     if (!account_key.empty())
         entries["account"] = account_key;
     for (const auto& window : windows) {
         if (window.id.empty() || window.resets_at <= now)
             continue;
-        nlohmann::json value = {{"id", window.id}, {"resetsAt", window.resets_at}, {"reportedAt", now}};
+        nebula::Json value = {{"id", window.id}, {"resetsAt", window.resets_at}, {"reportedAt", now}};
         if (window.used_percent && std::isfinite(*window.used_percent))
             value["usedPercent"] = std::fmin(100.0, std::fmax(0.0, *window.used_percent));
         if (window.window_minutes > 0)
@@ -91,9 +91,9 @@ void forget_plan_windows(const std::string& provider) {
         save_limits(data);
 }
 
-nlohmann::json plan_windows() {
+nebula::Json plan_windows() {
     const auto now = static_cast<long long>(std::time(nullptr));
-    nlohmann::json result = nlohmann::json::array();
+    nebula::Json result = nebula::Json::array();
     const std::lock_guard lock(limits_mutex);
     const auto data = load_limits();
     for (const auto& [provider, entries] : data.items()) {
@@ -110,8 +110,8 @@ nlohmann::json plan_windows() {
     return result;
 }
 
-nlohmann::json plan_windows(const std::string& provider) {
-    nlohmann::json result = nlohmann::json::array();
+nebula::Json plan_windows(const std::string& provider) {
+    nebula::Json result = nebula::Json::array();
     for (auto window : plan_windows()) {
         if (window.value("provider", "") != provider)
             continue;
