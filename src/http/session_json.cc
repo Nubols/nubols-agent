@@ -65,6 +65,8 @@ json agent_definition_json(const AgentDef& ag, bool include_agent_name) {
         out["agent"] = ag.name;
     if (!ag.description.empty())
         out["description"] = ag.description;
+    if (!ag.icon.empty())
+        out["icon"] = ag.icon;
     if (ag.model)
         out["model"] = *ag.model;
     if (ag.temperature)
@@ -110,10 +112,11 @@ json agents_index_json() {
         json entry = {{"name", name}};
         entry.update(agent_definition_json(*maybe, false));
         entry["description"] = maybe->description;
+        entry["icon"] = maybe->icon;
         entry["prompt"] = maybe->prompt;
         arr.push_back(entry);
     }
-    json default_entry = {{"name", "Default"}};
+    json default_entry = {{"name", "Default"}, {"icon", ""}};
     default_entry.update(default_agent_definition_json());
     return json{{"agents", arr}, {"default", std::move(default_entry)}};
 }

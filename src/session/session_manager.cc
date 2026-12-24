@@ -416,14 +416,13 @@ Session SessionManager::get_or_create(const std::string& chat_name, std::optiona
         const auto [saved_name, saved_md] = load_session_agent(chat_name);
         if (!saved_name.empty()) {
             session.agent = load_agent_file(saved_name, session.cwd);
-            if (!session.agent)
-                throw std::runtime_error("Saved agent is unavailable: " + saved_name);
+            session.default_profile = !session.agent; // its file was deleted
         } else if (!saved_md.empty())
             session.agent = parse_agent_md(saved_md);
-        else {
-            session.agent = nebula::runtime::capabilities(session.cwd)->default_agent;
+        else
             session.default_profile = true;
-        }
+        if (session.default_profile)
+            session.agent = nebula::runtime::capabilities(session.cwd)->default_agent;
     }
     if (session.inherited_security)
         session.security_mode =
@@ -592,16 +591,12 @@ void SessionManager::refresh_persisted_settings(const std::string& chat_name) co
     if (agent_changed) {
         const auto name = values.value("agent", "");
         const auto markdown = values.value("agent_md", "");
-        candidate.default_profile = name.empty() && markdown.empty();
+        candidate.agent = !name.empty()       ? load_agent_file(name, candidate.cwd)
+                          : !markdown.empty() ? std::optional<AgentDef>{parse_agent_md(markdown)}
+                                              : std::nullopt;
+        candidate.default_profile = !candidate.agent; // none chosen, or its file was deleted
         if (candidate.default_profile)
             candidate.agent = nebula::runtime::capabilities(candidate.cwd)->default_agent;
-        else if (!name.empty()) {
-            auto agent = load_agent_file(name, candidate.cwd);
-            if (!agent)
-                throw std::runtime_error("Saved agent is unavailable: " + name);
-            candidate.agent = std::move(agent);
-        } else
-            candidate.agent = parse_agent_md(markdown);
     }
     if (changed("security_mode")) {
         const auto security = parse_security_mode(values.value("security_mode", "default"));

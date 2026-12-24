@@ -82,6 +82,40 @@ with tempfile.TemporaryDirectory(prefix="nubols-document-http-") as directory:
             assert agent["agent"]["name"] == "Reviewer" and agent["agent"]["prompt"] == "Review carefully."
             assert request(agent_path, {"agent_md": "New", "expected_revision": agent["revision"]})[0] == 201
             assert request(agent_path, {"agent_md": "Stale", "expected_revision": agent["revision"]})[0] == 409
+            listed = lambda: {item["name"]: item for item in request("/agents")[1]["agents"]}
+            assert listed()["Reviewer"]["icon"] == "" and request("/agents")[1]["default"]["icon"] == ""
+            revision = request("/configuration/documents/agents/Reviewer")[1]["revision"]
+            assert request(agent_path, {"agent_md": "---\nicon: search\n---\nReview.", "expected_revision": revision})[0] == 201
+            assert listed()["Reviewer"]["icon"] == "search"
+            # Chats of a deleted agent change to Default; those of other agents stay.
+            assert request("/agents/Other", {"agent_md": "Other.", "expected_revision": "missing"})[0] == 201
+            chats = state / "chats"
+            chats.mkdir(exist_ok=True)
+            for chat, used in (("reviews", "Reviewer"), ("saved", "Reviewer"), ("others", "Other")):
+                (chats / f"{chat}.json").write_text('[{"role":"user","content":"hi"}]')
+                (chats / f"{chat}.session").write_text(json.dumps({"agent": used, "model": "kept/model"}))
+            agent_of = lambda chat: request(f"/chat/{chat}/session")[1]["agent"] or "Default"
+            assert agent_of("reviews") == "Reviewer"
+            assert request("/capabilities/agents/Reviewer", method="DELETE", revision=revision)[0] == 409
+            revision = request("/configuration/documents/agents/Reviewer")[1]["revision"]
+            assert request("/capabilities/agents/Reviewer", method="DELETE", revision=revision)[0] == 200
+            assert "Reviewer" not in listed()
+            assert [agent_of(chat) for chat in ("reviews", "saved", "others")] == ["Default", "Default", "Other"]
+            saved = json.loads((chats / "saved.session").read_text())
+            assert not saved.get("agent") and saved["model"] == "kept/model"
+            # An agent's file deleted by hand leaves its chat working, with Default.
+            Path(request("/configuration/documents/agents/Other")[1]["source"]).unlink()
+            assert agent_of("others") == "Default"
+            assert request("/chat/others/effort", {"effort": "high"})[0] == 200
+            # The built-in agents stay, also when a file replaces them.
+            for name in ("configurer", "Default"):
+                document = f"/configuration/documents/agents/{name}"
+                revision = request(document)[1]["revision"]
+                assert request(f"/agents/{name}", {"agent_md": "---\nicon: star\n---\nMine.", "expected_revision": revision})[0] == 201
+                revision = request(document)[1]["revision"]
+                assert request(f"/capabilities/agents/{name}", method="DELETE", revision=revision)[0] == 400
+                assert request(document)[1]["exists"]
+            assert listed()["configurer"]["icon"] == "star" and request("/agents")[1]["default"]["icon"] == "star"
 
             entry_path = "/configuration/entries/hooks/http-hook"
             initial_hook = request(entry_path)[1]

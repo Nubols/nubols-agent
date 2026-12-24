@@ -89,6 +89,7 @@ All fields are optional. When absent a named agent inherits the [Default agent](
 | `auto_summarize` | boolean | Auto-compact when over `context_limit` |
 | `security_mode` | string | `default`, `sandbox`, or `full`. A session override takes precedence. |
 | `description` | string | Human-readable description (shown in `GET /sessions`) |
+| `icon` | string | Icon the apps show for the agent (for example `search`, `code`, `rocket`); chosen by clicking the icon on its card. Unknown names show the usual robot. |
 
 ### tools
 

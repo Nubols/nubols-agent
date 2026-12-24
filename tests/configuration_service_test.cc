@@ -122,9 +122,15 @@ int main(int argc, char**) {
                                                                           current_default.revision, (root / "project").string());
     require(nebula::runtime::configuration_defaults()["reasoning_effort"] == "medium",
             "a Default agent document replaces the profile as a whole");
+    bool refused = false;
+    try {
+        nebula::runtime::delete_configuration_document("agents", "default", prompt_only.revision, (root / "project").string());
+    } catch (const nebula::runtime::DocumentError&) {
+        refused = true;
+    }
+    require(refused, "the built-in Default agent cannot be deleted");
     // Later checks expect no Default agent file.
-    require(nebula::runtime::delete_configuration_document("agents", "default", prompt_only.revision, (root / "project").string()),
-            "prompt-only default agent document is removed");
+    require(fs::remove(root / ".nubols/agents/default.md"), "prompt-only default agent document is removed");
     nebula::runtime::configure_defaults({{"security_mode", "default"}, {"hooks", true}});
     auto switched = nebula::runtime::dispatch_session_command("test", "/agent configurer", history);
     require(switched.output.size() == 1 && switched.output[0].kind == "field" && switched.output[0].label == "Agent" &&

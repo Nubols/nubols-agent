@@ -5,12 +5,14 @@
 #include "platform/fs.hpp"
 #include "runtime/configuration/capabilities.hpp"
 #include "runtime/configuration/configuration.hpp"
+#include "session/session.hpp"
 #include "session/session_manager.hpp"
 #include "util/crypto.hpp"
 #include "util/file_lock.hpp"
 #include "util/json_io.hpp"
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <filesystem>
 #include <set>
 #include <vector>
@@ -141,23 +143,46 @@ ConfigurationDocument save_configuration_document(const std::string& kind, const
     (void)capabilities(cwd);
     return {content, revision(content), path.string(), true};
 }
+namespace {
+// Chats that used a deleted agent go on with Default, unless another folder has one by that name.
+void leave_agent(const std::string& name) {
+    auto chats = list_chats();
+    for (const auto& open : SessionManager::instance().list())
+        if (std::find(chats.begin(), chats.end(), open) == chats.end())
+            chats.push_back(open);
+    for (const auto& chat : chats)
+        if (load_session_agent(chat).first == name && !load_agent_file(name, load_session_cwd(chat)))
+            (void)configure_session(chat, {{"agent", "default"}});
+}
+} // namespace
+
 bool delete_configuration_document(const std::string& kind, const std::string& name, const std::string& expected_revision,
                                    const std::string& cwd) {
     if (kind == "hooks" || kind == "mcps")
         throw DocumentError(DocumentFailure::Invalid, "Use the structured entry service for hooks and MCPs");
     if (expected_revision.empty())
         throw DocumentError(DocumentFailure::Precondition, "expected_revision is required");
+    std::string lower = name;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    if (kind == "agents" && (lower == "default" || lower == "configurer"))
+        throw DocumentError(DocumentFailure::Invalid, "Default and Configurer are built in and cannot be deleted");
     const auto path = target(kind, name, cwd);
-    persistence::FileLock lock(path.string());
-    const auto current = read(path);
-    if (current.revision != expected_revision)
-        throw DocumentError(DocumentFailure::Conflict, "Configuration changed since it was loaded; reload before deleting");
-    if (!current.exists)
-        return false;
-    std::error_code ec;
-    if (!fs::remove(path, ec) || ec)
-        throw DocumentError(DocumentFailure::Io, "Cannot delete configuration document");
+    {
+        persistence::FileLock lock(path.string());
+        const auto current = read(path);
+        if (current.revision != expected_revision)
+            throw DocumentError(DocumentFailure::Conflict, "Configuration changed since it was loaded; reload before deleting");
+        if (!current.exists)
+            return false;
+        std::error_code ec;
+        if (!fs::remove(path, ec) || ec)
+            throw DocumentError(DocumentFailure::Io, "Cannot delete configuration document");
+    }
     (void)capabilities(cwd);
+    if (kind == "agents")
+        leave_agent(name);
     return true;
 }
 
