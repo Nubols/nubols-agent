@@ -12,12 +12,11 @@ import signal
 import struct
 import subprocess
 import sys
-import tempfile
 import termios
 import threading
 import time
 from rapid_resize_test import Screen
-from nubols_home import write_config
+from nubols_home import temporary_home, write_config
 
 finish = threading.Event()
 class Provider(http.server.BaseHTTPRequestHandler):
@@ -40,7 +39,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
 
 binary = str(Path(sys.argv[1]).resolve())
 scroll_on_end = len(sys.argv)>2 and sys.argv[2]=='scroll'
-with tempfile.TemporaryDirectory(prefix='nubols-wheel-') as directory:
+with temporary_home('nubols-wheel-') as directory:
     state = Path(directory) / 'state'
     (state / 'chats').mkdir(parents=True)
     messages = [{'role': 'user', 'content': 'u'*260 + '\nFULL_USER_SECOND_LINE'},

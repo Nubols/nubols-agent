@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Offline shell color/TTY passthrough, interactive input and nested Nubols."""
-import fcntl, json, os, pty, re, select, struct, subprocess, sys, tempfile, termios, time
+import fcntl, json, os, pty, re, select, struct, subprocess, sys, termios, time
 from pathlib import Path
-from nubols_home import write_config
+from nubols_home import temporary_home, write_config
 binary = str(Path(sys.argv[1]).resolve())
-with tempfile.TemporaryDirectory(prefix='nubols-shell-') as temp:
+with temporary_home('nubols-shell-') as temp:
     root = Path(temp)
     for state in (root/'state', root/'.nubols'):
         state.mkdir()

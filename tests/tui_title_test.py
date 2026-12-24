@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """TUI titles use a parallel model request; failed requests keep the fallback."""
-import fcntl, http.server, json, os, pty, select, struct, subprocess, sys, tempfile, termios, threading, time
+import fcntl, http.server, json, os, pty, select, struct, subprocess, sys, termios, threading, time
 from pathlib import Path
-from nubols_home import write_config
+from nubols_home import temporary_home, write_config
 binary = str(Path(sys.argv[1]).resolve())
 for fail in (False, True):
     title_started = threading.Event()
@@ -32,7 +32,7 @@ for fail in (False, True):
             self.wfile.write(b'data: [DONE]\n\n'); self.wfile.flush()
     server = http.server.ThreadingHTTPServer(('127.0.0.1',0),Provider)
     thread = threading.Thread(target=server.serve_forever,daemon=True); thread.start()
-    with tempfile.TemporaryDirectory(prefix='nubols-title-') as temp:
+    with temporary_home('nubols-title-') as temp:
         root=Path(temp); state=root/'state'; (state/'chats').mkdir(parents=True)
         write_config(state / 'config.json', json.dumps({'provider':'mock','model':'mock-model','url':f'http://127.0.0.1:{server.server_port}/agent'}))
         env={k:v for k,v in os.environ.items() if not k.startswith('NUBOLS_')}

@@ -12,13 +12,13 @@ import socket
 import struct
 import subprocess
 import sys
-import tempfile
 import termios
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from nubols_home import temporary_home
 
 binary = str(Path(sys.argv[1]).resolve())
 class Provider(http.server.BaseHTTPRequestHandler):
@@ -53,7 +53,7 @@ server = http.server.ThreadingHTTPServer(('127.0.0.1',0),Provider)
 origin = 'http://127.0.0.1:'+str(server.server_port)
 thread = threading.Thread(target=server.serve_forever); thread.start()
 try:
-    with tempfile.TemporaryDirectory(prefix='nubols-auth-adapters-') as directory:
+    with temporary_home('nubols-auth-adapters-') as directory:
         root=Path(directory); state=root/'state'; state.mkdir()
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0)); port=sock.getsockname()[1]

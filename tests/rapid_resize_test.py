@@ -13,11 +13,10 @@ import signal
 import struct
 import subprocess
 import sys
-import tempfile
 import termios
 import threading
 import time
-from nubols_home import write_config
+from nubols_home import temporary_home, write_config
 
 TEXT = 'RAPID_BEGIN ' + ' '.join(f'word{i:03}' for i in range(250)) + ' RAPID_END'
 
@@ -159,7 +158,7 @@ def main():
     binary = str(Path(sys.argv[1]).resolve())
     record_path = Path(sys.argv[2]) if len(sys.argv) > 2 else None
     events = []
-    with tempfile.TemporaryDirectory(prefix='nubols-rapid-resize-') as directory:
+    with temporary_home('nubols-rapid-resize-') as directory:
         root = Path(directory)
         state = root / 'state'
         (state / 'chats').mkdir(parents=True)

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Compare actual terminal rows with normal rendering as the reference."""
-import codecs, fcntl, http.server, json, os, pty, select, struct, subprocess, sys, tempfile, termios, threading, time
+import codecs, fcntl, http.server, json, os, pty, select, struct, subprocess, sys, termios, threading, time
 from pathlib import Path
 from rapid_resize_test import Screen
-from nubols_home import write_config
+from nubols_home import temporary_home, write_config
 binary=str(Path(sys.argv[1]).resolve())
 class Provider(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args):pass
@@ -15,7 +15,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
         self.wfile.write(('data: '+json.dumps({'type':'text','content':text})+'\n\ndata: [DONE]\n\n').encode())
 views=[]
 for enabled in (False,True):
-    with tempfile.TemporaryDirectory(prefix='nubols-parity-') as directory:
+    with temporary_home('nubols-parity-') as directory:
         root=Path(directory);state=root/'state';(state/'chats').mkdir(parents=True)
         server=http.server.ThreadingHTTPServer(('127.0.0.1',0),Provider);server.calls=0
         threading.Thread(target=server.serve_forever,daemon=True).start()

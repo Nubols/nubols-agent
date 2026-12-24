@@ -13,10 +13,9 @@ import socket
 import struct
 import subprocess
 import sys
-import tempfile
 import threading
 import time
-from nubols_home import write_config
+from nubols_home import temporary_home, write_config
 
 requests = []
 started = threading.Event()
@@ -156,7 +155,7 @@ def terminal_lines(raw, columns=100, normal=False):
     return [''.join(line).rstrip() for line in lines]
 
 binary = str(Path(sys.argv[1]).resolve())
-with tempfile.TemporaryDirectory(prefix='nubols-tui-') as directory:
+with temporary_home('nubols-tui-') as directory:
     root = Path(directory); state = root / 'state'; state.mkdir()
     provider = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Provider)
     threading.Thread(target=provider.serve_forever, daemon=True).start()

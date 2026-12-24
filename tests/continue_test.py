@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Offline startup continuation: project scope, legacy locations, and persistence."""
-import fcntl, json, os, pty, re, select, struct, subprocess, sys, tempfile, termios, time
+import fcntl, json, os, pty, re, select, struct, subprocess, sys, termios, time
 from pathlib import Path
-from nubols_home import write_config
+from nubols_home import temporary_home, write_config
 
 binary = str(Path(sys.argv[1]).resolve())
 ansi = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
-with tempfile.TemporaryDirectory(prefix="nubols-continue-") as temp:
+with temporary_home("nubols-continue-") as temp:
     root = Path(temp)
     project = root / "project"; nested = project / "src/deep"
     nested.mkdir(parents=True); (project / ".git").write_text("gitdir: ignored\n")

@@ -11,11 +11,10 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import urllib.request
-from nubols_home import write_config
+from nubols_home import temporary_home, write_config
 
 entered = threading.Event()
 release = threading.Event()
@@ -50,7 +49,7 @@ def request(port, path, body=None, method=None):
 
 provider = http.server.ThreadingHTTPServer(('127.0.0.1',0), Provider)
 threading.Thread(target=provider.serve_forever, daemon=True).start()
-with tempfile.TemporaryDirectory(prefix='nubols-cross-process-turn-') as directory:
+with temporary_home('nubols-cross-process-turn-') as directory:
     root = Path(directory)
     state = root / 'state'
     (state / 'chats').mkdir(parents=True)

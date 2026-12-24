@@ -2,9 +2,9 @@
 """Real PTY: the agent opens a REPL terminal, the user takes it over with
 /terminal, types into it, and Ctrl-Q returns to Nubols. Hooks and notices
 for the open chat run as its turns: [hook] header, streaming, approvals."""
-import re, fcntl, http.server, json, os, pty, select, struct, subprocess, sys, tempfile, termios, threading, time
+import re, fcntl, http.server, json, os, pty, select, struct, subprocess, sys, termios, threading, time
 from pathlib import Path
-from nubols_home import write_config
+from nubols_home import temporary_home, write_config
 
 REPL = "while printf 'calc> '; read line; do echo \"= $((line))\"; done"
 
@@ -59,7 +59,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b'data: [DONE]\n\n'); self.wfile.flush()
 
 binary = str(Path(sys.argv[1]).resolve())
-with tempfile.TemporaryDirectory(prefix='nubols-terminal-') as directory:
+with temporary_home('nubols-terminal-') as directory:
     root = Path(directory); state = root / 'state'; state.mkdir()
     provider = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Provider)
     threading.Thread(target=provider.serve_forever, daemon=True).start()

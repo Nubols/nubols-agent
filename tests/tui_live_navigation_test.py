@@ -12,10 +12,9 @@ import struct
 import subprocess
 import sys
 import termios
-import tempfile
 import threading
 import time
-from nubols_home import write_config
+from nubols_home import temporary_home, write_config
 
 requests = []
 waiting_reported = threading.Event()
@@ -77,7 +76,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
 server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Provider)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 try:
-    with tempfile.TemporaryDirectory(prefix='nubols-live-navigation-') as directory:
+    with temporary_home('nubols-live-navigation-') as directory:
         root = Path(directory)
         state = root / 'state'
         (state / 'chats').mkdir(parents=True)

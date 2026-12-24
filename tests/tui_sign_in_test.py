@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Sign in to ChatGPT and Claude Code from the terminal."""
-import fcntl, json, os, pty, re, select, struct, subprocess, sys, tempfile, termios, time
+import fcntl, json, os, pty, re, select, struct, subprocess, sys, termios, time
 from pathlib import Path
-from nubols_home import write_config
+from nubols_home import temporary_home, write_config
 
 binary = str(Path(sys.argv[1]).resolve())
 ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 
-with tempfile.TemporaryDirectory(prefix='nubols-tui-sign-in-') as directory:
+with temporary_home('nubols-tui-sign-in-') as directory:
     root = Path(directory)
     state, programs = root / 'state', root / 'bin'
     state.mkdir()

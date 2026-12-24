@@ -2,9 +2,9 @@
 """Closing the terminal mid-reply keeps the streamed text and exits cleanly.
 A SIGKILL skips cleanup, but the reply is saved while it streams, so only the
 last few seconds of text can be lost."""
-import fcntl, http.server, json, os, pty, select, socket, struct, subprocess, sys, tempfile, termios, threading, time
+import fcntl, http.server, json, os, pty, select, socket, struct, subprocess, sys, termios, threading, time
 from pathlib import Path
-from nubols_home import write_config
+from nubols_home import temporary_home, write_config
 
 streaming = threading.Event()
 
@@ -39,7 +39,7 @@ binary = str(Path(sys.argv[1]).resolve())
 
 def run(kill):
     streaming.clear()
-    with tempfile.TemporaryDirectory(prefix='nubols-hangup-') as directory:
+    with temporary_home('nubols-hangup-') as directory:
         root = Path(directory)
         state = root / 'state'
         state.mkdir()
