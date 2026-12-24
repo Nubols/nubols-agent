@@ -37,6 +37,8 @@ SIGKILL, machine loss and abrupt ownership-helper loss bypass normal cleanup.
 Nubols saves your message when a turn starts, each completed tool result as it
 finishes, and the reply while it streams: its first text at once, then at most
 every 3 seconds, marked as stopped. After a SIGKILL or power loss you lose at
-most the last few seconds of streamed text. In particular, MCP cleanup under every possible abrupt kill requires external job or container supervision.
+most the last few seconds of streamed text. New messages are added at the end of
+the chat's file, so a save that is cut short never damages earlier ones; the
+next time the chat is used, the unfinished end is dropped. In particular, MCP cleanup under every possible abrupt kill requires external job or container supervision.
 
 Contributor fault tests and measured soak limits remain in the repository's `docs/reliability.md`. These bounded fixture results are not universal production memory or uptime guarantees.

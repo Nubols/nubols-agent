@@ -178,6 +178,13 @@ int main() {
     require(loop_result.completed() && compactions >= 2 && normal_requests == 21,
             "auto-compaction is checked repeatedly during a single long turn");
     require(started == compactions && ended == compactions, "each compaction reports its start and its end");
+    // Summarized messages are left on disk, with every position unchanged.
+    require(std::any_of(loop_history.begin(), loop_history.end(), nebula::history::is_omitted),
+            "a long turn frees what it summarized");
+    const json in_memory = loop_history;
+    loop_history = load_chat("long-turn");
+    require(loop_history.size() == in_memory.size() && with_omitted_messages("long-turn", in_memory) == loop_history,
+            "the whole turn is saved");
     size_t markers = 0;
     for (size_t i = 0; i < loop_history.size(); ++i) {
         if (loop_history[i].value("event", "") != "compaction")

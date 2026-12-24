@@ -27,6 +27,12 @@ nebula::Json usage_snapshot(int days = 7, long long now = 0);
 double usage_cost_today();
 // Persist compact statistics independently of conversation history.
 bool record_usage_event(const std::string& session, const nebula::Json& event);
+// The local day whose file holds the record; empty for an undated one.
+std::string usage_day(const nebula::Json& event);
+// One chat's records in the files of `days`, oldest first.
+nebula::Json session_usage_events(const std::string& session, const nebula::Json& days);
+// Files the records of a renamed chat under its new name.
+void rename_usage_session(const std::string& from, const std::string& to, const nebula::Json& days);
 bool record_usage_events_batch(const std::vector<std::pair<std::string, nebula::Json>>& events);
 void clear_usage_statistics();
 // Internal consistent record/cutoff snapshot, without session locks.

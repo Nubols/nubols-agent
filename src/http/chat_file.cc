@@ -1,77 +1,13 @@
 #include "http/chat_file.hpp"
 
 #include "http/message_view.hpp"
-#include "util/crypto.hpp"
+#include "session/history_file.hpp"
 
 #include <algorithm>
 #include <fstream>
-#include <functional>
-#include <future>
 
 namespace nebula::http {
 namespace {
-
-// Calls `message(start, text)` for each object of the list in `input`, one at
-// a time. Returns where the list ends, or nothing if it is anything else.
-std::optional<std::uint64_t> each_message(std::istream& input, const std::function<bool(std::uint64_t, const std::string&)>& message) {
-    enum class Expect { list, first, value, separator, end } expect = Expect::list;
-    std::string buffer(256 * 1024, '\0');
-    std::string text;
-    std::uint64_t base = 0, start = 0, list_end = 0;
-    std::size_t depth = 0;
-    bool quoted = false, escaped = false;
-    while (input.read(buffer.data(), static_cast<std::streamsize>(buffer.size())), input.gcount() > 0) {
-        const auto size = static_cast<std::size_t>(input.gcount());
-        std::size_t from = 0; // Where the current message starts in this buffer
-        for (std::size_t i = 0; i < size; ++i) {
-            const char ch = buffer[i];
-            if (quoted) {
-                if (escaped)
-                    escaped = false;
-                else if (ch == '\\')
-                    escaped = true;
-                else if (ch == '"')
-                    quoted = false;
-                continue;
-            }
-            if (depth) {
-                if (ch == '"')
-                    quoted = true;
-                else if (ch == '{' || ch == '[')
-                    ++depth;
-                else if ((ch == '}' || ch == ']') && --depth == 0) {
-                    text.append(buffer, from, i + 1 - from);
-                    if (!message(start, text))
-                        return std::nullopt;
-                    text.clear();
-                    expect = Expect::separator;
-                }
-                continue;
-            }
-            if (ch == ' ' || ch == '\n' || ch == '\r' || ch == '\t')
-                continue;
-            if (ch == '[' && expect == Expect::list)
-                expect = Expect::first;
-            else if (ch == '{' && (expect == Expect::first || expect == Expect::value)) {
-                depth = 1;
-                start = base + i;
-                from = i;
-            } else if (ch == ',' && expect == Expect::separator)
-                expect = Expect::value;
-            else if (ch == ']' && (expect == Expect::first || expect == Expect::separator)) {
-                expect = Expect::end;
-                list_end = base + i;
-            } else
-                return std::nullopt;
-        }
-        if (depth)
-            text.append(buffer, from, size - from);
-        base += size;
-    }
-    if (input.bad() || expect != Expect::end)
-        return std::nullopt;
-    return list_end;
-}
 
 bool starts_turn(const Json& message) {
     return message.value("role", "") == "user" && !message.value("steered", false);
@@ -114,16 +50,6 @@ Json outline_source(Json& message) {
     return out;
 }
 
-std::string hex(const std::array<unsigned char, nebula::util::kSha256DigestLength>& digest) {
-    static const char digits[] = "0123456789abcdef";
-    std::string out;
-    for (const unsigned char byte : digest) {
-        out += digits[byte >> 4];
-        out += digits[byte & 15];
-    }
-    return out;
-}
-
 bool unchanged(const std::string& path, const platform::FileStamp& stamp) {
     platform::FileStamp now;
     return platform::stat_file_stamp(path, now) && now == stamp;
@@ -135,13 +61,9 @@ std::optional<ChatFileIndex> index_chat_file(const std::string& path, Json* outl
     ChatFileIndex index;
     if (!platform::stat_file_stamp(path, index.stamp))
         return std::nullopt;
-    // Saving replaces the file, so an open one never changes underneath.
     std::ifstream input(path, std::ios::binary);
     if (!input)
         return std::nullopt;
-    auto digest = std::async(std::launch::async, [&path] {
-        return nebula::util::sha256_file(path);
-    });
     if (outline)
         *outline = Json::array();
     bool any_visible = false;
@@ -157,7 +79,7 @@ std::optional<ChatFileIndex> index_chat_file(const std::string& path, Json* outl
         turn = Json::array();
     };
     try {
-        const auto end = each_message(input, [&](std::uint64_t start, const std::string& text) {
+        const auto end = nebula::history::each_message(input, [&](std::uint64_t start, const std::string& text) {
             Json message = Json::parse(text, nullptr, false);
             if (!message.is_object())
                 return false;
@@ -178,8 +100,7 @@ std::optional<ChatFileIndex> index_chat_file(const std::string& path, Json* outl
                 turn.push_back(outline_source(message));
             return true;
         });
-        const auto hash = digest.get();
-        if (!end || !hash || !unchanged(path, index.stamp))
+        if (!end || !unchanged(path, index.stamp))
             return std::nullopt;
         finish_turn();
         if (!any_visible)
@@ -187,7 +108,7 @@ std::optional<ChatFileIndex> index_chat_file(const std::string& path, Json* outl
         index.offsets.push_back(*end);
         index.offsets.shrink_to_fit();
         index.turns.shrink_to_fit();
-        index.revision = hex(*hash);
+        index.revision = nebula::history::revision(index.stamp);
     } catch (const Json::exception&) {
         return std::nullopt;
     }

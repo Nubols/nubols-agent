@@ -387,7 +387,8 @@ runs after the stopped turn. The request is `404` if no turn is active.
 ### `GET /chat/:name/session?view=settings`
 
 The session state without `llm_request_log`, the record of every model request,
-which grows with the chat. Clients that only show the session's agent, model,
+which grows with the chat and is read from the local usage statistics (clearing
+those empties it). Clients that only show the session's agent, model,
 effort and security should ask for this view.
 
 ### `GET /chat/:name?view=outline`

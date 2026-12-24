@@ -70,15 +70,23 @@ TurnResult RunService::execute(TurnRequest request) {
         throw std::invalid_argument("RunService request does not match its run");
     return run_turn(std::move(request));
 }
-json RunService::load_history() {
+json RunService::load_full_history() {
     auto snapshot = load_chat_snapshot(chat_);
     history_revision_ = std::move(snapshot.revision);
     return std::move(snapshot.messages);
 }
-void RunService::expect_history_revision(std::string revision) {
+json RunService::load_history() {
+    auto snapshot = load_live_chat_snapshot(chat_);
+    history_revision_ = std::move(snapshot.revision);
+    history_cursor_ = std::move(snapshot.cursor);
+    return std::move(snapshot.messages);
+}
+void RunService::expect_history_revision(std::string revision, std::shared_ptr<nebula::history::Cursor> cursor) {
     if (revision.empty())
         throw std::invalid_argument("Chat history revision is required");
     history_revision_ = std::move(revision);
+    if (cursor)
+        history_cursor_ = std::move(cursor);
 }
 std::string RunService::history_revision() const {
     if (!history_revision_)
@@ -88,7 +96,9 @@ std::string RunService::history_revision() const {
 void RunService::save(const json& messages) const {
     if (!history_revision_)
         throw std::logic_error("Persistent runs require a captured chat history revision");
-    history_revision_ = save_chat_snapshot(chat_, messages, *history_revision_);
+    if (!history_cursor_)
+        history_cursor_ = std::make_shared<nebula::history::Cursor>();
+    history_revision_ = save_chat_snapshot(chat_, messages, *history_revision_, history_cursor_.get());
 }
 void RunService::save_initial_state(const Session& session, const json& messages) const {
     if (!history_revision_ || *history_revision_ != "missing")

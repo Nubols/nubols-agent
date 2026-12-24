@@ -53,6 +53,11 @@ bool atomic_write_file(const std::string& path,
                        const std::function<bool(const std::function<bool(const char*, std::size_t)>&)>& writer, int permissions = -1,
                        const std::function<void()>& before_rename = {});
 
+// Cut an existing file at `offset`, write what follows and flush it to disk.
+// Everything before `offset` stays as it is, even if this is interrupted.
+bool rewrite_file_end(const std::string& path, std::uint64_t offset,
+                      const std::function<bool(const std::function<bool(const char*, std::size_t)>&)>& writer);
+
 // Set restrictive owner-only permissions on a file (0600) or directory (0700).
 bool restrict_file_permissions(const std::filesystem::path& path);
 bool restrict_dir_permissions(const std::filesystem::path& path);

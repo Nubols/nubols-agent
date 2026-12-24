@@ -4,6 +4,7 @@
 #include "util/allocator.hpp"
 #include "util/file_lock.hpp"
 #include "util/json_io.hpp"
+#include <algorithm>
 #include <chrono>
 #include <ctime>
 #include <filesystem>
@@ -99,6 +100,62 @@ json compact_usage_event(const std::string& session, const json& event) {
     return compact;
 }
 } // namespace
+std::string usage_day(const json& event) {
+    const long long timestamp = event.value("started_at", event.value("created_at", 0LL));
+    return timestamp ? date(timestamp) : "";
+}
+json session_usage_events(const std::string& session, const json& days) {
+    json events = json::array();
+    if (!days.is_array() || days.empty())
+        return events;
+    const auto directory = usage_directory();
+    persistence::FileLock lock((directory / "ledger").string());
+    for (const auto& day : days) {
+        const auto records = read_day_cached(directory / (day.get<std::string>() + ".json"));
+        for (auto it = records->begin(); it != records->end(); ++it) {
+            if (it.value().value("session_id", "") != session || it.key().rfind("legacy_", 0) == 0)
+                continue;
+            json event = it.value();
+            const json tokens = event.value("tokens", json::object());
+            if (tokens.value("measured", false))
+                event["usage"] = {{"prompt_tokens", tokens.value("input", 0LL)},
+                                  {"completion_tokens", tokens.value("output", 0LL)},
+                                  {"total_tokens", tokens.value("total", 0LL)},
+                                  {"cached_tokens", tokens.value("cached", 0LL)},
+                                  {"reasoning_tokens", tokens.value("reasoning", 0LL)}};
+            events.push_back(std::move(event));
+        }
+    }
+    std::stable_sort(events.begin(), events.end(), [](const json& a, const json& b) {
+        return a.value("created_at_ms", 0LL) < b.value("created_at_ms", 0LL);
+    });
+    return events;
+}
+void rename_usage_session(const std::string& from, const std::string& to, const json& days) {
+    if (!days.is_array() || days.empty())
+        return;
+    try {
+        const auto directory = usage_directory();
+        persistence::FileLock lock((directory / "ledger").string());
+        for (const auto& day : days) {
+            const auto file = directory / (day.get<std::string>() + ".json");
+            json records = *read_day_cached(file);
+            bool changed = false;
+            for (auto& record : records) {
+                if (record.value("session_id", "") != from)
+                    continue;
+                record["session_id"] = to;
+                if (record.value("display_name", "") == from)
+                    record["display_name"] = to;
+                changed = true;
+            }
+            if (changed && json_io::atomic_write_json(file.string(), records, 2, 0600))
+                invalidate_day_cache(file);
+        }
+    } catch (const std::exception& error) {
+        json_io::report_damage("usage records of " + to + " keep its former name: " + error.what());
+    }
+}
 bool record_usage_events_batch(const std::vector<std::pair<std::string, json>>& events) {
     if (events.empty())
         return true;

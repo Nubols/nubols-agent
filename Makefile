@@ -83,6 +83,7 @@ CORE_SRCS = \
     $(SRC_DIR)/util/debug_log.cc \
     $(SRC_DIR)/util/json.cc \
     $(SRC_DIR)/util/json_io.cc \
+    $(SRC_DIR)/session/history_file.cc \
     $(SRC_DIR)/session/session.cc \
     $(SRC_DIR)/session/chat_title.cc \
     $(SRC_DIR)/auth/codex_auth.cc \

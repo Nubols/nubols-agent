@@ -515,6 +515,8 @@ TurnResult run_turn(TurnRequest turn) {
                                     {"content", "Context compacted"},
                                     {"created_at_ms", message_timestamp_ms()}});
                 checkpoint();
+                if (turn.checkpoint)
+                    omit_summarized_messages(session_name, messages);
             }
             if (compaction_started && turn.on_compaction_end)
                 turn.on_compaction_end(compacted);

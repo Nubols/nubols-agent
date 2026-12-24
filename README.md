@@ -44,7 +44,7 @@ Measured on 2026-12-16 on one x86_64 machine (Linux under WSL 2, and Windows 11
 on the same host), from the v0.3.0 release build with a fresh home
 directory. Numbers vary with hardware; they are a footprint, not a benchmark.
 
-Benchmarks are coming in v0.4.0: task results on current state-of-the-art
+Benchmarks are coming in v0.4.1: task results on current state-of-the-art
 benchmarks, comparing Nubols with other agent harnesses across models.
 
 | Recorded Linux workload | Runtime memory / coverage |

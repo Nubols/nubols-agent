@@ -82,7 +82,7 @@ std::string subagent_parent_context(const std::string& parent, const json* paren
     }
 
     json loaded;
-    const json& messages = parent_messages ? *parent_messages : (loaded = load_chat(parent));
+    const json& messages = parent_messages ? *parent_messages : (loaded = load_chat_end(parent, 6));
     out << "\nRecent parent context only:\n";
     size_t start = messages.size() > 6 ? messages.size() - 6 : 0;
     for (size_t i = start; i < messages.size(); ++i) {
@@ -148,7 +148,7 @@ UserSubagent create_user_subagent(const std::string& parent, const std::string& 
     meta.parent_chat = parent;
     meta.purpose = task;
     meta.status = "working";
-    const json parent_messages = load_chat(parent);
+    const json parent_messages = load_chat_end(parent, 6);
     const auto messages = build_subagent_initial_messages(parent, task, &parent_messages);
     const auto settings = subagent_initial_settings(parent, meta, agent, agent_name.empty());
     const auto child = create_subagent_chat("sub-" + subagent_slugify(task, "task"), messages, settings);

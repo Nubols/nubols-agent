@@ -689,10 +689,10 @@ int main() {
         thread.join();
     json transient_usage = load_session_usage(transient);
     require(transient_usage["cumulative_usage"].value("requests", 0) == 400, "transient usage updates are synchronized");
-    require(transient_usage["llm_request_log"].is_array() && transient_usage["llm_request_log"].size() == 400,
-            "request ledger records every model request");
+    const json transient_log = session_request_log(transient);
+    require(!transient_usage.contains("llm_request_log") && transient_log.size() == 400, "request ledger records every model request");
     std::set<std::string> usage_event_ids;
-    for (const auto& entry : transient_usage["llm_request_log"])
+    for (const auto& entry : transient_log)
         usage_event_ids.insert(entry.value("event_id", ""));
     require(usage_event_ids.size() == 400 && usage_event_ids.count("") == 0, "request ledger event ids are stable and unique");
 
@@ -706,6 +706,8 @@ int main() {
     transfer_session_meta(transient, "promoted");
     require(load_session_usage("promoted")["cumulative_usage"].value("requests", 0) == 400,
             "transient usage transfers to persisted session state");
+    require(session_request_log("promoted").size() == 400 && session_request_log(transient).empty(),
+            "the daily records follow the chat's new name");
     require(load_session_compaction("promoted").value("summary", "") == "summary",
             "transient compaction transfers to persisted session state");
     require(load_session_meta("promoted").status == "working", "transient metadata transfers to persisted session state");

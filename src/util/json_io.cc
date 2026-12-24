@@ -83,6 +83,10 @@ private:
 
 } // namespace
 
+void report_damage(const std::string& message) {
+    std::cerr << "[state] " + message + "\n";
+}
+
 json load_json(const std::string& path, const json& fallback) {
     std::error_code ec;
     if (!fs::exists(path, ec))

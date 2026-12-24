@@ -131,7 +131,7 @@ int main() {
     record_llm_request("ledger", "chat", "cancelled", json::object(), false, 1, "", captured);
     record_llm_request("ledger", "title", "success", usage, false, 1, "", subscription);
     record_llm_request("ledger", "chat", "success", usage, true, 1); // legacy/unknown identity
-    const auto log = load_session_usage("ledger")["llm_request_log"];
+    const auto log = session_request_log("ledger");
     assert(log.size() == 4 && log[0]["pricing_snapshot"]["input_per_million"] == 1);
     assert(nebula::runtime::request_usage_details(captured, usage)["price_estimate"]["cost_source"] == "configured");
     const auto summary = nebula::runtime::usage_snapshot(7, std::time(nullptr) + 1);
@@ -176,14 +176,17 @@ int main() {
         compact = json::parse(file);
     }
     assert(!compact.contains("usage_log"));
-    assert(compact["llm_request_log"].size() == 5);
-    assert(!compact["llm_request_log"].back()["usage"].contains("attribution"));
+    // The chat keeps totals; each request is in its day's file.
+    assert(!compact.contains("llm_request_log") && compact["request_totals"]["ledger"]["requests"] == 5);
+    assert(compact["usage_days"].size() == 1);
+    const auto recorded = session_request_log("ledger");
+    assert(recorded.size() == 5 && !recorded.back()["usage"].contains("attribution"));
     assert(!compact["context_usage"]["usage"].contains("attribution"));
-    assert(compact["llm_request_log"].back()["price_estimate"] == log[0]["price_estimate"]);
-    assert(compact["llm_request_log"].back()["usage"]["input_tokens_details"]["cached_tokens"] == 400);
+    assert(recorded.back()["price_estimate"] == log[0]["price_estimate"]);
+    assert(recorded.back()["usage"]["cached_tokens"] == 400);
     assert(compact["cumulative_usage"]["requests"] == 4);
     assert(context_snapshot("ledger", json::array())["usage_breakdown"]["chat"]["requests"] == 3);
-    assert(std::filesystem::file_size(path) < 16000);
+    assert(std::filesystem::file_size(path) < 2500);
     json messages = json::array();
     for (const auto& line : {"/usage", "/usage 30d", "/usage 90d", "/usage 365d costs", "/usage costs 30d"}) {
         assert(nebula::runtime::is_command_line(line));
@@ -265,6 +268,38 @@ int main() {
         rejected = true;
     }
     assert(rejected);
+    {
+        // Records an older version left in the chat move out with the next
+        // request, and stay while their file cannot be written.
+        const auto recorded = session_request_log("after-clear");
+        assert(recorded.size() == 3);
+        const auto day = std::filesystem::path(home) / "state/usage" /
+                         (load_session_usage("after-clear")["usage_days"][0].get<std::string>() + ".json");
+        const auto read = [&](const std::string& file) {
+            std::ifstream input(file);
+            return json::parse(input);
+        };
+        json old = {{"llm_request_log", json::array()}};
+        for (json entry : recorded) {
+            entry["event_id"] = "old-" + entry["event_id"].get<std::string>();
+            old["llm_request_log"].push_back(entry);
+        }
+        save_chat("older", json::array());
+        std::ofstream(std::string(home) + "/state/chats/older.session") << old.dump();
+        std::filesystem::rename(day, day.string() + ".aside");
+        std::filesystem::create_directory(day);
+        record_llm_request("older", "chat", "success", usage, true, 1, "", captured);
+        json saved = read(std::string(home) + "/state/chats/older.session");
+        assert(saved["llm_request_log"].size() == 4 && session_request_log("older").size() == 4);
+        assert(context_snapshot("older", json::array())["ledger"]["requests"] == 4);
+        std::filesystem::remove(day);
+        std::filesystem::rename(day.string() + ".aside", day);
+        record_llm_request("older", "chat", "success", usage, true, 1, "", captured);
+        saved = read(std::string(home) + "/state/chats/older.session");
+        assert(!saved.contains("llm_request_log") && session_request_log("older").size() == 5);
+        assert(context_snapshot("older", json::array())["ledger"]["requests"] == 5);
+        assert(rename_chat("older", "newer") && session_request_log("newer").size() == 5 && session_request_log("older").empty());
+    }
     std::filesystem::remove_all(home);
     std::cout << "PASS: immutable usage identity/rates, cache pricing, subscription exclusion, unknown pricing and daily ledger "
                  "aggregation\n";

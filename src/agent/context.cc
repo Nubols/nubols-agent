@@ -7,6 +7,7 @@
 #include "runtime/execution/run_context.hpp"
 #include "runtime/harness_messages.hpp"
 #include "runtime/usage/usage.hpp"
+#include "session/history_file.hpp"
 #include "session/session.hpp"
 #include "session/session_explain.hpp"
 #include "session/session_manager.hpp"
@@ -370,9 +371,24 @@ static int recent_tail_start(const json& projected, size_t budget) {
     return start;
 }
 
+// Whether a message that no summary stands for was left on disk.
+static bool lacks_messages(const json& messages, const json& compact) {
+    const int end = compact.is_object() && !compact.value("summary", "").empty() && compact.value("start_index", -1) == 0
+                        ? compact.value("end_index", -1)
+                        : -1;
+    const int kept_user = compact.is_object() ? compact.value("kept_user_index", -1) : -1;
+    const int size = messages.is_array() ? static_cast<int>(messages.size()) : 0;
+    for (int i = end < size ? end + 1 : 0; i < size; ++i)
+        if (nebula::history::is_omitted(messages[static_cast<size_t>(i)]))
+            return true;
+    return kept_user >= 0 && kept_user < size && nebula::history::is_omitted(messages[static_cast<size_t>(kept_user)]);
+}
+
 json effective_messages_for_session(const std::string& chat_name, const json& messages) {
-    json projected = project_messages_for_context(messages);
     json compact = load_session_compaction(chat_name);
+    if (lacks_messages(messages, compact))
+        return effective_messages_for_session(chat_name, with_omitted_messages(chat_name, messages));
+    json projected = project_messages_for_context(messages);
     if (!compact.is_object() || compact.empty())
         return clean_repeated_file_read_results(projected);
     prune_command_outputs(projected, compact.value("pruned_through", -1));
@@ -441,7 +457,7 @@ bool compact_session_context(const std::string& chat, const std::string& guidanc
     const json projected = project_messages_for_model(messages);
     const int end = compaction_end(projected, recent_tail_tokens(context_limits(chat)));
     if (end < 0)
-        return false;
+        return false; // Too short: such a chat has nothing left on disk either.
     const json previous = load_session_compaction(chat);
     int start = 0;
     std::string summary;
@@ -449,6 +465,10 @@ bool compact_session_context(const std::string& chat, const std::string& guidanc
         start = previous.value("end_index", -1) + 1;
         summary = previous.value("summary", "");
     }
+    // A summary that starts over, or ends earlier than the last one, is made
+    // from messages that may have been left on disk.
+    if ((start == 0 || start > end) && std::any_of(messages.begin(), messages.end(), nebula::history::is_omitted))
+        return compact_session_context(chat, guidance, with_omitted_messages(chat, messages), factory, stop);
     if (start > end)
         return false;
     std::string transcript;
@@ -648,36 +668,10 @@ json context_snapshot(const std::string& chat_name, const json& messages) {
             ++tool_calls;
     const SessionExplanation runtime = explain_session(chat_name);
     const json compact = load_session_compaction(chat_name);
-    json breakdown = json::object();
-    for (const auto& entry : usage_state.value("llm_request_log", usage_state.value("usage_log", json::array()))) {
-        if (!entry.is_object() || !entry.contains("usage") || !entry["usage"].is_object())
-            continue;
-        const std::string purpose = entry.value("purpose", "");
-        const std::string name = purpose == "title" || purpose == "compact" ? purpose : "chat";
-        auto& totals = breakdown[name];
-        if (!totals.is_object())
-            totals = {{"requests", 0LL}, {"tokens", 0LL}};
-        long long total = context_total_value(entry["usage"]);
-        if (total < 0)
-            total = std::max(0LL, nebula::runtime::usage_input_tokens(entry["usage"])) +
-                    std::max(0LL, context_token_value(entry["usage"], {"completion_tokens", "output_tokens"}));
-        totals["requests"] = totals.value("requests", 0LL) + 1;
-        totals["tokens"] = totals.value("tokens", 0LL) + total;
-    }
-    json ledger = {{"requests", 0LL}, {"success", 0LL}, {"error", 0LL}, {"cancelled", 0LL}, {"missing_usage", 0LL}};
-    for (const auto& entry : usage_state.value("llm_request_log", json::array())) {
-        if (!entry.is_object())
-            continue;
-        ledger["requests"] = ledger["requests"].get<long long>() + 1;
-        const std::string status = entry.value("status", "");
-        std::string bucket;
-        if (status == "success" || status == "error" || status == "cancelled")
-            bucket = status;
-        else if (status == "missing_usage" || !entry.value("has_usage", false))
-            bucket = "missing_usage";
-        if (!bucket.empty())
-            ledger[bucket] = ledger[bucket].get<long long>() + 1;
-    }
+    json totals = usage_state.value("request_totals", json());
+    for (const auto& entry : usage_state.value("llm_request_log", usage_state.value("usage_log", json::array())))
+        add_request_totals(totals, entry);
+    add_request_totals(totals, json());
     return {{"used", used},
             {"limit", limits.display},
             {"limit_estimated", limits.limit_estimated},
@@ -706,8 +700,8 @@ json context_snapshot(const std::string& chat_name, const json& messages) {
               {"total", measured_total},
               {"cached", context_cached_value(usage)},
               {"messages", usage_state.value("message_count", 0LL)}}},
-            {"usage_breakdown", std::move(breakdown)},
-            {"ledger", std::move(ledger)},
+            {"usage_breakdown", totals["usage_breakdown"]},
+            {"ledger", totals["ledger"]},
             {"session_known", !chat_name.empty()},
             {"tools_available", runtime.tools_count},
             {"has_agent", runtime.has_agent},

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "security/security_mode.hpp"
+#include "session/history_file.hpp"
 #include "util/file_lock.hpp"
 #include "util/json.hpp"
 #include <chrono>
@@ -149,10 +150,16 @@ bool chat_namespace_exists(const std::string& name);
 // Removes transient provider-thinking records from a message history.
 json durable_chat_messages(const json& messages);
 json load_chat(const std::string& name);
+// Whether no message was saved yet, without reading a long history.
+bool chat_history_empty(const std::string& name);
+// The last `count` messages.
+json load_chat_end(const std::string& name, std::size_t count);
 void save_chat(const std::string& name, const json& messages);
 struct ChatHistorySnapshot {
     json messages;
     std::string revision;
+    // Lets the next save write only what changed without reading the file.
+    std::shared_ptr<nebula::history::Cursor> cursor;
 };
 class ChatHistoryConflict : public std::runtime_error {
 public:
@@ -162,12 +169,22 @@ public:
 // Capture and retain this revision with the mutable history. Snapshot metadata
 // never enters the message array or the provider context.
 ChatHistorySnapshot load_chat_snapshot(const std::string& name);
+// The same history for a turn: messages the compaction summary stands for are
+// left on disk (nebula::history::is_omitted) and keep their positions.
+ChatHistorySnapshot load_live_chat_snapshot(const std::string& name);
+// Drops from memory what a new summary stands for. Only for saved messages.
+void omit_summarized_messages(const std::string& name, json& messages);
+// Reads back the messages that were left on disk.
+json with_omitted_messages(const std::string& name, json messages);
 // Calls `read` with the saved history file while no one saves it: Windows cannot
 // replace a file that is being read. Not called for a transient chat.
 void read_chat_history(const std::string& name, const std::function<void(const std::string& path)>& read);
 // Identifies the saved history file without reading it. False when there is none.
 bool chat_history_stamp(const std::string& name, nebula::platform::FileStamp& out);
-std::string save_chat_snapshot(const std::string& name, const json& messages, const std::string& expected_revision);
+// The revision a snapshot would have, without reading the history.
+std::string chat_history_revision(const std::string& name);
+std::string save_chat_snapshot(const std::string& name, const json& messages, const std::string& expected_revision,
+                               nebula::history::Cursor* cursor = nullptr);
 // Reserve the complete chat namespace and publish history plus initial settings
 // under both storage locks. Existing histories/settings/backups cause conflict.
 // Transient state is copied before publication; the adapter retires it on success.
@@ -317,6 +334,10 @@ void record_llm_request(const std::string& chat_name, const std::string& purpose
 
 void transfer_session_usage(const std::string& from_chat, const std::string& to_chat);
 
+// Every model request of the chat, from the daily usage files.
+json session_request_log(const std::string& chat_name);
+// Counts one request record in the totals that /context shows.
+void add_request_totals(json& totals, const json& entry);
 json load_session_usage(const std::string& chat_name);
 
 // Compact state is a projection over the full chat transcript. chat.json keeps
