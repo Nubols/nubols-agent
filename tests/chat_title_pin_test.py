@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Server mode: PUT /chat/:name/title sets the title lists show (the chat keeps
-its key) and PUT /chat/:name/pin pins a chat; /chats reports both."""
+its key) and PUT /chat/:name/pin pins a chat; /chats reports both. A reply makes a chat
+unread until PUT /chat/:name/read, or a terminal that shows it."""
 import http.server, json, os, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 from pathlib import Path
 from nubols_home import write_config
@@ -77,6 +78,35 @@ with tempfile.TemporaryDirectory(prefix='nubols-title-') as directory:
         assert listed('second')['pinned_at_ms'] == 0
         assert status('/chat/second/pin', {'pinned': 'yes'}) == 400
         assert status('/chat/missing/pin', {'pinned': True}) == 404
+
+        # A reply nobody saw, read in one client; a terminal showing the chat reads it.
+        def eventually(name, unread):
+            for _ in range(100):  # The reply's stream ends just before its run.
+                if listed(name)['unread'] == unread:
+                    return
+                time.sleep(0.05)
+            raise AssertionError((name, 'unread should be', unread, listed(name)))
+
+        eventually('first', True)
+        eventually('second', True)
+        with request('/chat/first/read', {}, 'PUT'):
+            pass
+        assert not listed('first')['unread'] and listed('second')['unread']
+        assert status('/chat/missing/read', {}) == 404
+        with request('/frontend/events?client=terminal') as feed:
+            with request('/frontend/focus', {'chat': 'second', 'client': 'terminal'}, 'PUT'):
+                pass
+            assert not listed('second')['unread'], 'opening it in a terminal reads it'
+            with request('/chat/second', {'message': 'seen'}) as response:
+                response.read()
+            with request('/chat/first', {'message': 'not seen'}) as response:
+                response.read()
+            eventually('first', True)
+            assert not listed('second')['unread'], 'a terminal shows it'
+            events = b''
+            while b'"unread":true' not in events:
+                events += feed.readline()
+            assert b'"chat":"first"' in events.splitlines()[-1], events[-300:]
 
         # Paged history: the latest turn first, older pages through `before`.
         with request('/chat/second', {'message': 'again'}) as response:

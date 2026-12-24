@@ -12,6 +12,7 @@
 #include "runtime/execution/run_service.hpp"
 #include "runtime/execution/run_status_bus.hpp"
 #include "runtime/execution/task_supervisor.hpp"
+#include "runtime/execution/unread_chats.hpp"
 #include "session/chat_title.hpp"
 
 using nebula::http::set_cors;
@@ -570,6 +571,7 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::share
                 pipe->push({{"type", "stream_end"}});
                 pipe->finish();
                 chat_pipe_unregister(chat_name, pipe); // remove before releasing mutex
+                nebula::runtime::note_reply(chat_name, outcome);
                 run.finish(outcome);
             } catch (const std::exception& error) {
                 const std::string code = dynamic_cast<const ChatHistoryConflict*>(&error) ? "history_conflict" : "runtime_exception";
