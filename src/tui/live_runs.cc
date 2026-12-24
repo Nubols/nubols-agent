@@ -1,6 +1,7 @@
 #include "tui/live_runs.hpp"
 #include "tui/background_view.hpp"
 #include "tui/chat.hpp"
+#include "tui/interrupt.hpp"
 #include "tui/runtime.hpp"
 
 #include <atomic>
@@ -82,6 +83,8 @@ void read_feed() {
         } catch (const RuntimeError&) {
         }
         std::unique_lock<std::mutex> lock(mutex);
+        connected = false;
+        changed.notify_all();
         if (changed.wait_for(lock, std::chrono::milliseconds(100), [] {
                 return !following;
             }))
@@ -122,6 +125,17 @@ void unfollow_runtime() {
 
 bool runtime_lost() {
     return lost.load();
+}
+
+void wait_for_runtime() {
+    using namespace std::chrono_literals;
+    std::unique_lock<std::mutex> lock(mutex);
+    // Its events may end just after the request that failed.
+    changed.wait_for(lock, 100ms, [] {
+        return !connected || lost;
+    });
+    while (!connected && !lost && !quit.load())
+        changed.wait_for(lock, 50ms);
 }
 
 std::optional<Run> running(const std::string& chat) {
