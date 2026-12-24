@@ -143,6 +143,17 @@ with temporary_home('nubols-added-') as directory:
         assert status == 201 and vertex['auth'] == 'cli', vertex
         assert vertex['base_url'] == 'https://us-central1-aiplatform.googleapis.com/v1/projects/p1/locations/us-central1/endpoints/openapi'
 
+        # Stopped servers are named, with what to do.
+        call('POST', '/providers', {'type': 'custom', 'name': 'Off', 'url': f'127.0.0.1:{closed}', 'models': 'm'})
+        assert call('PUT', '/chat/two/model', {'model': 'off/m'})[0] == 200
+        answer = say('two')
+        assert f'Off is not answering at http://127.0.0.1:{closed}/v1. Start it, or choose another model.' in answer, answer
+        (state / 'agents').mkdir(exist_ok=True)
+        (state / 'agents' / 'local.md').write_text('---\ndescription: x\nmodel: ollama/qwen3:8b\n---\nHi.\n')
+        assert call('PUT', '/chat/three/agent', {'agent': 'local'})[0] == 200
+        answer = say('three')
+        assert 'Ollama is not running at http://127.0.0.1:1/v1. Start Ollama, or choose another model.' in answer, answer
+
         # Removed: the key goes too, and the chat says so without calling anyone.
         assert call('DELETE', '/providers/my-vllm')[0] == 204 and not (state / 'oauth' / 'provider-my-vllm.json').exists()
         assert call('DELETE', '/providers/my-vllm')[0] == 404

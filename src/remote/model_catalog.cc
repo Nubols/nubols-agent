@@ -392,3 +392,19 @@ ContextWindowInfo model_context_window_details(const std::string& provider, cons
 int model_context_window(const std::string& provider, const std::string& model) {
     return model_context_window_details(provider, model).tokens;
 }
+
+std::string connection_error(const std::string& url, int code) {
+    if (code != CURLE_COULDNT_CONNECT && code != CURLE_COULDNT_RESOLVE_HOST)
+        return std::string("curl: ") + curl_easy_strerror(static_cast<CURLcode>(code));
+    if (const auto base = ollama_base_url(); url.rfind(base + "/", 0) == 0)
+        return "Ollama is not running at " + base + ". Start Ollama, or choose another model.";
+    for (const auto& provider : added_providers())
+        if (provider.type == "custom" && url.rfind(provider.base_url() + "/", 0) == 0)
+            return provider.name + " is not answering at " + provider.base_url() + ". Start it, or choose another model.";
+    const auto scheme = url.find("://");
+    const auto host = scheme == std::string::npos ? url : url.substr(scheme + 3, url.find('/', scheme + 3) - scheme - 3);
+    for (const char* local : {"localhost", "127.", "[::1]", "0.0.0.0"})
+        if (host.rfind(local, 0) == 0)
+            return "Nothing is answering at " + host + ". Start the model server, or choose another model.";
+    return "Could not reach " + host + ". Check the internet connection, then try again.";
+}

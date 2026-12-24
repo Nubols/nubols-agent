@@ -72,6 +72,10 @@ RuntimeModelInfo resolve_runtime_model(const std::string& slug);
 // Codex/ChatGPT family; the default four levels apply to unknown models.
 const std::vector<std::string>& reasoning_efforts_for(const std::string& model_id);
 
+// What to tell the user when a request to `url` got no answer: which provider
+// it was, and what to do about it. `code` is the CURLcode.
+std::string connection_error(const std::string& url, int code);
+
 // True when the token is a valid reasoning effort value across the provider
 // catalogs (none, minimal, low, medium, high, xhigh, max).
 bool valid_reasoning_effort(const std::string& effort);

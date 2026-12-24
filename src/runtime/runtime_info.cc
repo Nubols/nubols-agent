@@ -65,6 +65,8 @@ json capabilities_json() {
                      {"transient_chats", true},
                      {"user_subagents", true},
                      {"workspace_changes", true},
+                     {"workspace_raw", true},
+                     {"workspace_rename", true},
                      {"workspace_revert", true}}}};
     json metadata = external_metadata_json();
     if (!metadata.empty())

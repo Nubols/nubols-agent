@@ -210,6 +210,8 @@ public:
             curl_easy_setopt(curl, CURLOPT_WRITEDATA, this);
 
             const CURLcode result = remote::perform_stream(curl, stop_flag);
+            char* requested = nullptr;
+            curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &requested);
             long status = 0;
             curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
             long retry_after_seconds = 0;
@@ -219,7 +221,7 @@ public:
             if (!(stop_flag && stop_flag->load())) {
                 std::lock_guard lock(mutex);
                 if (result != CURLE_OK) {
-                    events.push(Event::error_event(std::string("curl: ") + curl_easy_strerror(result), true));
+                    events.push(Event::error_event(connection_error(requested ? requested : "", result), true));
                 } else if (status >= 400) {
                     // The chat shows the provider's own JSON error when there is one.
                     const bool json_body = json::parse(raw_body, nullptr, false).is_object();

@@ -692,3 +692,8 @@ added_providers_test: nubols
 tui_add_provider_test: nubols
 	python3 tests/tui_add_provider_test.py ./nubols
 test: added_providers_test tui_add_provider_test
+
+.PHONY: workspace_entries_test
+workspace_entries_test: nubols
+	python3 tests/workspace_entries_test.py ./nubols
+test: workspace_entries_test
