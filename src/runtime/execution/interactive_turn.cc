@@ -6,6 +6,7 @@
 #include "runtime/execution/run_service.hpp"
 #include "runtime/execution/steering.hpp"
 #include "runtime/execution/task_supervisor.hpp"
+#include "runtime/execution/unread_chats.hpp"
 #include "runtime/harness_messages.hpp"
 #include "session/chat_title.hpp"
 #include "session/session.hpp"
@@ -182,6 +183,7 @@ InteractiveTurn start_interactive_turn(const std::string& chat, const json& mess
             }
             end_live_turn(*channel, run->id(), outcome);
             channel->complete_turn();
+            note_reply(chat, outcome);
             run->finish(outcome);
         });
     if (!started) {

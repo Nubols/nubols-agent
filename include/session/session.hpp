@@ -118,6 +118,7 @@ struct SessionLocation {
 struct SessionSummary {
     bool hooks_paused = false;
     long long pinned_at_ms = 0;
+    bool unread = false;
     std::string agent;
     std::string agent_md;
     SessionMeta meta;
@@ -299,6 +300,9 @@ bool load_session_hooks_paused(const std::string& chat_name);
 // load_session_pinned_at returns 0 for a chat that is not pinned.
 void save_session_pinned(const std::string& chat_name, bool pinned);
 long long load_session_pinned_at(const std::string& chat_name);
+// See runtime/execution/unread_chats.hpp.
+void save_session_unread(const std::string& chat_name, bool unread);
+bool load_session_unread(const std::string& chat_name);
 
 // Last exact token usage returned by the provider for this chat. This is tied
 // to the message count after that turn, so /context can tell when it is stale.

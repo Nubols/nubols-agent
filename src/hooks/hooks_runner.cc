@@ -15,6 +15,7 @@
 #include "runtime/execution/session_notices.hpp"
 #include "runtime/execution/steering.hpp"
 #include "runtime/execution/task_supervisor.hpp"
+#include "runtime/execution/unread_chats.hpp"
 #include "runtime/harness_messages.hpp"
 #include "session/session.hpp"
 #include "session/session_manager.hpp"
@@ -612,6 +613,7 @@ void hook_worker_run() {
                 if (serving)
                     bus->push({{"type", "hook_end"}, {"hook", hook_name}});
                 bus->complete_turn();
+                nebula::runtime::note_reply(chat_name, outcome);
                 run.finish(outcome);
                 turn_gate.release();
 

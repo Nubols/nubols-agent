@@ -93,6 +93,7 @@ ChatEntry build_chat_entry(const std::string& name, bool saved, bool transient, 
     const auto& s = cache.summary(name);
     entry.hooks_paused = s.hooks_paused;
     entry.pinned_at_ms = s.pinned_at_ms;
+    entry.unread = s.unread;
 
     auto live = SessionManager::instance().get(name);
     std::optional<AgentDef> agent;
@@ -260,6 +261,7 @@ static json chat_entry_json(const ChatEntry& chat, const std::map<std::string, R
                   {"active", chat.active},
                   {"hooks_paused", chat.hooks_paused},
                   {"pinned_at_ms", chat.pinned_at_ms},
+                  {"unread", chat.unread},
                   {"has_hooks", chat.has_hooks},
                   {"kind", chat.kind.empty() ? "chat" : chat.kind},
                   {"parent_chat", chat.parent_chat.empty() ? json(nullptr) : json(chat.parent_chat)},

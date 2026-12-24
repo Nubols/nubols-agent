@@ -16,6 +16,7 @@
 #include "runtime/execution/process_state.hpp"
 #include "runtime/execution/run_context.hpp"
 #include "runtime/execution/task_supervisor.hpp"
+#include "runtime/execution/unread_chats.hpp"
 #include "session/session.hpp"
 #include "session/session_manager.hpp"
 #include "util/json_io.hpp"
@@ -356,8 +357,10 @@ void nebula::http::setup_frontend_routes(httplib::Server& svr, const std::shared
             focus_frontend(body["client"], chat);
         if (chat.empty())
             clear_active_chat();
-        else
+        else {
             set_active_chat(chat);
+            nebula::runtime::mark_chat_read(chat);
+        }
         reply(res, {{"ok", true}});
     });
 

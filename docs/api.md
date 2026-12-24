@@ -655,6 +655,13 @@ first.
 {"pinned": true}
 ```
 
+### `PUT /chat/:name/read`
+
+Mark a chat as read. `GET /chats` reports `unread`: a reply ended in the chat
+while no terminal showed it. A stopped reply and a subagent's do not count.
+Clients call this when they show the chat, and receive `chat_unread` with
+`chat` and `unread` on `GET /runs/events` when it changes.
+
 ### `GET /sidebar/order` and `PUT /sidebar/order`
 
 The user's sidebar order, shared by every client of this runtime: session names
