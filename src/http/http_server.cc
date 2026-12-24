@@ -1054,6 +1054,14 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
                 res.set_content(std::move(*body), "application/json");
                 return;
             }
+        // Building a page parses the whole history. Declared first, so it hands
+        // that memory back to the system after everything below is freed.
+        struct TrimOnExit {
+            TrimOnExit() = default;
+            TrimOnExit(const TrimOnExit&) = delete;
+            TrimOnExit& operator=(const TrimOnExit&) = delete;
+            ~TrimOnExit() { nebula::trim_process_memory(); }
+        } trim_on_exit;
         const auto snapshot = load_chat_snapshot(name);
         // Written while it was read: the stamp may be of the older history.
         nebula::platform::FileStamp after;
