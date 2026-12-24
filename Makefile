@@ -244,6 +244,7 @@ NUBOLS_SRCS = \
     $(SRC_DIR)/client/callback_listener.cc \
     $(SRC_DIR)/cli/update.cc \
     $(SRC_DIR)/http/agent_request.cc \
+    $(SRC_DIR)/http/chat_file.cc \
     $(SRC_DIR)/http/command_view.cc \
     $(SRC_DIR)/http/message_view.cc \
     $(SRC_DIR)/http/session_json.cc \

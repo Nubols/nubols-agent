@@ -27,7 +27,7 @@ DEBUG_LOG_TEST_OBJ = $(OBJ_DIR)/tests/debug_log_test.o
 
 # JSON is part of nearly every test, so all linked ones get it.
 JSON_OBJS = $(OBJ_DIR)/util/json.o $(OBJ_DIR)/yyjson.o
-LINKED_TESTS = json_test background_view_test capabilities_test chat_search_test codex_auth_test codex_stream_parser_test command_executor_test command_output_test command_owner_test command_tty_test commands_service_test configuration_documents_test configuration_service_test context_compaction_test debug_log_test environment_test hook_lifecycle_test http_admission_test http_security_test image_input_test job_budget_test json_io_test live_screen_test mcp_auth_test message_view_test model_catalog_test opencode_auth_test persistence_lock_test plan_limits_test platform_test run_service_test run_status_bus_test runtime_client_test runtime_info_test runtime_paths_test security_mode_test selector_viewport_test session_fork_edit_test session_manager_test sse_encoder_test stream_pacer_test stream_source_test task_supervisor_test terminals_test transcript_test turn_renderer_test usage_test web_fetch_test web_search_test
+LINKED_TESTS = json_test chat_file_test background_view_test capabilities_test chat_search_test codex_auth_test codex_stream_parser_test command_executor_test command_output_test command_owner_test command_tty_test commands_service_test configuration_documents_test configuration_service_test context_compaction_test debug_log_test environment_test hook_lifecycle_test http_admission_test http_security_test image_input_test job_budget_test json_io_test live_screen_test mcp_auth_test message_view_test model_catalog_test opencode_auth_test persistence_lock_test plan_limits_test platform_test run_service_test run_status_bus_test runtime_client_test runtime_info_test runtime_paths_test security_mode_test selector_viewport_test session_fork_edit_test session_manager_test sse_encoder_test stream_pacer_test stream_source_test task_supervisor_test terminals_test transcript_test turn_renderer_test usage_test web_fetch_test web_search_test
 $(LINKED_TESTS): $(JSON_OBJS)
 
 TEST_OBJS = $(patsubst tests/%.cc,$(OBJ_DIR)/tests/%.o,$(wildcard tests/*.cc))
@@ -252,6 +252,11 @@ http_admission_test: $(OBJ_DIR)/tests/http_admission_test.o $(OBJ_DIR)/httplib.o
 	./$(OBJ_DIR)/http_admission_test
 
 .PHONY: json_io_test
+test: chat_file_test
+chat_file_test: $(OBJ_DIR)/tests/chat_file_test.o $(OBJ_DIR)/http/chat_file.o $(OBJ_DIR)/http/message_view.o $(OBJ_DIR)/util/tool_display.o $(OBJ_DIR)/util/crypto.o $(OBJ_DIR)/linenoise.o $(PLATFORM_OBJS)
+	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/chat_file_test $^ $(LIBS)
+	./$(OBJ_DIR)/chat_file_test
+
 test: json_test
 json_test: $(OBJ_DIR)/tests/json_test.o
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/json_test $^
