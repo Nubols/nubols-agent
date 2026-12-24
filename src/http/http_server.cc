@@ -628,8 +628,9 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         std::string chat_name = req.matches[1];
         const bool with_request_log = req.get_param_value("view") != "settings";
         const auto state = session_state_json(chat_name, with_request_log);
-        // The app opened this chat: have its process ready for the first message.
-        if (!with_request_log && state.value("model", "").rfind("antigravity/", 0) == 0)
+        // ?opened=1: the chat is on screen, so have its process ready for the
+        // first message. The app also reads chats that were not opened.
+        if (req.get_param_value("opened") == "1" && state.value("model", "").rfind("antigravity/", 0) == 0)
             antigravity_prewarm(chat_name);
         res.set_content(state.dump(), "application/json");
     });

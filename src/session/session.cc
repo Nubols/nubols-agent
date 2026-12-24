@@ -1570,6 +1570,10 @@ void record_llm_request(const std::string& chat_name, const std::string& purpose
     if (identity.is_object() && identity.value("provider", "") == "claude-agent" && usage.is_object() &&
         usage.value("_nebula_claude_billing", json{}) == "subscription")
         identity["billing_kind"] = "subscription";
+    // With no model chosen, Claude Code uses its own default and says which.
+    if (identity.is_object() && identity.value("provider", "") == "claude-agent" && identity.value("model", "").empty() &&
+        usage.is_object() && usage.value("_nebula_claude_model", json{}).is_string())
+        identity["model"] = usage["_nebula_claude_model"];
     // Job accounting must survive a failure to load or persist session state.
     if (const auto* context = current_run_context(); context && context->job_budget)
         context->job_budget->record(nebula::runtime::request_usage_details(identity, normalized_usage));

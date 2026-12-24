@@ -127,7 +127,7 @@ def stream(kind, **data):
 
 def reply(text, usage, tool=None):
     """One model message, streamed as Claude Code streams it."""
-    stream("message_start", message={"usage": {**usage, "output_tokens": 1}})
+    stream("message_start", message={"model": "claude-fixture-default", "usage": {**usage, "output_tokens": 1}})
     for piece in [text[i:i + 4] for i in range(0, len(text), 4)]:
         stream("content_block_delta", index=0, delta={"type": "text_delta", "text": piece})
     if tool:
