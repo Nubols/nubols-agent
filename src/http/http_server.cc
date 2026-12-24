@@ -1060,7 +1060,9 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
             TrimOnExit() = default;
             TrimOnExit(const TrimOnExit&) = delete;
             TrimOnExit& operator=(const TrimOnExit&) = delete;
-            ~TrimOnExit() { nebula::trim_process_memory(); }
+            ~TrimOnExit() {
+                nebula::trim_process_memory();
+            }
         } trim_on_exit;
         const auto snapshot = load_chat_snapshot(name);
         // Written while it was read: the stamp may be of the older history.

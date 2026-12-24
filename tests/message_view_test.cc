@@ -142,6 +142,15 @@ int main() {
     steered[4]["steered"] = true;
     require(page_of_api_messages(steered, 1)["messages"][0]["content"] == "q1", "a steered message does not start a page");
 
+    // A tool title is cut at a byte limit, never inside a character.
+    for (int filler = 80; filler < 96; ++filler) {
+        const std::string command =
+            "echo " + std::string(static_cast<size_t>(filler), 'x') + "\u00e9\u00e9\U0001F600\u00e9\u00e9\u00e9\u00e9";
+        const json tools =
+            collapse_messages_for_api(json::array({{{"role", "tool_use"}, {"name", "bash"}, {"args", {{"command", command}}}}}));
+        require(!tools.dump().empty(), "a long tool title stays valid text");
+    }
+
     nebula::http::ChatViewCache cache(40);
     nebula::platform::FileStamp saved, changed;
     changed.size = 1;
