@@ -2,6 +2,7 @@
 
 #include "json.hpp"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -39,6 +40,13 @@ bool chatgpt_has_credentials();
 // Forgets Nubols' ChatGPT sign-in (the plan tokens it stored). Returns false
 // when the stored file could not be removed.
 bool chatgpt_sign_out();
+// The Codex CLI's saved ChatGPT sign-in, when it is for the same account as
+// Nubols'. Only read: renewing it here could sign the CLI out.
+struct CodexCliSession {
+    std::string access_token;
+    std::string account_id;
+};
+std::optional<CodexCliSession> codex_cli_session();
 std::string chatgpt_access_token(std::string* error = nullptr);
 void chatgpt_reject_access_token(const std::string& token);
 std::vector<CodexModelInfo> chatgpt_parse_models(const json& doc);
