@@ -11,8 +11,14 @@ std::string compact(std::string value, std::size_t limit = 96) {
     for (char& ch : value)
         if (ch == '\t')
             ch = ' ';
-    if (value.size() > limit)
-        value = value.substr(0, limit > 3 ? limit - 3 : 0) + "...";
+    if (value.size() > limit) {
+        std::size_t end = limit > 3 ? limit - 3 : 0;
+        // Not in the middle of a UTF-8 character.
+        while (end > 0 && (static_cast<unsigned char>(value[end]) & 0xC0) == 0x80)
+            --end;
+        value.resize(end);
+        value += "...";
+    }
     return value;
 }
 
