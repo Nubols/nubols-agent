@@ -2,7 +2,7 @@
 #include "remote/model_catalog.hpp"
 #include "remote/model_registry.hpp"
 
-#include "json.hpp"
+#include "util/json.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -50,17 +50,17 @@ int main() {
     require(remembered_context_window("opencode-go", "deepseek-v4-pro") == 200000, "reported windows are remembered");
 
     // A downloaded catalog is trimmed to routed providers and token limits.
-    const auto trimmed = nlohmann::json::parse(trim_model_catalog(
+    const auto trimmed = nebula::Json::parse(trim_model_catalog(
         R"({"anthropic":{"models":{"claude-x":{"limit":{"context":5000,"output":100},"cost":{"input":1}},
              "claude-y":{"limit":{"context":9000},"cost":{"input":2,"output":4,"cache_write":2.5,"audio":9,
                "tiers":[{"input":3,"output":6,"tier":{"type":"context","size":100}}]}},
              "no-limit":{"name":"n"}}},"unrelated":{"models":{"m":{"limit":{"context":1}}}}})",
         "2099-01-01"));
     require(trimmed["updated"] == "2099-01-01" && trimmed["providers"].size() == 1 &&
-                trimmed["providers"]["anthropic"]["claude-x"] == nlohmann::json({{"context", 5000}, {"output", 100}}),
+                trimmed["providers"]["anthropic"]["claude-x"] == nebula::Json({{"context", 5000}, {"output", 100}}),
             "trimming keeps routed providers and limits, dropping incomplete prices");
     require(trimmed["providers"]["anthropic"]["claude-y"]["cost"] ==
-                nlohmann::json::parse(R"({"input":2,"output":4,"cache_write":2.5,"tiers":[{"above":100,"input":3,"output":6}]})"),
+                nebula::Json::parse(R"({"input":2,"output":4,"cache_write":2.5,"tiers":[{"above":100,"input":3,"output":6}]})"),
             "trimming keeps prices and context tiers");
     { std::ofstream(cache + "/models.json") << trimmed.dump(); }
     configure_model_registry(cache);

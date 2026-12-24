@@ -1,8 +1,8 @@
 #pragma once
-#include "json.hpp"
+#include "util/json.hpp"
 #include <string>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 // Public API for the bash tool's safety config.
 // Used by commands.cc to let the user manage safe/unsafe patterns.

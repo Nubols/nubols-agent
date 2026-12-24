@@ -1,10 +1,10 @@
 #pragma once
 #include "cli/options.hpp"
-#include "json.hpp"
+#include "util/json.hpp"
 #include <mutex>
 #include <string>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 // Batch presentation only. Runtime services still own execution and usage.
 class BatchOutput {

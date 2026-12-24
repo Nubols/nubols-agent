@@ -1,14 +1,14 @@
 #pragma once
 
 #include "config/agent_md.hpp"
-#include "json.hpp"
 #include "runtime/execution/run_registry.hpp"
 #include "session/session.hpp"
+#include "util/json.hpp"
 
 #include <optional>
 #include <string>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 std::string subagent_slugify(const std::string& text, const std::string& fallback);
 // Atomically reserve a unique name and persist the initial child history.

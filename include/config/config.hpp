@@ -1,12 +1,12 @@
 #pragma once
 
-#include "json.hpp"
+#include "util/json.hpp"
 #include <functional>
 #include <string>
 #include <utility>
 #include <vector>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 // ── Config file location ───────────────────────────────────────────────────
 //

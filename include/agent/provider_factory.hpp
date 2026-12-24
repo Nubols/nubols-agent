@@ -1,14 +1,14 @@
 #pragma once
 
-#include "json.hpp"
 #include "remote/event_source.hpp"
 #include "remote/provider_protocol.hpp"
+#include "util/json.hpp"
 
 #include <atomic>
 #include <memory>
 #include <string>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 std::string effective_provider_for_session(const std::string& session_name);
 

@@ -818,18 +818,17 @@ void buffer_run_event(BufferedRunOutput& output, const json& event) {
     else if (type == "thinking")
         output.thinking += event.value("content", "");
     else if (type == "tool_call")
-        output.tools.push_back(
-            {event.value("name", ""), event.value("args", nlohmann::json::object()), nlohmann::json::object(), false});
+        output.tools.push_back({event.value("name", ""), event.value("args", nebula::Json::object()), nebula::Json::object(), false});
     else if (type == "tool_result") {
         const auto name = event.value("name", "");
-        const auto result = event.value("result", nlohmann::json::object());
+        const auto result = event.value("result", nebula::Json::object());
         for (auto it = output.tools.rbegin(); it != output.tools.rend(); ++it)
             if (it->name == name && !it->has_result) {
                 it->result = result;
                 it->has_result = true;
                 return;
             }
-        output.tools.push_back({name, nlohmann::json::object(), result, true});
+        output.tools.push_back({name, nebula::Json::object(), result, true});
     }
 }
 } // namespace tui

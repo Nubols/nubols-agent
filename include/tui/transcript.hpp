@@ -1,13 +1,13 @@
 #pragma once
 
-#include "json.hpp"
 #include "tui/buffered_output.hpp"
+#include "util/json.hpp"
 
 #include <cstddef>
 #include <string>
 #include <vector>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 namespace tui {
 

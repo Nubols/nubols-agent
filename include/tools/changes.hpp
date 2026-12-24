@@ -1,11 +1,11 @@
 #pragma once
 
-#include "json.hpp"
 #include "tools/registry.hpp"
+#include "util/json.hpp"
 
 #include <string>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 json record_workspace_edit(const std::string& path, bool before_exists, const std::string& before_content,
                            const std::string& after_content, const ToolContext& context);

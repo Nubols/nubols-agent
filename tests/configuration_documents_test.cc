@@ -81,7 +81,7 @@ int main() {
     save_configuration_document("skills", "package", "---\nname: package\ndescription: changed\n---\nNew", packaged.revision);
     require(std::filesystem::exists(root / ".nubols/skills/package/asset.txt"), "package assets preserved");
 
-    using json = nlohmann::json;
+    using json = nebula::Json;
     std::ofstream(root / ".nubols/hooks.json") << R"({"port":9999,"extension":"keep","hooks":[]})";
     // Four separate processes create/update different entries in one JSON file.
     // Per-entry revisions must not conflict with unrelated updates.
@@ -114,7 +114,7 @@ int main() {
         require(read_configuration_entry("hooks", "writer-" + std::to_string(writer)).value["prompt"] == "9",
                 "all concurrent hook updates preserved");
     json hook_doc;
-    std::ifstream(root / ".nubols/hooks.json") >> hook_doc;
+    hook_doc = json::parse(std::ifstream(root / ".nubols/hooks.json"));
     require(hook_doc["port"] == 9999 && hook_doc["extension"] == "keep", "document extension fields preserved");
     const auto hook = read_configuration_entry("hooks", "writer-0");
     const auto changed =
@@ -171,8 +171,7 @@ int main() {
         require(error.failure == DocumentFailure::Conflict, "MCP delete conflict");
     }
     require(delete_configuration_entry("mcps", "example", mcp_edit.revision), "MCP deleted");
-    json mcp_doc;
-    std::ifstream(root / ".nubols/mcp.json") >> mcp_doc;
+    json mcp_doc = json::parse(std::ifstream(root / ".nubols/mcp.json"));
     require(mcp_doc["excluded"].empty(), "MCP deletion removes excluded membership");
     std::ofstream(root / ".nubols/mcp.json") << "{broken";
     try {

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "json.hpp"
 #include "runtime/execution/event_channel.hpp"
+#include "util/json.hpp"
 
 #include <memory>
 #include <string>
@@ -24,7 +24,7 @@ struct InteractiveTurn {
 // is) and starts a turn. A saved chat must still be at `revision`, checked now
 // and again once the chat is free: ChatHistoryConflict, or a turn that ends
 // with error code "history_conflict".
-InteractiveTurn start_interactive_turn(const std::string& chat, const nlohmann::json& message, const std::string& revision);
+InteractiveTurn start_interactive_turn(const std::string& chat, const nebula::Json& message, const std::string& revision);
 
 // Hands a message to the chat's running turn, which takes it before its next
 // model request. take_back returns those no turn took.

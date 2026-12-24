@@ -23,19 +23,19 @@ std::string truncate_utf8(std::string text, bool& truncated) {
     return text;
 }
 
-std::string metadata_string(const nlohmann::json& metadata, const char* key) {
+std::string metadata_string(const nebula::Json& metadata, const char* key) {
     auto value = metadata.find(key);
     return value != metadata.end() && value->is_string() ? value->get<std::string>() : std::string();
 }
 
 } // namespace
 
-nlohmann::json web_fetch(const std::string& url) {
+nebula::Json web_fetch(const std::string& url) {
     if (!valid_web_url(url))
         return {{"ok", false}, {"backend", "firecrawl"}, {"error", "web_fetch only supports http:// and https:// URLs"}};
 
     const FirecrawlResponse response =
-        firecrawl_post("scrape", {{"url", url}, {"formats", nlohmann::json::array({"markdown"})}, {"onlyMainContent", true}});
+        firecrawl_post("scrape", {{"url", url}, {"formats", nebula::Json::array({"markdown"})}, {"onlyMainContent", true}});
     if (!response.ok) {
         return {{"ok", false}, {"backend", "firecrawl"}, {"url", url}, {"status", response.status}, {"error", response.error}};
     }
@@ -48,7 +48,7 @@ nlohmann::json web_fetch(const std::string& url) {
                 {"status", response.status},
                 {"error", "Firecrawl scrape response is missing data"}};
 
-    const nlohmann::json& data = *data_it;
+    const nebula::Json& data = *data_it;
     const auto markdown_it = data.find("markdown");
     const std::string markdown =
         markdown_it != data.end() && markdown_it->is_string() ? markdown_it->get<std::string>() : std::string();
@@ -60,7 +60,7 @@ nlohmann::json web_fetch(const std::string& url) {
                 {"error", "Firecrawl scrape returned no Markdown"}};
 
     const auto metadata_it = data.find("metadata");
-    const nlohmann::json metadata = metadata_it != data.end() && metadata_it->is_object() ? *metadata_it : nlohmann::json::object();
+    const nebula::Json metadata = metadata_it != data.end() && metadata_it->is_object() ? *metadata_it : nebula::Json::object();
     std::string final_url = metadata_string(metadata, "url");
     if (final_url.empty())
         final_url = metadata_string(metadata, "sourceURL");
@@ -71,12 +71,12 @@ nlohmann::json web_fetch(const std::string& url) {
         target_status = status->get<long>();
 
     bool truncated = false;
-    nlohmann::json output = {{"ok", true},
-                             {"url", std::move(final_url)},
-                             {"status", target_status},
-                             {"backend", "firecrawl"},
-                             {"format", "markdown"},
-                             {"text", truncate_utf8(markdown, truncated)}};
+    nebula::Json output = {{"ok", true},
+                           {"url", std::move(final_url)},
+                           {"status", target_status},
+                           {"backend", "firecrawl"},
+                           {"format", "markdown"},
+                           {"text", truncate_utf8(markdown, truncated)}};
     const std::string title = metadata_string(metadata, "title");
     const std::string content_type = metadata_string(metadata, "contentType");
     if (!title.empty())
@@ -92,7 +92,7 @@ nlohmann::json web_fetch(const std::string& url) {
     return output;
 }
 
-nlohmann::json handle_web_fetch(const nlohmann::json& args) {
+nebula::Json handle_web_fetch(const nebula::Json& args) {
     if (!args.contains("url") || !args["url"].is_string() || args["url"].get_ref<const std::string&>().empty())
         return {{"ok", false}, {"backend", "firecrawl"}, {"error", "url must be a non-empty string"}};
     return web_fetch(args["url"].get<std::string>());

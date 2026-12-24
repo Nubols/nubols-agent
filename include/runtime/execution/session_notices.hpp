@@ -12,13 +12,13 @@
 // key: "terminal:<serial>", "subagent:<chat>#<completion id>" or, for a
 // message another session sent (send_message), "message:<sender>#<serial>".
 
-#include "json.hpp"
+#include "util/json.hpp"
 #include <functional>
 #include <optional>
 #include <string>
 #include <vector>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 bool is_session_notice_source(const std::string& source);
 void post_session_notice(const std::string& chat, json message);

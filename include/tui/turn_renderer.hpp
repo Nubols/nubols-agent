@@ -1,9 +1,9 @@
 #pragma once
 
-#include "json.hpp"
 #include "tui/chat.hpp"
 #include "tui/live_runs.hpp"
 #include "tui/queued_input.hpp"
+#include "util/json.hpp"
 #include <deque>
 #include <memory>
 #include <string>
@@ -22,10 +22,10 @@ struct TurnEnd {
 // Shows a turn until it ends or the user opens another chat. `info` is the
 // chat's chat_info; `events` start with the turn's first. `view` is loaded
 // again at the end, unless the user left.
-TurnEnd watch_turn(const nlohmann::json& info, const std::string& run_id, ChatEvents& events, ChatView& view,
+TurnEnd watch_turn(const nebula::Json& info, const std::string& run_id, ChatEvents& events, ChatView& view,
                    std::deque<QueuedInput>& queued);
 // The same for a run that was already going, whoever started it.
-TurnEnd attach_to_run(const nlohmann::json& info, const std::string& run_id, ChatView& view, std::deque<QueuedInput>& queued);
+TurnEnd attach_to_run(const nebula::Json& info, const std::string& run_id, ChatView& view, std::deque<QueuedInput>& queued);
 void set_conversation_screen(bool enabled);
 bool conversation_screen_enabled();
 char* read_conversation_input();

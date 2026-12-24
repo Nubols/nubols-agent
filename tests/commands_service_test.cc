@@ -12,7 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-using json = nlohmann::json;
+using json = nebula::Json;
 namespace fs = std::filesystem;
 static void require(bool value, const char* message) {
     if (!value) {

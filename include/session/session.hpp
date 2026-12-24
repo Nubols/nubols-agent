@@ -1,8 +1,8 @@
 #pragma once
 
-#include "json.hpp"
 #include "security/security_mode.hpp"
 #include "util/file_lock.hpp"
+#include "util/json.hpp"
 #include <chrono>
 #include <functional>
 #include <memory>
@@ -13,7 +13,7 @@
 #include <thread>
 #include <vector>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 struct SessionMeta {
     std::string kind;

@@ -27,7 +27,7 @@ bool matches_glob(const fs::path& relative, const std::string& glob) {
            nebula::util::glob_match(glob, relative.filename().string(), false);
 }
 
-nlohmann::json file_entry(const fs::path& path) {
+nebula::Json file_entry(const fs::path& path) {
     std::error_code ec;
     const fs::file_status status = fs::symlink_status(path, ec);
     std::string type = "other";
@@ -38,7 +38,7 @@ nlohmann::json file_entry(const fs::path& path) {
     else if (!ec && fs::is_regular_file(status))
         type = "file";
 
-    nlohmann::json entry = {{"path", path.generic_string()}, {"type", type}};
+    nebula::Json entry = {{"path", path.generic_string()}, {"type", type}};
     if (type == "file") {
         const auto size = fs::file_size(path, ec);
         if (!ec)
@@ -49,7 +49,7 @@ nlohmann::json file_entry(const fs::path& path) {
 
 } // namespace
 
-nlohmann::json handle_list_files(const nlohmann::json& args) {
+nebula::Json handle_list_files(const nebula::Json& args) {
     const fs::path root(args.value("path", "."));
     if (!fs::exists(root))
         return {{"error", "path does not exist"}};
@@ -58,7 +58,7 @@ nlohmann::json handle_list_files(const nlohmann::json& args) {
     const bool include_hidden = args.value("include_hidden", false);
     const std::size_t max_results = std::clamp<std::size_t>(args.value("max_results", 500), 1, 5000);
 
-    std::vector<nlohmann::json> collected;
+    std::vector<nebula::Json> collected;
     bool truncated = false;
     auto add = [&](const fs::path& path, const fs::path& relative) {
         if ((!include_hidden && hidden_relative_path(relative)) || !matches_glob(relative, glob))
@@ -99,14 +99,14 @@ nlohmann::json handle_list_files(const nlohmann::json& args) {
     std::sort(collected.begin(), collected.end(), [](const auto& left, const auto& right) {
         return left.value("path", "") < right.value("path", "");
     });
-    nlohmann::json entries = nlohmann::json::array();
+    nebula::Json entries = nebula::Json::array();
     for (auto& entry : collected)
         entries.push_back(std::move(entry));
     return {{"ok", true}, {"path", root.generic_string()}, {"entries", entries}, {"truncated", truncated}};
 }
 
-nlohmann::json handle_list_files(const nlohmann::json& args, const ToolContext& context) {
-    nlohmann::json resolved = args;
+nebula::Json handle_list_files(const nebula::Json& args, const ToolContext& context) {
+    nebula::Json resolved = args;
     resolved["path"] = resolve_tool_path(context, args.value("path", "."));
     return handle_list_files(resolved);
 }
@@ -121,7 +121,7 @@ void register_list_files_tool() {
                       {"recursive", {{"type", "boolean"}, {"default", false}}},
                       {"include_hidden", {{"type", "boolean"}, {"default", false}}},
                       {"max_results", {{"type", "integer"}, {"minimum", 1}, {"maximum", 5000}, {"default", 500}}}}}},
-                   [](const nlohmann::json& args, const ToolContext& context) {
+                   [](const nebula::Json& args, const ToolContext& context) {
                        return handle_list_files(args, context);
                    }});
 }

@@ -11,7 +11,7 @@
 #include <vector>
 
 namespace {
-using json = nlohmann::json;
+using json = nebula::Json;
 std::string number(long long value) {
     auto text = std::to_string(value);
     for (int i = int(text.size()) - 3; i > 0; i -= 3)
@@ -45,7 +45,7 @@ int weekday(const std::string& date) {
     return (t.tm_wday + 6) % 7;
 }
 } // namespace
-void tui::render_usage(const nlohmann::json& snapshot) {
+void tui::render_usage(const nebula::Json& snapshot) {
     const auto daily = snapshot.value("daily", json::array());
     if (daily.empty())
         return;

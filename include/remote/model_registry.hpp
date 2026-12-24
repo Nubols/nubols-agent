@@ -1,6 +1,6 @@
 #pragma once
 
-#include "json.hpp"
+#include "util/json.hpp"
 
 #include <optional>
 #include <string>
@@ -34,7 +34,7 @@ std::optional<ModelLimits> registry_model_limits(const std::string& provider, co
 // Catalog API prices as a Nubols pricing snapshot (USD per million tokens,
 // cache rates and context tiers; see docs/config.md#usage-pricing-snapshots),
 // or an empty object when the catalog has no prices for the model.
-nlohmann::json registry_model_prices(const std::string& provider, const std::string& model);
+nebula::Json registry_model_prices(const std::string& provider, const std::string& model);
 
 // A window the provider reported, remembered across restarts. 0 when none.
 int remembered_context_window(const std::string& provider, const std::string& model);

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "json.hpp"
+#include "util/json.hpp"
 
 #include <optional>
 #include <string>
@@ -36,10 +36,10 @@ void retain_plan_account(const std::string& provider, const std::string& account
 void forget_plan_windows(const std::string& provider);
 
 // Unexpired windows: [{provider, id, group?, usedPercent?, resetsAt, windowMinutes?, reportedAt}].
-nlohmann::json plan_windows();
+nebula::Json plan_windows();
 
 // Unexpired windows of one provider, without the provider field (the shape of
 // the older claudeUsageWindows field).
-nlohmann::json plan_windows(const std::string& provider);
+nebula::Json plan_windows(const std::string& provider);
 
 } // namespace nebula::runtime

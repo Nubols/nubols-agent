@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
-VENDORED = {"include/json.hpp", "include/httplib.h", "src/httplib.cc"}
+VENDORED = {"include/yyjson.h", "src/yyjson.c", "include/httplib.h", "src/httplib.cc"}
 SUFFIXES = {".cc", ".cpp", ".c", ".hpp", ".h"}
 
 

@@ -1,6 +1,6 @@
 #pragma once
-#include "json.hpp"
+#include "util/json.hpp"
 namespace tui {
 // Pure presentation of a runtime context snapshot; does not read session state.
-void render_context(const nlohmann::json& snapshot);
+void render_context(const nebula::Json& snapshot);
 } // namespace tui

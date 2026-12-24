@@ -754,8 +754,8 @@ int main() {
     json thrice_projection = project_messages_for_model(thrice);
     require(thrice_projection[5]["result"].value("same_as", "") == "read-1", "every repeat points at the first full read");
     // Appending a repeat leaves every earlier projected message unchanged.
-    json first_two = project_messages_for_model(json(repeated_reads.begin(), repeated_reads.begin() + 2));
-    require(json(thrice_projection.begin(), thrice_projection.begin() + 2) == first_two,
+    json first_two = project_messages_for_model(json::array({repeated_reads[0], repeated_reads[1]}));
+    require(json::array({thrice_projection[0], thrice_projection[1]}) == first_two,
             "a later repeat never changes the messages already sent");
     require(repeated_reads[1]["result"].value("content", "") == "one\ntwo\n", "model projection never mutates raw persisted history");
 

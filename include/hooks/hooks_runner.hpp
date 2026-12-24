@@ -1,7 +1,7 @@
 #pragma once
 #include "config/hooks.hpp"
-#include "json.hpp"
 #include "runtime/execution/process_state.hpp"
+#include "util/json.hpp"
 #include <atomic>
 #include <string>
 #include <vector>
@@ -30,7 +30,7 @@ bool remove_queued_message(const std::string& chat_name, const std::string& id);
 // interruption; the caller stops the running turn.
 bool steer_queued_message(const std::string& chat_name, const std::string& id);
 // What waits for a chat, in order: [{id, kind: "message"|"hook", label, content, steer}].
-nlohmann::json queued_work(const std::string& chat_name);
+nebula::Json queued_work(const std::string& chat_name);
 
 // Worker thread entry: pops WorkItems and runs agent turns per-session.
 // Runs until g_stop is set and the queue is drained.

@@ -1,6 +1,6 @@
 #include "cli/private_runtime.hpp"
 #include "cli/runtime_host.hpp"
-#include "json.hpp"
+#include "util/json.hpp"
 
 #include <cerrno>
 #include <chrono>
@@ -89,7 +89,7 @@ std::optional<PrivateRuntime::Ready> PrivateRuntime::wait_until_ready() {
             return std::nullopt;
         line += ch;
     }
-    const auto ready = nlohmann::json::parse(line, nullptr, false);
+    const auto ready = nebula::Json::parse(line, nullptr, false);
     if (!ready.is_object())
         return std::nullopt;
     const std::string socket = ready.value("socket", "");

@@ -100,7 +100,7 @@ def violations(root=ROOT):
                     found.add(f"{relative.as_posix()}: terminal escape")
             # Operating-system specifics live only in src/platform/<os>/ behind
             # include/platform/ (vendored third-party libraries are exempt).
-            if subsystem != "platform" and path.name not in {"json.hpp", "httplib.h", "httplib.cc"}:
+            if subsystem != "platform" and path.name not in {"yyjson.h", "yyjson.c", "httplib.h", "httplib.cc"}:
                 if re.search(r'^\s*#\s*if.*\b(?:__linux__|__APPLE__|_WIN32|__MACH__)\b', text, re.M):
                     found.add(f"{relative.as_posix()}: OS check outside platform")
                 for header in re.findall(r'^\s*#\s*include\s*<((?:linux|mach-o|sys/(?:inotify|prctl|syscall|epoll))[^>]*)>', text, re.M):

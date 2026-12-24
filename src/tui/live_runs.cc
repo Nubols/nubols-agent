@@ -10,7 +10,7 @@
 
 namespace tui {
 
-using json = nlohmann::json;
+using json = nebula::Json;
 using nebula::client::route;
 using nebula::client::RuntimeError;
 using Stream = nebula::client::RuntimeClient::Stream;

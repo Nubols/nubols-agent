@@ -1,8 +1,8 @@
 #pragma once
 
-#include "json.hpp"
 #include "remote/event_source.hpp"
 #include "remote/tool_protocol.hpp"
+#include "util/json.hpp"
 
 #include <atomic>
 #include <map>
@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 class AnthropicStreamParser {
     struct Block {

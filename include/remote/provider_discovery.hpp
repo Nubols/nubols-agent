@@ -1,12 +1,12 @@
 #pragma once
 
-#include "json.hpp"
 #include "remote/model_catalog.hpp"
+#include "util/json.hpp"
 
 #include <string>
 #include <vector>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 // Parses an OpenAI-style GET /models response and keeps only models for which
 // Nubols has an explicit, safe wire-protocol route.

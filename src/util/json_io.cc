@@ -107,11 +107,8 @@ bool atomic_write_json(const std::string& path, const json& value, int indent, i
         [&value, indent](const std::function<bool(const char*, std::size_t)>& sink) {
             CallbackBuffer buffer(sink);
             std::ostream output(&buffer);
-            // operator<< uses strict UTF-8 handling; retain atomic_write_json's
-            // existing replacement policy via the bundled serializer adapter.
-            nlohmann::detail::serializer<json> serializer(nlohmann::detail::output_adapter<char>(output), ' ',
-                                                          json::error_handler_t::replace);
-            serializer.dump(value, indent >= 0, false, indent >= 0 ? static_cast<unsigned>(indent) : 0);
+            // Saving never fails on invalid UTF-8: it is replaced.
+            value.write(output, indent, json::error_handler_t::replace);
             output.put('\n');
             output.flush();
             return output.good();

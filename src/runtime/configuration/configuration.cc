@@ -21,7 +21,7 @@
 #include <stdexcept>
 
 namespace nebula::runtime {
-using json = nlohmann::json;
+using json = nebula::Json;
 json configuration_defaults() {
     const auto cfg = load_config();
     // Model, effort and security are the Default agent's (agents/default.md).

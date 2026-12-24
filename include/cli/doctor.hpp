@@ -1,7 +1,7 @@
 #pragma once
 
 #include "cli/options.hpp"
-#include "json.hpp"
+#include "util/json.hpp"
 
 // One diagnostic line of `nubols doctor`. Status is ok, warn, fail or off
 // (not configured, which is not a problem). Details never contain secrets:
@@ -17,7 +17,7 @@ struct DoctorCheck {
 // timeouts and run in parallel, so the whole report takes a few seconds.
 std::vector<DoctorCheck> run_doctor_checks();
 
-nlohmann::json doctor_json(const std::vector<DoctorCheck>& checks);
+nebula::Json doctor_json(const std::vector<DoctorCheck>& checks);
 
 // Prints the report and returns 1 when any check failed, else 0.
 int run_doctor(const CliOptions& options);

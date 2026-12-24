@@ -1,6 +1,6 @@
 #pragma once
 
-#include "json.hpp"
+#include "util/json.hpp"
 
 #include <atomic>
 #include <condition_variable>
@@ -12,7 +12,7 @@
 #include <unordered_map>
 #include <vector>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 struct RunInfo {
     std::string run_id;

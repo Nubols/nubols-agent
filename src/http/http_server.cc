@@ -734,7 +734,7 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         set_cors(res);
         if (req.get_param_value("refresh") == "1")
             refresh_plan_limits(std::chrono::seconds(12));
-        res.set_content(nlohmann::json{{"windows", nebula::runtime::plan_windows()}, {"askable", plan_limit_providers()}}.dump(),
+        res.set_content(nebula::Json{{"windows", nebula::runtime::plan_windows()}, {"askable", plan_limit_providers()}}.dump(),
                         "application/json");
     });
     svr.Delete("/usage", [](const httplib::Request&, httplib::Response& res) {
@@ -1060,7 +1060,9 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
             TrimOnExit() = default;
             TrimOnExit(const TrimOnExit&) = delete;
             TrimOnExit& operator=(const TrimOnExit&) = delete;
-            ~TrimOnExit() { nebula::trim_process_memory(); }
+            ~TrimOnExit() {
+                nebula::trim_process_memory();
+            }
         } trim_on_exit;
         const auto snapshot = load_chat_snapshot(name);
         // Written while it was read: the stamp may be of the older history.

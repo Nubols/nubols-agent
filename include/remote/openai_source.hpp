@@ -1,11 +1,11 @@
 #pragma once
-#include "json.hpp"
 #include "remote/event_source.hpp"
 #include "remote/tool_protocol.hpp"
+#include "util/json.hpp"
 #include <atomic>
 #include <memory>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 // Pure protocol conversion used by the runtime and keyless contract tests.
 json build_openai_chat_completions_request(const json& agent_request, const json& settings, remote::ToolNameMap* names = nullptr);

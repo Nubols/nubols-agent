@@ -1,8 +1,8 @@
 #pragma once
 
-#include "json.hpp"
 #include "runtime/execution/run_context.hpp"
 #include "security/security_mode.hpp"
+#include "util/json.hpp"
 #include <functional>
 #include <optional>
 #include <shared_mutex>
@@ -11,7 +11,7 @@
 #include <utility>
 #include <vector>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 struct ToolContext {
     std::string session_name;

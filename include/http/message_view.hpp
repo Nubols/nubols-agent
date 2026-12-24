@@ -1,8 +1,8 @@
 #pragma once
 
-#include "json.hpp"
+#include "util/json.hpp"
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 // Converts stored chat messages into the HTTP API view by folding tool_use /
 // tool_result records into assistant tool_calls.

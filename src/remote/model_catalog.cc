@@ -2,7 +2,7 @@
 #include "platform/tls.hpp"
 #include "remote/model_registry.hpp"
 
-#include "json.hpp"
+#include "util/json.hpp"
 
 #include <curl/curl.h>
 
@@ -311,7 +311,7 @@ OllamaWindow ollama_window(const std::string& model) {
         nebula::platform::configure_curl_tls(curl);
         std::string body;
         const std::string url = base + "/api/show";
-        const std::string payload = nlohmann::json{{"model", model}}.dump();
+        const std::string payload = nebula::Json{{"model", model}}.dump();
         struct curl_slist* headers = curl_slist_append(nullptr, "Content-Type: application/json");
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
@@ -324,7 +324,7 @@ OllamaWindow ollama_window(const std::string& model) {
         long status = 0;
         if (curl_easy_perform(curl) == CURLE_OK && curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status) == CURLE_OK &&
             status == 200) {
-            const auto shown = nlohmann::json::parse(body, nullptr, false);
+            const auto shown = nebula::Json::parse(body, nullptr, false);
             if (shown.is_object()) {
                 std::istringstream parameters(shown.value("parameters", std::string()));
                 std::string name;
@@ -334,7 +334,7 @@ OllamaWindow ollama_window(const std::string& model) {
                         window.served = static_cast<int>(value);
                     std::getline(parameters, name);
                 }
-                const auto info = shown.value("model_info", nlohmann::json::object());
+                const auto info = shown.value("model_info", nebula::Json::object());
                 for (const auto& [field, entry] : info.items()) {
                     const std::string suffix = ".context_length";
                     if (field.size() > suffix.size() && field.compare(field.size() - suffix.size(), suffix.size(), suffix) == 0 &&

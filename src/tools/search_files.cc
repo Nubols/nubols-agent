@@ -14,7 +14,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-std::vector<std::string> requested_globs(const nlohmann::json& args) {
+std::vector<std::string> requested_globs(const nebula::Json& args) {
     std::vector<std::string> globs;
     if (!args.contains("glob"))
         return globs;
@@ -65,7 +65,7 @@ std::string preview(std::string line) {
 
 } // namespace
 
-nlohmann::json handle_search_files(const nlohmann::json& args) {
+nebula::Json handle_search_files(const nebula::Json& args) {
     const std::string pattern = args.value("pattern", "");
     if (pattern.empty())
         return {{"error", "pattern is required"}};
@@ -92,7 +92,7 @@ nlohmann::json handle_search_files(const nlohmann::json& args) {
     }
     const std::string comparable_pattern = case_sensitive ? pattern : lowercase(pattern);
 
-    nlohmann::json matches = nlohmann::json::array();
+    nebula::Json matches = nebula::Json::array();
     std::size_t files_searched = 0;
     bool truncated = false;
 
@@ -166,8 +166,8 @@ nlohmann::json handle_search_files(const nlohmann::json& args) {
             {"truncated", truncated}};
 }
 
-nlohmann::json handle_search_files(const nlohmann::json& args, const ToolContext& context) {
-    nlohmann::json resolved = args;
+nebula::Json handle_search_files(const nebula::Json& args, const ToolContext& context) {
+    nebula::Json resolved = args;
     resolved["path"] = resolve_tool_path(context, args.value("path", "."));
     return handle_search_files(resolved);
 }
@@ -185,7 +185,7 @@ void register_search_files_tool() {
                       {"include_hidden", {{"type", "boolean"}, {"default", false}}},
                       {"max_results", {{"type", "integer"}, {"minimum", 1}, {"maximum", 1000}, {"default", 100}}}}},
                     {"required", {"pattern"}}},
-                   [](const nlohmann::json& args, const ToolContext& context) {
+                   [](const nebula::Json& args, const ToolContext& context) {
                        return handle_search_files(args, context);
                    }});
 }

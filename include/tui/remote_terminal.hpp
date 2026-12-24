@@ -37,7 +37,7 @@ public:
         return !exited_;
     }
     // The exit event (docs/api.md), once running() is false.
-    const nlohmann::json& exit() const {
+    const nebula::Json& exit() const {
         return exit_;
     }
 
@@ -56,7 +56,7 @@ private:
     std::size_t next_ = 0;    // the byte to continue from
     std::size_t backlog_ = 0; // bytes printed before following began
     bool play_ = false, live_ = false, exited_ = false, stopping_ = false;
-    nlohmann::json exit_;
+    nebula::Json exit_;
     std::shared_ptr<nebula::client::RuntimeClient::Stream> stream_;
     std::thread thread_;
 };

@@ -17,15 +17,15 @@ std::string display_url_for(const std::string& url) {
     return url.substr(start, end - start);
 }
 
-std::string json_string(const nlohmann::json& object, const char* key) {
+std::string json_string(const nebula::Json& object, const char* key) {
     const auto value = object.find(key);
     return value != object.end() && value->is_string() ? value->get<std::string>() : std::string();
 }
 
-nlohmann::json result_array(const std::vector<WebSearchResult>& parsed) {
-    nlohmann::json results = nlohmann::json::array();
+nebula::Json result_array(const std::vector<WebSearchResult>& parsed) {
+    nebula::Json results = nebula::Json::array();
     for (const WebSearchResult& item : parsed) {
-        nlohmann::json result = {{"title", item.title}, {"url", item.url}, {"display_url", item.display_url}};
+        nebula::Json result = {{"title", item.title}, {"url", item.url}, {"display_url", item.display_url}};
         if (!item.snippet.empty())
             result["snippet"] = item.snippet;
         results.push_back(std::move(result));
@@ -33,8 +33,8 @@ nlohmann::json result_array(const std::vector<WebSearchResult>& parsed) {
     return results;
 }
 
-nlohmann::json wrapped_response(bool ok, const std::string& query, nlohmann::json results, const std::string& error = {}) {
-    nlohmann::json response = {
+nebula::Json wrapped_response(bool ok, const std::string& query, nebula::Json results, const std::string& error = {}) {
+    nebula::Json response = {
         {"ok", ok},
         {"search_status", ok ? "results_returned" : "failed"},
         {"warning", SEARCH_RESULTS_WARNING},
@@ -48,14 +48,14 @@ nlohmann::json wrapped_response(bool ok, const std::string& query, nlohmann::jso
 
 } // namespace
 
-std::vector<WebSearchResult> parse_firecrawl_search_results(const nlohmann::json& payload, std::size_t max_results) {
+std::vector<WebSearchResult> parse_firecrawl_search_results(const nebula::Json& payload, std::size_t max_results) {
     std::vector<WebSearchResult> results;
     if (!payload.is_object() || !payload.contains("data") || !payload["data"].is_object() || !payload["data"].contains("web") ||
         !payload["data"]["web"].is_array())
         return results;
 
     std::unordered_set<std::string> seen;
-    for (const nlohmann::json& item : payload["data"]["web"]) {
+    for (const nebula::Json& item : payload["data"]["web"]) {
         if (results.size() >= std::min(max_results, MAX_SEARCH_RESULTS))
             break;
         if (!item.is_object())
@@ -78,22 +78,22 @@ std::vector<WebSearchResult> parse_firecrawl_search_results(const nlohmann::json
     return results;
 }
 
-nlohmann::json web_search(const std::string& query, std::size_t max_results) {
+nebula::Json web_search(const std::string& query, std::size_t max_results) {
     if (query.empty())
-        return wrapped_response(false, query, nlohmann::json::array(), "query is empty");
+        return wrapped_response(false, query, nebula::Json::array(), "query is empty");
     if (max_results == 0 || max_results > MAX_SEARCH_RESULTS)
-        return wrapped_response(false, query, nlohmann::json::array(), "max_results must be between 1 and 10");
+        return wrapped_response(false, query, nebula::Json::array(), "max_results must be between 1 and 10");
 
     const FirecrawlResponse response =
-        firecrawl_post("search", {{"query", query}, {"limit", max_results}, {"sources", nlohmann::json::array({"web"})}});
+        firecrawl_post("search", {{"query", query}, {"limit", max_results}, {"sources", nebula::Json::array({"web"})}});
     if (!response.ok)
-        return wrapped_response(false, query, nlohmann::json::array(), response.error);
+        return wrapped_response(false, query, nebula::Json::array(), response.error);
 
     const std::vector<WebSearchResult> parsed = parse_firecrawl_search_results(response.payload, max_results);
     if (parsed.empty())
-        return wrapped_response(false, query, nlohmann::json::array(), "Firecrawl returned no web results");
+        return wrapped_response(false, query, nebula::Json::array(), "Firecrawl returned no web results");
 
-    nlohmann::json output = wrapped_response(true, query, result_array(parsed));
+    nebula::Json output = wrapped_response(true, query, result_array(parsed));
     if (response.payload.contains("id"))
         output["untrusted_search_results"]["request_id"] = response.payload["id"];
     if (response.payload.contains("creditsUsed"))
@@ -101,15 +101,15 @@ nlohmann::json web_search(const std::string& query, std::size_t max_results) {
     return output;
 }
 
-nlohmann::json handle_web_search(const nlohmann::json& args) {
+nebula::Json handle_web_search(const nebula::Json& args) {
     if (!args.contains("query") || !args["query"].is_string() || args["query"].get_ref<const std::string&>().empty())
-        return wrapped_response(false, "", nlohmann::json::array(), "query must be a non-empty string");
+        return wrapped_response(false, "", nebula::Json::array(), "query must be a non-empty string");
     if (args.contains("max_results") && !args["max_results"].is_number_integer())
-        return wrapped_response(false, args["query"].get<std::string>(), nlohmann::json::array(),
+        return wrapped_response(false, args["query"].get<std::string>(), nebula::Json::array(),
                                 "max_results must be an integer between 1 and 10");
     const int requested = args.value("max_results", static_cast<int>(DEFAULT_SEARCH_RESULTS));
     if (requested < 1 || requested > static_cast<int>(MAX_SEARCH_RESULTS))
-        return wrapped_response(false, args["query"].get<std::string>(), nlohmann::json::array(),
+        return wrapped_response(false, args["query"].get<std::string>(), nebula::Json::array(),
                                 "max_results must be between 1 and 10");
     return web_search(args["query"].get<std::string>(), static_cast<std::size_t>(requested));
 }

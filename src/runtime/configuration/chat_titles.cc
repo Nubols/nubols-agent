@@ -17,7 +17,7 @@ struct PendingTitle {
     std::shared_future<TitleResult> result;
 };
 
-bool start_filename_title(const Session& session, const nlohmann::json& messages, const std::string& request_id) {
+bool start_filename_title(const Session& session, const nebula::Json& messages, const std::string& request_id) {
     if (session.meta.kind == "subagent" || load_session_meta(session.chat_name).kind == "subagent")
         return false;
     auto promise = std::make_shared<std::promise<TitleResult>>();

@@ -14,7 +14,7 @@
 #include <mutex>
 #include <sstream>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 namespace nebula::runtime {
 namespace {

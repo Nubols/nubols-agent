@@ -2,8 +2,8 @@
 
 #include "runtime/usage/plan_limits.hpp"
 
-#include "json.hpp"
 #include "remote/event_source.hpp"
+#include "util/json.hpp"
 #include <map>
 #include <string>
 #include <vector>
@@ -12,7 +12,7 @@
 #include <memory>
 #include <string>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 // Plan windows from a ChatGPT-plan response's x-codex-{primary,secondary}-*
 // headers (names lower-cased); empty when the response has none.

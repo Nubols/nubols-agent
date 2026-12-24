@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-#include "json.hpp"
+#include "util/json.hpp"
 
 struct WebSearchResult {
     std::string title;
@@ -19,6 +19,6 @@ constexpr const char* SEARCH_RESULTS_WARNING = "Note that this is an internet se
 constexpr const char* SEARCH_FAILURE_INSTRUCTION = "Internet search failed. Do not present an answer from memory as if it was "
                                                    "verified by internet search; report the failure or retry.";
 
-std::vector<WebSearchResult> parse_firecrawl_search_results(const nlohmann::json& payload, std::size_t max_results);
-nlohmann::json web_search(const std::string& query, std::size_t max_results);
-nlohmann::json handle_web_search(const nlohmann::json& args);
+std::vector<WebSearchResult> parse_firecrawl_search_results(const nebula::Json& payload, std::size_t max_results);
+nebula::Json web_search(const std::string& query, std::size_t max_results);
+nebula::Json handle_web_search(const nebula::Json& args);

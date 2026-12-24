@@ -28,7 +28,7 @@
 #include <iostream>
 
 namespace fs = std::filesystem;
-using json = nlohmann::json;
+using json = nebula::Json;
 
 namespace {
 

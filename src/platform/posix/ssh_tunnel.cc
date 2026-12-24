@@ -1,5 +1,5 @@
 #include "platform/ssh_tunnel.hpp"
-#include "json.hpp"
+#include "util/json.hpp"
 
 #include <chrono>
 #include <csignal>
@@ -15,7 +15,7 @@
 namespace nebula::platform {
 namespace {
 using namespace std::chrono_literals;
-using nlohmann::json;
+using json = nebula::Json;
 
 // Only this fixed command crosses the remote shell. Send paths as JSON on
 // stdin so spaces and shell syntax are literal parts of the directory name.

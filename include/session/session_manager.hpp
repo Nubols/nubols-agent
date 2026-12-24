@@ -1,10 +1,10 @@
 #pragma once
 #include "config/agent_md.hpp"
-#include "json.hpp"
 #include "runtime/execution/event_channel.hpp"
 #include "runtime/execution/run_context.hpp"
 #include "security/security_mode.hpp"
 #include "session/session.hpp"
+#include "util/json.hpp"
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -14,7 +14,7 @@
 #include <unordered_map>
 #include <vector>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 // A running session: a chat name paired with an optional agent configuration.
 // The session derives its effective runtime parameters (url, tools, prompt)
@@ -66,7 +66,7 @@ struct Session {
 
 // Whether a chat on the Default agent gets this native tool when the agent has
 // no tool list of its own.
-bool default_profile_offers(const std::string& tool, const nlohmann::json& config);
+bool default_profile_offers(const std::string& tool, const nebula::Json& config);
 
 // The servers this session may use: its own selection, else its agent's, else
 // the catalog defaults. Sandbox mode leaves out local stdio servers.

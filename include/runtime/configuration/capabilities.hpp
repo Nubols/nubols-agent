@@ -3,8 +3,8 @@
 #include "config/ext_commands.hpp"
 #include "config/hooks.hpp"
 #include "config/skills.hpp"
-#include "json.hpp"
 #include "runtime/paths.hpp"
+#include "util/json.hpp"
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -22,7 +22,7 @@ struct CapabilityDiagnostic {
 // The same validator is used by discovery and configuration editing.
 bool validate_skill_content(const std::string& path, const std::string& content, SkillDef& skill,
                             std::vector<CapabilityDiagnostic>& diagnostics);
-bool valid_mcp_definition(const nlohmann::json& definition);
+bool valid_mcp_definition(const nebula::Json& definition);
 struct CapabilityRule {
     CapabilitySource source;
     std::string content;
@@ -31,9 +31,9 @@ struct CapabilityRule {
 struct CapabilitySnapshot {
     std::string cwd;
     HooksConfig hooks;
-    std::map<std::string, nlohmann::json> raw_hooks;
+    std::map<std::string, nebula::Json> raw_hooks;
     std::uint64_t revision = 0;
-    std::map<std::string, nlohmann::json> mcp_servers;
+    std::map<std::string, nebula::Json> mcp_servers;
     std::vector<std::string> excluded_mcps;
     std::map<std::string, SkillDef> skills;
     std::map<std::string, AgentDef> agents;

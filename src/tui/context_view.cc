@@ -5,7 +5,7 @@
 #include <cmath>
 #include <iostream>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 static std::string fmt_int(long long value) {
     bool neg = value < 0;
@@ -16,7 +16,7 @@ static std::string fmt_int(long long value) {
 }
 
 // Where the context window came from, so a guessed default is never mistaken for a known limit.
-static std::string context_limit_note(const nlohmann::json& snapshot) {
+static std::string context_limit_note(const nebula::Json& snapshot) {
     if (snapshot.value("limit_estimated", false))
         return " · default limit (model window unknown)";
     const auto source = snapshot.value("limit_source", std::string());

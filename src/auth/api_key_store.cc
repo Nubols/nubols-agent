@@ -104,7 +104,7 @@ bool save_api_key(const std::string& id, const std::string& api_key) {
     }
     try {
         nebula::runtime::CredentialTransaction transaction(key_path(id));
-        transaction.save(nlohmann::json{{"api_key", api_key}});
+        transaction.save(nebula::Json{{"api_key", api_key}});
         return true;
     } catch (const std::exception&) {
         return false;

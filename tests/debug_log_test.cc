@@ -8,7 +8,7 @@
 #include <string>
 
 namespace fs = std::filesystem;
-using json = nlohmann::json;
+using json = nebula::Json;
 
 namespace {
 

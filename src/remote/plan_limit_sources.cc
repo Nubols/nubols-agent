@@ -17,8 +17,8 @@
 #include <string>
 #include <thread>
 
+using nebula::Json;
 using nebula::runtime::PlanWindow;
-using nlohmann::json;
 
 namespace {
 

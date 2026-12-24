@@ -17,7 +17,7 @@
 // turn takes them; one no turn takes simply runs as the chat's next turn.
 // Owners register a source once; the agent loop only sees this leaf.
 
-#include "json.hpp"
+#include "util/json.hpp"
 
 #include <functional>
 #include <string>
@@ -27,13 +27,13 @@ namespace nebula::runtime {
 
 // Removes and returns the chat's steered messages as transcript "user"
 // messages (content = the user's text, harness = the steering note).
-using SteeringSource = std::function<std::vector<nlohmann::json>(const std::string& chat)>;
+using SteeringSource = std::function<std::vector<nebula::Json>(const std::string& chat)>;
 
 void add_steering_source(SteeringSource source);
 
 // Every steered message waiting for this chat, oldest first. Each is taken
 // exactly once. Clears the chat's pending signal.
-std::vector<nlohmann::json> take_steering_messages(const std::string& chat);
+std::vector<nebula::Json> take_steering_messages(const std::string& chat);
 
 // A message was handed to the chat's running turn.
 void announce_steering(const std::string& chat);

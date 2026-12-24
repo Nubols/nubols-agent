@@ -14,9 +14,9 @@
 #include <thread>
 
 namespace fs = std::filesystem;
+using nebula::Json;
 using nebula::client::Endpoint;
 using nebula::client::RuntimeClient;
-using nlohmann::json;
 
 namespace {
 // Long enough for a first start, which loads skills and MCP servers.

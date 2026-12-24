@@ -1,13 +1,13 @@
 #pragma once
 
-#include "json.hpp"
 #include "tui/chat.hpp"
+#include "util/json.hpp"
 
 #include <functional>
 #include <string>
 #include <vector>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 enum class CommandResult {
     Continue, // return to the input prompt

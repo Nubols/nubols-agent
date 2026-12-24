@@ -26,7 +26,7 @@ static std::string http_command_text(const nebula::runtime::CommandOutcome& resu
     return output.str();
 }
 
-nlohmann::json http_command_result(const nebula::runtime::CommandOutcome& result, const std::string& chat, const std::string& name) {
+nebula::Json http_command_result(const nebula::runtime::CommandOutcome& result, const std::string& chat, const std::string& name) {
     std::string text = http_command_text(result, chat);
     std::string format = "text";
     if (!result.run_agent) {
@@ -46,7 +46,7 @@ nlohmann::json http_command_result(const nebula::runtime::CommandOutcome& result
             text = "Configuration snapshot";
         }
     }
-    auto output = nlohmann::json::array();
+    auto output = nebula::Json::array();
     for (const auto& item : result.output)
         output.push_back({{"kind", item.kind}, {"label", item.label}, {"values", item.values}});
     return {{"type", "command_result"}, {"command", name},     {"format", format},

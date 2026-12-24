@@ -283,7 +283,7 @@ ToolExecutionResult execute_tool_call(const PendingToolCall& call, json& message
         try {
             result = tool->fn(call.args, tool_context);
             // Tool results must be serializable before they reach either the
-            // TUI or the model request. In particular, nlohmann::json rejects
+            // TUI or the model request. In particular, nebula::Json rejects
             // strings containing malformed UTF-8 when dump() is called.
             (void)result.dump();
         } catch (const std::exception& error) {

@@ -1,9 +1,9 @@
 #pragma once
 
 #include "agent/runner.hpp"
-#include "json.hpp"
+#include "util/json.hpp"
 #include <functional>
-using json = nlohmann::json;
+using json = nebula::Json;
 
 // Rough character count across all message fields (content, args, results).
 // Used as a proxy for token count (~4 chars/token for English text).

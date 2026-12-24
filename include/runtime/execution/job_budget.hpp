@@ -1,5 +1,5 @@
 #pragma once
-#include "json.hpp"
+#include "util/json.hpp"
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -80,7 +80,7 @@ public:
         if (--stops_.at(stop) == 0)
             stops_.erase(stop);
     }
-    void record(const nlohmann::json& details) {
+    void record(const nebula::Json& details) {
         std::lock_guard<std::mutex> lock(mutex_);
         const auto& tokens = details.at("tokens");
         if (tokens.value("measured", false)) {
@@ -99,7 +99,7 @@ public:
             cost_ += price.at("amount").get<double>();
         }
     }
-    nlohmann::json summary() const {
+    nebula::Json summary() const {
         std::lock_guard<std::mutex> lock(mutex_);
         return {{"requests", requests_},
                 {"measured_requests", measured_},

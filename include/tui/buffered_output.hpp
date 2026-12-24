@@ -1,5 +1,5 @@
 #pragma once
-#include "json.hpp"
+#include "util/json.hpp"
 #include <string>
 #include <vector>
 
@@ -10,8 +10,8 @@ struct BufferedRunOutput {
 
     struct ToolLine {
         std::string name;
-        nlohmann::json args = nlohmann::json::object();
-        nlohmann::json result = nlohmann::json::object();
+        nebula::Json args = nebula::Json::object();
+        nebula::Json result = nebula::Json::object();
         bool has_result = false;
     };
     std::vector<ToolLine> tools;

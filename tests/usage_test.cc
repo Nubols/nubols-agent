@@ -13,7 +13,7 @@
 #include <fstream>
 #include <iostream>
 #include <thread>
-using json = nlohmann::json;
+using json = nebula::Json;
 int main() {
     {
         // Anthropic-style usage reports cached input beside input_tokens.
@@ -173,7 +173,7 @@ int main() {
     json compact;
     {
         std::ifstream file(path);
-        file >> compact;
+        compact = json::parse(file);
     }
     assert(!compact.contains("usage_log"));
     assert(compact["llm_request_log"].size() == 5);

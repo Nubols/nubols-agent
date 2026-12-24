@@ -104,7 +104,7 @@ static std::string edit_lock_target(const fs::path& path) {
     return (nebula::runtime::nebula_root() / "locks" / "edits" / name.str()).string();
 }
 
-static nlohmann::json handle_edit_file_impl(const nlohmann::json& args, const ToolContext& context) {
+static nebula::Json handle_edit_file_impl(const nebula::Json& args, const ToolContext& context) {
     const std::string raw_path = args.value("path", "");
     if (raw_path.empty())
         return {{"error", "path is required"}};
@@ -264,11 +264,11 @@ static nlohmann::json handle_edit_file_impl(const nlohmann::json& args, const To
     return result;
 }
 
-nlohmann::json handle_edit_file(const nlohmann::json& args) {
+nebula::Json handle_edit_file(const nebula::Json& args) {
     return handle_edit_file(args, ToolContext{});
 }
 
-nlohmann::json handle_edit_file(const nlohmann::json& args, const ToolContext& context) {
+nebula::Json handle_edit_file(const nebula::Json& args, const ToolContext& context) {
     try {
         return handle_edit_file_impl(args, context);
     } catch (const nebula::runtime::DocumentError& error) {

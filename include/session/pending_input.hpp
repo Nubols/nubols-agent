@@ -1,12 +1,12 @@
 #pragma once
 
-#include "json.hpp"
+#include "util/json.hpp"
 #include <functional>
 #include <optional>
 #include <string>
 
 struct PendingInputSnapshot {
-    nlohmann::json entries;
+    nebula::Json entries;
     std::string revision;
 };
 

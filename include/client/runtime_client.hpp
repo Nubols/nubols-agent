@@ -1,6 +1,6 @@
 #pragma once
 
-#include "json.hpp"
+#include "util/json.hpp"
 
 #include <functional>
 #include <initializer_list>
@@ -25,12 +25,12 @@ struct Endpoint {
 
 // The runtime refused a request, or did not answer (status 0).
 struct RuntimeError : std::runtime_error {
-    RuntimeError(int status, const std::string& message, nlohmann::json body = {})
+    RuntimeError(int status, const std::string& message, nebula::Json body = {})
         : std::runtime_error(message)
         , status(status)
         , body(std::move(body)) {}
     int status;
-    nlohmann::json body;
+    nebula::Json body;
 };
 
 using Query = std::vector<std::pair<std::string, std::string>>;
@@ -47,18 +47,18 @@ public:
 
     // The response's JSON body (null when it has none). Throws RuntimeError
     // unless the runtime answered with a 2xx status. Safe from any thread.
-    nlohmann::json get(const std::string& path, const Query& query = {}, const std::function<bool()>& stopped = {}) const;
-    nlohmann::json post(const std::string& path, const nlohmann::json& body = nlohmann::json::object()) const;
-    nlohmann::json put(const std::string& path, const nlohmann::json& body) const;
-    nlohmann::json patch(const std::string& path, const nlohmann::json& body) const;
-    nlohmann::json remove(const std::string& path, const Query& query = {}) const;
+    nebula::Json get(const std::string& path, const Query& query = {}, const std::function<bool()>& stopped = {}) const;
+    nebula::Json post(const std::string& path, const nebula::Json& body = nebula::Json::object()) const;
+    nebula::Json put(const std::string& path, const nebula::Json& body) const;
+    nebula::Json patch(const std::string& path, const nebula::Json& body) const;
+    nebula::Json remove(const std::string& path, const Query& query = {}) const;
     // Like the others, for a request that may wait for a chat's turn to end.
     // When stopped() turns true it disconnects and throws RuntimeError with
     // status 0; the runtime then gives up waiting too.
-    nlohmann::json request(const std::string& method, const std::string& path, const nlohmann::json& body,
-                           const std::function<bool()>& stopped) const;
+    nebula::Json request(const std::string& method, const std::string& path, const nebula::Json& body,
+                         const std::function<bool()>& stopped) const;
     // A file's bytes instead of JSON.
-    nlohmann::json upload(const std::string& path, const std::string& bytes, const std::string& content_type) const;
+    nebula::Json upload(const std::string& path, const std::string& bytes, const std::string& content_type) const;
 
     // One server-sent event stream. The connection opens in run() and closes
     // when the runtime sends [DONE], on_event returns false, or stop() is
@@ -67,7 +67,7 @@ public:
     public:
         ~Stream();
         enum class End { Done, Stopped, Lost };
-        using OnEvent = std::function<bool(const nlohmann::json& event)>;
+        using OnEvent = std::function<bool(const nebula::Json& event)>;
         // Throws RuntimeError when the runtime refuses the request.
         End run(const OnEvent& on_event);
         void stop();
@@ -80,7 +80,7 @@ public:
     };
     std::shared_ptr<Stream> stream(const std::string& path, const Query& query = {}) const;
     // A POST whose answer is a stream, such as sending a message.
-    std::shared_ptr<Stream> stream_post(const std::string& path, const nlohmann::json& body) const;
+    std::shared_ptr<Stream> stream_post(const std::string& path, const nebula::Json& body) const;
 
 private:
     struct Impl;

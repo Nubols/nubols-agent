@@ -1,5 +1,5 @@
 #pragma once
-#include "json.hpp"
+#include "util/json.hpp"
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -10,7 +10,7 @@
 #include <unordered_map>
 #include <variant>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 // Streaming deltas need a kind and text, not two allocated JSON map entries.
 // Other events retain their full structured JSON, including tool identities.

@@ -25,6 +25,11 @@ PROVIDER_CONTRACT_TEST_OBJ = $(OBJ_DIR)/tests/provider_contract_test.o
 DEBUG_LOG_TEST_OBJ = $(OBJ_DIR)/tests/debug_log_test.o
 
 
+# JSON is part of nearly every test, so all linked ones get it.
+JSON_OBJS = $(OBJ_DIR)/util/json.o $(OBJ_DIR)/yyjson.o
+LINKED_TESTS = json_test background_view_test capabilities_test chat_search_test codex_auth_test codex_stream_parser_test command_executor_test command_output_test command_owner_test command_tty_test commands_service_test configuration_documents_test configuration_service_test context_compaction_test debug_log_test environment_test hook_lifecycle_test http_admission_test http_security_test image_input_test job_budget_test json_io_test live_screen_test mcp_auth_test message_view_test model_catalog_test opencode_auth_test persistence_lock_test plan_limits_test platform_test run_service_test run_status_bus_test runtime_client_test runtime_info_test runtime_paths_test security_mode_test selector_viewport_test session_fork_edit_test session_manager_test sse_encoder_test stream_pacer_test stream_source_test task_supervisor_test terminals_test transcript_test turn_renderer_test usage_test web_fetch_test web_search_test
+$(LINKED_TESTS): $(JSON_OBJS)
+
 TEST_OBJS = $(patsubst tests/%.cc,$(OBJ_DIR)/tests/%.o,$(wildcard tests/*.cc))
 
 test: conversation_parity_test tui_title_test continue_test stream_source_test run_status_bus_test session_manager_test tool_policy_test mcp_manager_test agent_loop_test task_supervisor_test http_security_test runtime_info_test runtime_paths_test selector_viewport_test web_fetch_test web_search_test file_tools_test codex_stream_parser_test codex_auth_test opencode_auth_test model_catalog_test provider_contract_test debug_log_test transcript_test change_ledger_test security_mode_test message_view_test restart_recovery_test inherited_model_route_test
@@ -247,6 +252,11 @@ http_admission_test: $(OBJ_DIR)/tests/http_admission_test.o $(OBJ_DIR)/httplib.o
 	./$(OBJ_DIR)/http_admission_test
 
 .PHONY: json_io_test
+test: json_test
+json_test: $(OBJ_DIR)/tests/json_test.o
+	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/json_test $^
+	./$(OBJ_DIR)/json_test
+
 test: json_io_test
 json_io_test: $(OBJ_DIR)/tests/json_io_test.o $(OBJ_DIR)/util/json_io.o $(PLATFORM_OBJS)
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/json_io_test $^

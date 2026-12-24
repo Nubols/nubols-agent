@@ -8,7 +8,7 @@
 #include <random>
 #include <sstream>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 void print_banner(const json& custom) {
     if (custom.is_string()) {

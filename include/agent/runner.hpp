@@ -1,15 +1,15 @@
 #pragma once
 
 #include "agent/callbacks.hpp"
-#include "json.hpp"
 #include "remote/event_source.hpp"
+#include "util/json.hpp"
 
 #include <atomic>
 #include <functional>
 #include <memory>
 #include <string>
 
-using json = nlohmann::json;
+using json = nebula::Json;
 
 using ProviderSourceFactory = std::function<std::unique_ptr<EventSource>(const std::string& provider, const std::string& url,
                                                                          const json& request, std::atomic<bool>* stop_flag)>;

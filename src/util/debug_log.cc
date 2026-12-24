@@ -12,7 +12,7 @@
 #include "platform/process.hpp"
 
 namespace fs = std::filesystem;
-using json = nlohmann::json;
+using json = nebula::Json;
 
 namespace nebula::debug {
 namespace {

@@ -34,7 +34,7 @@ const nebula::client::RuntimeClient& runtime();
 
 // A request that waits for the chat's turn to end. When stopped() turns
 // true, as Ctrl+C does, it gives up and returns nothing. A refusal returns {"error": text} instead of throwing.
-std::optional<nlohmann::json> wait_for_chat(const std::string& method, const std::string& path, const nlohmann::json& body,
-                                            const std::function<bool()>& stopped);
+std::optional<nebula::Json> wait_for_chat(const std::string& method, const std::string& path, const nebula::Json& body,
+                                          const std::function<bool()>& stopped);
 
 } // namespace tui

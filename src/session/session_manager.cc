@@ -63,7 +63,7 @@ std::vector<std::string> enabled_mcp_servers(const Session& session) {
     return names;
 }
 
-bool default_profile_offers(const std::string& tool, const nlohmann::json& config) {
+bool default_profile_offers(const std::string& tool, const nebula::Json& config) {
     if (tool == "update_subagent" || ToolRegistry::instance().requires_explicit_enable(tool))
         return false;
     // Subagents multiply token use, and send_message wakes other sessions, so
