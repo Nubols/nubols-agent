@@ -63,6 +63,8 @@ void record_plan_windows(const std::string& provider, const std::vector<PlanWind
             value["usedPercent"] = std::fmin(100.0, std::fmax(0.0, *window.used_percent));
         if (window.window_minutes > 0)
             value["windowMinutes"] = window.window_minutes;
+        if (!window.group.empty())
+            value["group"] = window.group;
         entries[window.id] = std::move(value);
     }
     for (auto it = entries.begin(); it != entries.end();)

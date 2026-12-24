@@ -5,6 +5,7 @@
 #include "config/ext_commands.hpp"
 #include "remote/claude_cli_source.hpp"
 #include "remote/model_catalog.hpp"
+#include "remote/plan_limit_sources.hpp"
 #include "runtime/configuration/capabilities.hpp"
 #include "runtime/configuration/configuration.hpp"
 #include "runtime/configuration/tool_catalog.hpp"
@@ -423,6 +424,7 @@ static std::optional<CommandOutcome> dispatch(const std::string& chat, const std
             text("Usage: /usage [1d..3650d] [costs]\n");
             return result;
         }
+        refresh_plan_limits(std::chrono::seconds(4));
         result.data = usage_snapshot(days);
         result.data["costs"] = costs;
         result.data["claudeUsageWindows"] = claude_cli_usage_windows();

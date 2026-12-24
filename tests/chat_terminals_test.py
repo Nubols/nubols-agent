@@ -3,7 +3,7 @@
 GET /chat/:name/terminals and streamed as {"type":"terminals"} on the chat's
 event stream when one starts and when it exits; the user can stop one with
 POST /chat/:name/terminals/:terminal/stop, and no notice turn follows."""
-import http.server, json, os, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+import base64, http.server, json, os, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 from pathlib import Path
 from nubols_home import write_config
 
@@ -109,6 +109,26 @@ with tempfile.TemporaryDirectory(prefix='nubols-terminals-') as directory:
         assert stopped['running'] is False and 'exit_code' in stopped, stopped
         time.sleep(1)
         assert len(asked) == turns, ('a stop by the user starts no notice turn', asked[turns:])
+        # The user's own shell: their pager, and it ends with the last reader.
+        with request('/chats/transient', {}) as response:
+            shell_chat = json.load(response)['chat']
+        with request(f'/chat/{shell_chat}/terminals', {'name': 'shell-1', 'user_shell': True, 'rows': 24, 'columns': 80}) as response:
+            assert json.load(response)['terminal'] == 'shell-1'
+
+        def shells():
+            with request(f'/chat/{shell_chat}/terminals') as response:
+                return json.load(response)['items']
+        typed = base64.b64encode(b'echo "pager=[$PAGER]"\n').decode()
+        with request(f'/chat/{shell_chat}/terminals/shell-1/stream') as stream:
+            request(f'/chat/{shell_chat}/terminals/shell-1/input', {'data': typed}).close()
+            seen = b''
+            while b'pager=[]' not in seen:
+                line = stream.readline()
+                if line.startswith(b'data: {'):
+                    seen += base64.b64decode(json.loads(line[6:]).get('data', ''))
+            assert shells()[0]['running'] is True
+        wait(lambda: not any(item['running'] for item in shells()), 'the shell ends with its window')
+
         log = (state / 'logs' / 'server.log').read_text()
         assert '"http.received"' in log and '"tool.started"' in log and '"terminal.finished"' in log, log[-2000:]
         assert 'terminals-test' not in log, 'the API token never reaches the server log'

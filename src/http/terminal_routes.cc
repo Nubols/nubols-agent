@@ -142,14 +142,15 @@ void setup_terminal_routes(httplib::Server& svr, const std::shared_ptr<StreamSlo
         const auto body = json::parse(req.body, nullptr, false);
         TerminalSpec spec;
         if (!body.is_object() || !optional_string(body, "name") || !optional_string(body, "command") ||
-            !read_terminal_size(body, spec.rows, spec.columns))
-            return fail(res, 400, "expected name, command, rows and columns");
+            (body.contains("user_shell") && !body["user_shell"].is_boolean()) || !read_terminal_size(body, spec.rows, spec.columns))
+            return fail(res, 400, "expected name, command, rows, columns and user_shell");
         if (!chat_open(chat))
             return fail(res, 404, "chat not found");
         spec.chat = chat;
         spec.name = body.value("name", "");
         spec.command = body.value("command", "");
         spec.notify = false;
+        spec.user_shell = body.value("user_shell", false);
         if (const auto existing = terminals::find(chat, spec.name)) {
             if (existing->running())
                 return fail(res, 409, "'" + spec.name + "' is already running");

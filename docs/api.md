@@ -573,6 +573,8 @@ unless the body has `"notify": true`. With
 - `POST /chat/:name/terminals` with optional `name`, `command`, `rows` and
   `columns` opens a terminal in the chat's folder and security mode. Returns 201
   with its `terminal` name. A name in use by a running terminal returns 409.
+  `"user_shell": true` without a command opens the user's own shell, with their
+  pager; it ends when the last client reading its stream disconnects.
 - `POST /chat/:name/shell` with `command` and optional `rows`, `columns` and
   `term` runs one command, like `!command` in the TUI. When it ends, the command
   and the start of its output join the chat's history; no turn starts. Returns
@@ -894,7 +896,13 @@ API spend. The dashboard's totals, sessions, models and days have it as
 `planCostMicrousd`: what the plan's requests would cost at API list prices,
 beside `estimatedCostMicrousd` for requests billed by the token.
 These totals cover requests made through this Nubols runtime.
-Consult the provider's usage page for plan-wide usage and remaining limits.
+`planWindows` are the plans' own limits, which cover all use of the account:
+each has `provider`, `id`, `resetsAt` (Unix seconds) and, when known,
+`usedPercent` and `windowMinutes`. A `group` names the models a window covers
+when a plan has several sets of limits. Providers report them while they answer;
+`GET /usage/limits?refresh=1` also asks ChatGPT, OpenCode Go and Antigravity
+now, at most once a minute each, and returns every known window in `windows`.
+It can take several seconds; without `refresh` it answers at once.
 
 ## Cost sources
 
