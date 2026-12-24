@@ -56,6 +56,9 @@ with tempfile.TemporaryDirectory(prefix="nubols-shared-") as temp:
     others = [attach() for _ in range(3)]
     check(all(details["port"] == endpoint["port"] and details["token"] == endpoint["token"] for _, details in others),
           "every frontend gets the same runtime")
+    if sys.platform == "linux":
+        # Windows reserves blocks of ports from 49152 up, which WSL cannot relay.
+        check(20000 <= endpoint["port"] <= 32767, "the port is one Windows can reach: %s" % endpoint["port"])
     pid = runtime_pid()
     check(stat.S_IMODE((state / "runtime.json").stat().st_mode) == 0o600, "runtime.json is owner-only")
     check(subprocess.run([binary, "--internal-shared-runtime", "--nubols-dir", str(state)], env=env, cwd=temp,

@@ -1,4 +1,5 @@
 #include "auth/codex_auth.hpp"
+#include "http/loopback_port.hpp"
 #include "platform/tls.hpp"
 #include "remote/model_catalog.hpp"
 #include "runtime/configuration/credential_store.hpp"
@@ -349,7 +350,7 @@ CodexAuthResult run_chatgpt_login(const std::function<void(const std::string&)>&
             res.set_content("Return to Nubols to see the sign-in result.", "text/plain");
             stop.changed.notify_one();
         });
-        const auto port = server.bind_to_any_port("127.0.0.1");
+        const auto port = nebula::http::bind_loopback_port(server);
         if (port <= 0)
             return {false, "Could not start the ChatGPT callback listener."};
         const auto redirect = "http://127.0.0.1:" + std::to_string(port) + "/auth/callback";
