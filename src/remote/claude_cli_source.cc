@@ -1040,6 +1040,22 @@ std::string claude_cli_executable() {
     return executable_path();
 }
 
+void claude_cli_close_idle() {
+    // Closing waits for the process to exit, so it happens after the lock.
+    std::vector<std::shared_ptr<ClaudeSession>> idle;
+    const auto now = std::chrono::steady_clock::now();
+    const std::lock_guard lock(sessions_mutex);
+    for (auto it = sessions.begin(); it != sessions.end();) {
+        // A running turn holds its own reference.
+        if (it->second.use_count() == 1 && !it->second->in_turn && now - it->second->used > kIdleSession) {
+            idle.push_back(std::move(it->second));
+            it = sessions.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
 void claude_cli_forget_status() {
     const std::lock_guard lock(recent_mutex);
     recent_expires = {};

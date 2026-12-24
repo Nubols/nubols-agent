@@ -4,6 +4,8 @@
 #include "agent/subagent.hpp"
 #include "config/config.hpp"
 #include "nebulad/work_queue.hpp"
+#include "remote/antigravity_source.hpp"
+#include "remote/claude_cli_source.hpp"
 #include "runtime/configuration/capabilities.hpp"
 #include "runtime/configuration/configuration.hpp"
 #include "runtime/execution/background_events.hpp"
@@ -380,6 +382,8 @@ void hook_worker_run() {
     while (!g_stop) {
         if (std::chrono::steady_clock::now() >= next_reconcile) {
             nebula::runtime::reconcile_hook_sources();
+            antigravity_close_idle();
+            claude_cli_close_idle();
             next_reconcile = std::chrono::steady_clock::now() + std::chrono::seconds(1);
         }
         std::unique_lock<std::mutex> lock(g_queue_mtx);

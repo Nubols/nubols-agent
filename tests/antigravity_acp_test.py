@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -32,6 +33,8 @@ def send(obj):
     sys.stdout.flush()
 
 auth_file = os.environ["FAKE_AGY_AUTH_FILE"]
+with open(os.environ["FAKE_AGY_LAUNCHES"], "a") as started:
+    started.write("x")
 current_model = "gemini-3-pro"
 current_cwd = ""
 flags = [a for a in sys.argv[1:] if a in ("--sandbox", "--dangerously-skip-permissions")]
@@ -183,6 +186,28 @@ while True:
 """
 
 
+def live_helpers(root):
+    parents = {}
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            stat_line = Path(f"/proc/{entry}/stat").read_text()
+            command = Path(f"/proc/{entry}/cmdline").read_bytes()
+        except OSError:
+            continue
+        fields = stat_line.rsplit(")", 1)[1].split()
+        parents[int(entry)] = (int(fields[1]), fields[0], command)
+    def under(pid):
+        while pid in parents:
+            pid = parents[pid][0]
+            if pid == root:
+                return True
+        return False
+    return sum(1 for pid, (_, state, command) in parents.items()
+               if state != "Z" and b"--stdio" in command and b"python" in command and under(pid))
+
+
 def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -229,6 +254,8 @@ with tempfile.TemporaryDirectory(prefix="nubols-agy-") as tmp:
         "servers": [{"name": "demo-mcp", "command": ["echo", "mcp"]}],
     }))
     env = dict(os.environ)
+    launch_log = Path(tmp) / "launches"
+    launches = lambda: len(launch_log.read_text()) if launch_log.exists() else 0
     release_file = Path(tmp) / "release-slow"
     env.update({
         "NUBOLS_DIR": str(state),
@@ -237,6 +264,8 @@ with tempfile.TemporaryDirectory(prefix="nubols-agy-") as tmp:
         "NUBOLS_ANTIGRAVITY_CLI": str(fake_agy),
         "FAKE_AGY_AUTH_FILE": str(auth_file),
         "FAKE_AGY_RELEASE_FILE": str(release_file),
+        "FAKE_AGY_LAUNCHES": str(launch_log),
+        "NUBOLS_MODELS_PREFETCH": "0",
     })
     server = subprocess.Popen(
         [binary, "--serve"],
@@ -287,6 +316,35 @@ with tempfile.TemporaryDirectory(prefix="nubols-agy-") as tmp:
         assert "antigravity/orchestrator-neon" in by_slug, by_slug
         assert "antigravity/gemini-4-neon-high" not in by_slug, by_slug
 
+        # 3b. Requests that arrive during a check share it, and a check alone leaves no process
+        def settle(count):
+            deadline = time.time() + 10
+            while live_helpers(server.pid) != count and time.time() < deadline:
+                time.sleep(0.05)
+            assert live_helpers(server.pid) == count, (count, live_helpers(server.pid))
+
+        settle(0)
+        before = launches()
+        threads = [threading.Thread(target=request, args=(port, token, "GET", path))
+                   for path in ("/auth/antigravity?refresh=1", "/auth/antigravity", "/models", "/models")]
+        threads[0].start()
+        while launches() == before:
+            time.sleep(0.005)
+        for thread in threads[1:]:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=15)
+        assert launches() == before + 1, (before, launches())
+        settle(0)
+
+        # 3c. Choosing an Antigravity model for a chat prepares its process; opening the chat again adds none
+        status, body = request(port, token, "PUT", "/chat/agy-ready/model", {"model": "antigravity/gemini-4-neon"})
+        assert status == 200, (status, body)
+        settle(1)
+        request(port, token, "GET", "/chat/agy-ready/session?view=settings")
+        time.sleep(0.3)
+        settle(1)
+
         # 4. Streaming turn resolves (base model, effort) to the exact ACP modelId
         status, body = request(port, token, "PUT", "/frontend/models/default", {
             "provider": "antigravity",
@@ -324,7 +382,6 @@ with tempfile.TemporaryDirectory(prefix="nubols-agy-") as tmp:
         assert "hello-acp" in body, f"expected history rehydration after cwd change: {body}"
 
         # 6. Default mode bridges session/request_permission through POST /chat/:name/input
-        import threading
         perm_result = {}
         def run_perm_turn():
             perm_result["res"] = request(port, token, "POST", "/chat/agy-chat", {"message": "ask-perm"})
@@ -491,6 +548,35 @@ with tempfile.TemporaryDirectory(prefix="nubols-agy-") as tmp:
         assert st == 200 and "steered-mid-turn" in body, (st, body)
 
         print("PASS: Antigravity ACP auth, model discovery, cwd, security modes, hooks, persistence, stop, queue, steer, and permission bridging")
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+
+    # An unused process closes by itself
+    env.update({"NUBOLS_ANTIGRAVITY_IDLE_SECONDS": "1"})
+    server = subprocess.Popen([binary, "--serve"], cwd=str(work), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            try:
+                if request(port, token, "GET", "/health/ready")[0] == 200:
+                    break
+            except OSError:
+                pass
+            time.sleep(0.05)
+        status, body = request(port, token, "POST", "/chat/agy-idle", {"message": "hello"})
+        assert status == 200 and "AGY_REPLY" in body, (status, body)
+        assert live_helpers(server.pid) >= 1, "expected the chat's process to stay for its next message"
+        deadline = time.time() + 10
+        while live_helpers(server.pid) and time.time() < deadline:
+            time.sleep(0.1)
+        assert live_helpers(server.pid) == 0, live_helpers(server.pid)
+        status, body = request(port, token, "POST", "/chat/agy-idle", {"message": "again"})
+        assert status == 200 and "AGY_REPLY" in body and "again" in body, (status, body)
+        print("PASS: unused Antigravity processes close, and the chat goes on after")
     finally:
         server.terminate()
         try:

@@ -627,7 +627,11 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         set_cors(res);
         std::string chat_name = req.matches[1];
         const bool with_request_log = req.get_param_value("view") != "settings";
-        res.set_content(session_state_json(chat_name, with_request_log).dump(), "application/json");
+        const auto state = session_state_json(chat_name, with_request_log);
+        // The app opened this chat: have its process ready for the first message.
+        if (!with_request_log && state.value("model", "").rfind("antigravity/", 0) == 0)
+            antigravity_prewarm(chat_name);
+        res.set_content(state.dump(), "application/json");
     });
 
     // Change the directory used by relative Bash and file-tool paths without
@@ -891,6 +895,8 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         const std::string chat_name = req.matches[1];
         const RuntimeModelInfo selected = model == "default" ? RuntimeModelInfo{} : resolve_runtime_model(model);
         nebula::runtime::configure_model_selection(chat_name, selected.provider, selected.url, selected.slug);
+        if (selected.provider == "antigravity")
+            antigravity_prewarm(chat_name);
         res.set_content(session_state_json(chat_name).dump(), "application/json");
     });
 
