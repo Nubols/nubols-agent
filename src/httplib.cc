@@ -8301,7 +8301,12 @@ Server::process_request(Stream &strm, const std::string &remote_addr,
 
   // Drain any unconsumed request body to prevent request smuggling on
   // keep-alive connections.
-  if (!req.body_consumed_ && detail::expect_content(req)) {
+  // Nubols: a request with neither Content-Length nor Transfer-Encoding has no
+  // body (RFC 9112 6.3). Browsers send DELETE that way; reading one anyway
+  // swallowed the connection's next request until the 5 second timeout.
+  if (!req.body_consumed_ &&
+      (req.has_header("Content-Length") ||
+       detail::is_chunked_transfer_encoding(req.headers))) {
     int drain_status = 200; // required by read_content signature
     if (!detail::read_content(
             strm, req, payload_max_length_, drain_status, nullptr,
