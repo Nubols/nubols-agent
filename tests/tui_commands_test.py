@@ -12,11 +12,10 @@ import stat
 import struct
 import subprocess
 import sys
-import tempfile
 import termios
 import threading
 import time
-from nubols_home import write_config
+from nubols_home import temporary_home, write_config
 
 ORDER = 'auth chats new context usage compact models effort security config cwd terminal skills mcps commands rules agent subagent report rename delete safe unsafe connect exit'.split()
 ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
@@ -37,7 +36,7 @@ class ModelCatalog(http.server.BaseHTTPRequestHandler):
         pass
 
 
-with tempfile.TemporaryDirectory(prefix='nubols-command-ui-') as directory:
+with temporary_home('nubols-command-ui-') as directory:
     root = Path(directory); state = root / 'state'
     (state / 'chats').mkdir(parents=True)
     (state / 'chats' / 'profile.json').write_text('[]')

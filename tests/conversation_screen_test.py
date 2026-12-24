@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Persistent alternate screen behavior and matched-workload RSS sampling."""
-import codecs, fcntl, http.server, json, os, pty, re, select, struct, subprocess, sys, tempfile, termios, threading, time
+import codecs, fcntl, http.server, json, os, pty, re, select, struct, subprocess, sys, termios, threading, time
 from pathlib import Path
 from rapid_resize_test import Screen
-from nubols_home import write_config
+from nubols_home import temporary_home, write_config
 class Provider(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_): pass
     def do_POST(self):
@@ -15,7 +15,7 @@ binary=str(Path(sys.argv[1]).resolve())
 profile='--profile' in sys.argv
 samples=[]
 for enabled in ([False,True]*3 if profile else [True]):
-    with tempfile.TemporaryDirectory(prefix='nubols-conversation-') as directory:
+    with temporary_home('nubols-conversation-') as directory:
         root=Path(directory); state=root/'state'; (state/'chats').mkdir(parents=True)
         server=http.server.ThreadingHTTPServer(('127.0.0.1',0),Provider)
         threading.Thread(target=server.serve_forever,daemon=True).start()

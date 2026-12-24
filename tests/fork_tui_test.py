@@ -9,12 +9,11 @@ import select
 import struct
 import subprocess
 import sys
-import tempfile
 import termios
 import time
-from nubols_home import write_config
+from nubols_home import temporary_home, write_config
 
-with tempfile.TemporaryDirectory(prefix='nubols-fork-tui-') as directory:
+with temporary_home('nubols-fork-tui-') as directory:
     root = Path(directory)
     state = root/'state'
     chats = state/'chats'

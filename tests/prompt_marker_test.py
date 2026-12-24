@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """The composer's '> ' is light green in sandbox mode, light red in full mode
 and unchanged in default mode."""
-import fcntl, json, os, pty, select, struct, subprocess, sys, tempfile, termios, time
+import fcntl, json, os, pty, select, struct, subprocess, sys, termios, time
 from pathlib import Path
-from nubols_home import write_config
+from nubols_home import temporary_home, write_config
 
 binary = str(Path(sys.argv[1]).resolve())
 
 
 def prompt_bytes(mode):
-    with tempfile.TemporaryDirectory(prefix='nubols-prompt-') as directory:
+    with temporary_home('nubols-prompt-') as directory:
         state = Path(directory) / 'state'
         state.mkdir()
         write_config(state / 'config.json', json.dumps({'model': 'mock-model', 'provider': 'mock',
