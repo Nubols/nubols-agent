@@ -190,6 +190,12 @@ json request_usage_identity(const std::string& provider, const std::string& mode
                                           : "unknown"},
             {"pricing_snapshot", std::move(pricing)}};
 }
+// Whether a plan covered the request. Antigravity only runs on an account's plan,
+// though its first requests were recorded without saying so.
+bool plan_request(const json& record) {
+    return record.value("billing_kind", "") == "subscription" || record.value("provider", "") == "antigravity" ||
+           record.value("price_estimate", json::object()).value("status", "") == "subscription";
+}
 // What a plan request would have cost at the API list price of its model. Plans
 // are not billed per token. Each model's price is looked up once.
 class PlanPrices {
@@ -274,7 +280,7 @@ static json usage_snapshot_for_records(int days, long long now, const json& reco
             add("missing_usage_requests");
         const auto estimate = record.value("price_estimate", json::object());
         const auto status = estimate.value("status", "unknown_pricing");
-        if (status == "subscription" || record.value("billing_kind", "") == "subscription") {
+        if (plan_request(record)) {
             add("subscription_requests");
             auto provider = record.value("provider", "");
             if (provider.empty())
@@ -411,7 +417,7 @@ json usage_dashboard_snapshot(int days, long long now) {
             model_timeline[daily_key].update({{"date", day}, {"provider", provider}, {"model", model}});
         }
         const auto price = event.value("price_estimate", json::object()).value("status", "unknown_pricing");
-        const bool subscription = price == "subscription" || event.value("billing_kind", "") == "subscription";
+        const bool subscription = plan_request(event);
         const bool measured = event["tokens"].value("measured", false);
         long long plan_cost = 0;
         if (subscription && measured)

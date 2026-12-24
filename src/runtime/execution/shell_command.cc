@@ -5,6 +5,7 @@
 #include "runtime/execution/run_registry.hpp"
 #include "runtime/execution/run_service.hpp"
 #include "runtime/execution/task_supervisor.hpp"
+#include "runtime/usage/plan_limits.hpp"
 #include "session/session.hpp"
 #include "session/session_manager.hpp"
 
@@ -301,6 +302,7 @@ std::shared_ptr<ShellRun> start_antigravity_login(const ShellRequest& request, s
             terminal->wait({}, std::chrono::seconds(3), std::nullopt, nullptr);
         }
         antigravity_forget_status();
+        nebula::runtime::forget_plan_windows("antigravity"); // possibly another account's
         finished->set_value({{"exit_code", terminal->exit_code().value_or(-1)}, {"status", antigravity_status().value("status", "")}});
     });
     if (!accepted) {

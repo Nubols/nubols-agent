@@ -1426,7 +1426,6 @@ std::string antigravity_executable() {
 }
 
 void antigravity_forget_status() {
-    nebula::runtime::forget_plan_windows("antigravity"); // possibly another account's
     {
         const std::lock_guard lock(status_mutex);
         cached_status = {};
@@ -1462,6 +1461,8 @@ nlohmann::json antigravity_status() {
             return cached_status.status;
     }
     auto fresh = probe_status();
+    if (fresh.status.value("status", "") == "signed_out")
+        nebula::runtime::forget_plan_windows("antigravity");
     const std::lock_guard lock(status_mutex);
     cached_status = std::move(fresh);
     return cached_status.status;

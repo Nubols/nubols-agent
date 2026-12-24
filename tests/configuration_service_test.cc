@@ -4,6 +4,7 @@
 #include "runtime/configuration/commands.hpp"
 #include "runtime/configuration/configuration.hpp"
 #include "runtime/configuration/configuration_documents.hpp"
+#include "runtime/configuration/tool_catalog.hpp"
 #include "runtime/execution/run_service.hpp"
 #include "session/session.hpp"
 #include "session/session_manager.hpp"
@@ -77,6 +78,12 @@ int main(int argc, char**) {
             require(!has(session, tool), "opt-in tool hidden from default agent in every security mode");
             require(tool_permission_for_call(session, tool) == ToolPermissionDecision::Deny, "hidden tools cannot execute");
         }
+    }
+    // What is reported as Default's ordinary tools is what its chats get.
+    for (const auto& tool : nebula::runtime::available_tools_json()) {
+        const auto name = tool.value("name", "");
+        if (name != "load_skill" && name != "load_mcp") // these also need a skill or a server
+            require(default_profile_offers(name, load_config()) == has(ordinary, name.c_str()), "ordinary tools match the session's");
     }
     json history = json::array();
     const json invalid_settings = {{"security_mode", 42}, {"reasoning_effort", false}, {"auto_compact_tokens", "100000"}};

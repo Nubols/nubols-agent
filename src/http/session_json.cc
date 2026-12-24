@@ -6,6 +6,7 @@
 #include "config/mcp.hpp"
 #include "config/skills.hpp"
 #include "session/session_explain.hpp"
+#include "session/session_manager.hpp"
 #include "tools/registry.hpp"
 
 namespace {
@@ -19,12 +20,13 @@ json default_agent_definition_json() {
                 {"hide_thinking", defaults["hide_thinking"]}};
 
     json tools = json::object();
+    const auto config = load_config();
     for (const auto& tool : nebula::runtime::available_tools_json()) {
         std::string name = tool.value("name", "");
-        if (!name.empty() && name.rfind("mcp:", 0) != 0)
+        if (!name.empty() && name.rfind("mcp:", 0) != 0 && default_profile_offers(name, config))
             tools[name] = "allow";
     }
-    out["tools"] = std::move(tools);
+    out["tools"] = tools;
 
     json mcps = json::array();
     for (const auto& [name, entry] : mcp_catalog()) {
@@ -43,6 +45,12 @@ json default_agent_definition_json() {
         out["profile"] = std::move(profile);
         out["prompt"] = configured->prompt;
     }
+    // Without a tool list, commands off the safe list ask, except in full mode.
+    out["ordinary_tools"] = std::move(tools);
+    if (!(out.contains("profile") && out["profile"].contains("tools")) && out["security_mode"] != "full")
+        for (const char* name : {"bash", "terminal"})
+            if (out["tools"].contains(name))
+                out["tools"][name] = "ask";
     if (!out.contains("profile"))
         out["profile"] = json::object();
     out["is_default"] = true;

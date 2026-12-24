@@ -1,5 +1,6 @@
 // Plan windows: per-provider persistence, account changes, expiry, and the
 // Codex x-codex-* response headers.
+#include "remote/antigravity_source.hpp"
 #include "remote/codex_source.hpp"
 #include "remote/plan_limit_sources.hpp"
 #include "runtime/paths.hpp"
@@ -65,13 +66,6 @@ int main() {
     assert(codex_plan_windows({{"x-codex-primary-window-minutes", "abc"}, {"x-codex-primary-reset-at", "1"}}, now).empty());
 
     // What each provider answers when asked for its limits.
-    const auto chatgpt = chatgpt_usage_windows(nlohmann::json::parse(R"({"plan_type":"plus","rate_limit":{"allowed":true,
-        "primary_window":{"used_percent":37,"limit_window_seconds":18000,"reset_after_seconds":60,"reset_at":2000000000},
-        "secondary_window":{"used_percent":8,"limit_window_seconds":604800,"reset_after_seconds":60,"reset_at":2000000100}},
-        "additional_rate_limits":[{"limit_name":"Spark","metered_feature":"spark","rate_limit":{"primary_window":
-        {"used_percent":5,"limit_window_seconds":18000,"reset_at":2000000200},"secondary_window":null}}]})"));
-    assert(chatgpt.size() == 3 && chatgpt[0].id == "five_hour" && *chatgpt[0].used_percent == 37 && chatgpt[1].id == "seven_day");
-    assert(chatgpt[2].id == "Spark:five_hour" && chatgpt[2].group == "Spark" && chatgpt[2].resets_at == 2000000200);
     const auto go = opencode_usage_windows(nlohmann::json::parse(R"({"usage":{"rolling":{"status":"ok","percent":42,
         "resetsAt":"2026-10-24T17:00:00.000Z"},"weekly":{"status":"ok","percent":18,"resetsAt":"2026-10-26T00:00:00Z"},
         "monthly":{"status":"rate-limited","percent":100,"resetsAt":"2028-02-29T00:00:00Z"}}})"));
@@ -83,10 +77,9 @@ int main() {
     const auto agy = antigravity_usage_windows(nlohmann::json::parse(quota), now);
     assert(agy.size() == 2 && agy[0].group == "Gemini Models" && *agy[0].used_percent == 75);
     assert(agy[1].id == "Gemini Models:five_hour" && *agy[1].used_percent == 0 && agy[1].resets_at == now + 18000);
-    for (const char* odd : {"null", "[]", "{}", R"({"usage":[],"rate_limit":3,"command":{"data":{"groups":[1,{"buckets":[2]}]}}})"}) {
+    for (const char* odd : {"null", "[]", "{}", R"({"usage":[],"command":{"data":{"groups":[1,{"buckets":[2]}]}}})"}) {
         const auto value = nlohmann::json::parse(odd);
-        assert(chatgpt_usage_windows(value).empty() && opencode_usage_windows(value).empty() &&
-               antigravity_usage_windows(value, now).empty());
+        assert(opencode_usage_windows(value).empty() && antigravity_usage_windows(value, now).empty());
     }
 
     // Asking runs the CLI once a minute at most and records the answer.
@@ -94,11 +87,16 @@ int main() {
     std::ofstream(cli) << "#!/bin/sh\necho run >> " << root << "/runs\ncat <<'EOF'\n" << quota << "\nEOF\n";
     std::filesystem::permissions(cli, std::filesystem::perms::owner_all);
     setenv("NUBOLS_ANTIGRAVITY_CLI", cli.c_str(), 1);
+    assert(plan_limit_providers() == std::vector<std::string>{"antigravity"});
     refresh_plan_limits(std::chrono::seconds(10));
     refresh_plan_limits(std::chrono::seconds(10));
     const auto recorded = nebula::runtime::plan_windows("antigravity");
     assert(recorded.size() == 2 && recorded[0]["group"] == "Gemini Models");
     assert(std::filesystem::file_size(std::string(root) + "/runs") == 4);
+
+    // Checking the sign-in again keeps the limits it already knows.
+    antigravity_forget_status();
+    assert(nebula::runtime::plan_windows("antigravity").size() == 2);
 
     std::filesystem::remove_all(root);
     std::cout << "plan_limits_test: ok\n";

@@ -1,6 +1,5 @@
 #include "remote/plan_limit_sources.hpp"
 
-#include "auth/codex_auth.hpp"
 #include "auth/opencode_auth.hpp"
 #include "platform/subprocess.hpp"
 #include "platform/tls.hpp"
@@ -95,13 +94,6 @@ json get_json(const char* url, const std::string& token) {
     return result == CURLE_OK && status == 200 ? json::parse(body, nullptr, false) : json();
 }
 
-void refresh_chatgpt() {
-    const auto token = chatgpt_access_token();
-    if (!token.empty())
-        nebula::runtime::record_plan_windows("codex",
-                                             chatgpt_usage_windows(get_json("https://chatgpt.com/backend-api/wham/usage", token)));
-}
-
 void refresh_opencode() {
     nebula::runtime::record_plan_windows("opencode-go",
                                          opencode_usage_windows(get_json("https://opencode.ai/zen/go/v1/usage", opencode_api_key())));
@@ -120,6 +112,15 @@ void refresh_antigravity() {
             "antigravity", antigravity_usage_windows(json::parse(output.stdout_data, nullptr, false), std::time(nullptr)));
 }
 
+std::vector<std::pair<std::string, std::function<void()>>> connected_sources() {
+    std::vector<std::pair<std::string, std::function<void()>>> sources;
+    if (opencode_has_credentials())
+        sources.emplace_back("opencode-go", refresh_opencode);
+    if (!antigravity_executable().empty())
+        sources.emplace_back("antigravity", refresh_antigravity);
+    return sources;
+}
+
 struct Refresh {
     std::mutex mutex;
     std::condition_variable done;
@@ -134,27 +135,6 @@ Refresh& refresh_state() {
 }
 
 } // namespace
-
-std::vector<PlanWindow> chatgpt_usage_windows(const json& response) {
-    std::vector<PlanWindow> windows;
-    const auto add = [&](const json& limit, const std::string& group) {
-        for (const char* key : {"primary_window", "secondary_window"}) {
-            const auto& value = child(limit, key);
-            const auto seconds = number(value, "limit_window_seconds");
-            const auto reset = number(value, "reset_at");
-            if (seconds && *seconds >= 60 && *seconds < 1e9 && reset)
-                windows.push_back(
-                    window(static_cast<int>(*seconds / 60), number(value, "used_percent"), static_cast<long long>(*reset), group));
-        }
-    };
-    add(child(response, "rate_limit"), {});
-    const auto& additional = child(response, "additional_rate_limits");
-    if (additional.is_array())
-        for (const auto& limit : additional)
-            if (const auto name = text(limit, "limit_name"); !name.empty())
-                add(child(limit, "rate_limit"), name);
-    return windows;
-}
 
 std::vector<PlanWindow> opencode_usage_windows(const json& response) {
     std::vector<PlanWindow> windows;
@@ -192,21 +172,22 @@ std::vector<PlanWindow> antigravity_usage_windows(const json& response, long lon
     return windows;
 }
 
-void refresh_plan_limits(std::chrono::milliseconds wait) {
-    std::vector<std::pair<std::string, std::function<void()>>> sources;
-    if (chatgpt_has_credentials())
-        sources.emplace_back("codex", refresh_chatgpt);
-    if (opencode_has_credentials())
-        sources.emplace_back("opencode-go", refresh_opencode);
-    if (!antigravity_executable().empty())
-        sources.emplace_back("antigravity", refresh_antigravity);
+std::vector<std::string> plan_limit_providers() {
+    std::vector<std::string> providers;
+    for (const auto& source : connected_sources())
+        providers.push_back(source.first);
+    return providers;
+}
 
+void refresh_plan_limits(std::chrono::milliseconds wait) {
+    auto sources = connected_sources();
     auto& state = refresh_state();
     std::unique_lock lock(state.mutex);
     const auto now = std::chrono::steady_clock::now();
     for (auto& [provider, refresh] : sources) {
         const auto asked = state.asked.find(provider);
-        if (asked != state.asked.end() && now - asked->second < std::chrono::minutes(1))
+        if (asked != state.asked.end() &&
+            now - asked->second < std::chrono::seconds(nebula::runtime::plan_windows(provider).empty() ? 10 : 60))
             continue;
         state.asked[provider] = now;
         ++state.running;

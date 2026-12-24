@@ -64,6 +64,10 @@ struct Session {
     std::string check_permission(const std::string& tool_name) const;
 };
 
+// Whether a chat on the Default agent gets this native tool when the agent has
+// no tool list of its own.
+bool default_profile_offers(const std::string& tool, const nlohmann::json& config);
+
 // The servers this session may use: its own selection, else its agent's, else
 // the catalog defaults. Sandbox mode leaves out local stdio servers.
 std::vector<std::string> enabled_mcp_servers(const Session& session);
