@@ -1,6 +1,7 @@
 #include "config/config.hpp"
 #include "auth/api_key_store.hpp"
 #include "auth/opencode_auth.hpp"
+#include "remote/added_providers.hpp"
 #include "session/session.hpp"
 #include "util/file_lock.hpp"
 #include "util/json_io.hpp"
@@ -246,6 +247,11 @@ ApiKeyResolution resolve_api_key(const std::string& provider) {
         }
         if (auto key = cfg.value("opencode_go_api_key", ""); !key.empty())
             return from_config(key, "configuration (opencode_go_api_key)");
+    }
+    // A provider added in Settings or /auth add uses only its own key.
+    if (find_added_provider(provider)) {
+        auto stored = stored_api_key(added_provider_key_id(provider));
+        return {stored, stored.empty() ? "" : "saved with /auth"};
     }
     if (provider == "openrouter") {
         if (auto stored = stored_api_key("openrouter"); !stored.empty())

@@ -1141,6 +1141,24 @@ returns `available`, `base_url` and the number of `models` the server lists, plu
 is `available: false` without an error. `GET /models` includes both providers'
 models and marks Ollama configured while it serves models.
 
+### Added providers
+
+Providers the user added: a local or custom server, Azure OpenAI, Vertex AI,
+Amazon Bedrock, or an OpenAI or Anthropic key.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /providers` | Returns `providers` and `types`. Each type lists its form `fields` (`id`, `label`, `kind`, `placeholder`, `required`, and `options` or `when`), so clients need no list of their own. |
+| `POST /providers` | Adds one: `type`, optional `name`, its fields, and `api_key`. Returns 201 with the provider and its `id`. |
+| `PUT /providers/:id` | Changes the fields sent. Without `api_key` the saved key stays; `""` removes it. |
+| `DELETE /providers/:id` | Removes the provider and its key; returns 204. |
+| `POST /providers/test` | Takes the same body without saving it; `id` uses a saved provider's fields and key. Lists the models and sends one short request. Returns `ok` with `model`, `models` and `milliseconds`, or `ok: false` with `error`. |
+
+Keys are never returned; `has_key` says whether one is saved. Changing the address
+of a provider with a saved key needs `api_key` again. An invalid field returns 400
+with a message to show. `GET /models` lists the models as `<id>/<model>` and the
+provider with its `type`.
+
 ### Firecrawl web tools
 
 The OpenCode Go, OpenRouter and Firecrawl `GET` routes also return `source`, which

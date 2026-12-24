@@ -12,6 +12,7 @@
 #include "http/route_groups.hpp"
 #include "http/session_json.hpp"
 #include "http/sse_encoder.hpp"
+#include "remote/added_providers.hpp"
 #include "remote/antigravity_source.hpp"
 #include "remote/claude_cli_source.hpp"
 #include "remote/plan_limit_sources.hpp"
@@ -148,6 +149,7 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     svr.set_payload_max_length(10 * 1024 * 1024);
     nebula::http::setup_workspace_routes(svr);
     nebula::http::setup_auth_routes(svr);
+    nebula::http::setup_provider_routes(svr);
     nebula::http::setup_chat_turn_routes(svr, stream_slots);
 
     nebula::http::setup_terminal_routes(svr, stream_slots);
@@ -835,6 +837,8 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
                                                 : provider.id == "ollama"       ? discovered.count("ollama") > 0
                                                                                 : !config_get_api_key(provider.id).empty()}});
         }
+        for (const auto& provider : added_providers())
+            providers.push_back({{"id", provider.id}, {"display_name", provider.name}, {"type", provider.type}, {"configured", true}});
         if (claude.value("status", "") != "unavailable")
             providers.push_back({{"id", "claude-agent"}, {"display_name", "Claude Code"}, {"configured", claude["authenticated"]}});
         if (antigravity.value("status", "") != "unavailable")

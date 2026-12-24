@@ -1,4 +1,5 @@
 #include "agent/provider_factory.hpp"
+#include "remote/added_providers.hpp"
 #include "remote/model_registry.hpp"
 
 #include "config/config.hpp"
@@ -22,26 +23,16 @@
 #include <mutex>
 #include <string_view>
 
-namespace {
-
-std::string cloud_token(const std::string& provider, const std::atomic<bool>* stop_flag) {
-    auto token = config_get_api_key(provider);
-    if (!token.empty())
-        return token;
+std::string cloud_cli_token(const std::string& type, const std::atomic<bool>* stop_flag) {
     std::vector<std::string> command;
-    if (provider == "google-vertex") {
-        const char* mode = std::getenv("GOOGLE_VERTEX_AUTH_MODE");
-        if (mode && std::string_view(mode) == "adc")
-            command = {"gcloud", "auth", "application-default", "print-access-token", "--quiet"};
-    } else if (provider == "azure") {
-        const char* mode = std::getenv("AZURE_OPENAI_AUTH_MODE");
-        if (mode && std::string_view(mode) == "cli")
-            command = {"az",      "account",     "get-access-token", "--scope", "https://ai.azure.com/.default",
-                       "--query", "accessToken", "--output",         "tsv",     "--only-show-errors"};
-    }
-    if (command.empty())
+    if (type == "google-vertex")
+        command = {"gcloud", "auth", "application-default", "print-access-token", "--quiet"};
+    else if (type == "azure")
+        command = {"az",      "account",     "get-access-token", "--scope", "https://ai.azure.com/.default",
+                   "--query", "accessToken", "--output",         "tsv",     "--only-show-errors"};
+    else
         return {};
-    token = remote::run_provider_process(std::move(command), "", std::chrono::seconds(15), stop_flag);
+    auto token = remote::run_provider_process(std::move(command), "", std::chrono::seconds(15), stop_flag);
     auto end = token.find_last_not_of(" \t\r\n");
     if (end == std::string::npos)
         return {};
@@ -52,6 +43,18 @@ std::string cloud_token(const std::string& provider, const std::atomic<bool>* st
                                                })
                ? token
                : std::string{};
+}
+
+namespace {
+
+std::string cloud_token(const std::string& provider, const std::atomic<bool>* stop_flag) {
+    auto token = config_get_api_key(provider);
+    if (!token.empty())
+        return token;
+    const char* mode = std::getenv(provider == "azure" ? "AZURE_OPENAI_AUTH_MODE" : "GOOGLE_VERTEX_AUTH_MODE");
+    if (mode && std::string_view(mode) == (provider == "azure" ? "cli" : "adc"))
+        return cloud_cli_token(provider, stop_flag);
+    return {};
 }
 
 class UnsupportedProtocolSource final : public EventSource {
@@ -171,7 +174,32 @@ std::unique_ptr<EventSource> make_provider_source(const std::string& provider, c
         if (credential.empty())
             return std::make_unique<UnsupportedProtocolSource>("Configure a credential for the selected cloud provider.");
     }
-    const ProviderProtocol protocol = effective_protocol_for_session(session_name, provider, endpoint);
+    ProviderProtocol protocol;
+    if (const auto added = find_added_provider(provider)) {
+        auto model = config_get_model();
+        if (!session_name.empty())
+            if (const auto session = SessionManager::instance().get(session_name))
+                model = session->effective_model();
+        // Its saved settings decide where the request and its key go, not the
+        // address the chat was created with.
+        const auto route = infer_provider_model_route(provider, model);
+        if (!route)
+            return std::make_unique<UnsupportedProtocolSource>("Choose a model from " + added->name + ".");
+        endpoint = route->url;
+        protocol = route->protocol;
+        if (added->auth == "cli") {
+            credential = cloud_cli_token(added->type, stop_flag);
+            if (credential.empty())
+                return std::make_unique<UnsupportedProtocolSource>(
+                    added->type == "azure"
+                        ? "The Azure CLI gave no token. Run az login, then try again."
+                        : "The Google Cloud CLI gave no token. Run gcloud auth application-default login, then try again.");
+        }
+    } else if (added_provider_removed(provider) && load_config().value("provider", "") != provider) {
+        return std::make_unique<UnsupportedProtocolSource>("The provider \"" + provider + "\" was removed. Choose another model.");
+    } else {
+        protocol = effective_protocol_for_session(session_name, provider, endpoint);
+    }
     if (provider == "codex" || provider == "openai-chatgpt")
         return make_chatgpt_source(request, stop_flag);
     switch (protocol) {

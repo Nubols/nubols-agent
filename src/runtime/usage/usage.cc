@@ -1,6 +1,7 @@
 #include "runtime/usage/usage.hpp"
 #include "config/config.hpp"
 #include "platform/process.hpp"
+#include "remote/added_providers.hpp"
 #include "remote/model_registry.hpp"
 #include "session/chat_registry.hpp"
 #include "session/session.hpp"
@@ -165,6 +166,9 @@ json request_usage_identity(const std::string& provider, const std::string& mode
     const auto config = load_config();
     const auto prices = config.value("model_prices", json::object());
     const std::string key = provider + "/" + bare;
+    // An added provider has the list prices of the service it connects to.
+    const auto added = find_added_provider(provider);
+    const std::string service = added ? added->type : provider;
     json pricing = prices.is_object() ? prices.value(key, json::object()) : json::object();
     if (!pricing.is_object())
         pricing = json::object();
@@ -173,13 +177,13 @@ json request_usage_identity(const std::string& provider, const std::string& mode
     // Built-in providers are never assumed free: a local proxy may front a paid API.
     static const std::set<std::string> built_in = {"anthropic",    "openai", "openai-chatgpt", "codex",          "opencode-go",
                                                    "claude-agent", "azure",  "google-vertex",  "amazon-bedrock", "openrouter"};
-    const bool local = !built_in.count(provider) && local_endpoint(endpoint);
+    const bool local = !built_in.count(service) && local_endpoint(endpoint);
     // A configured model_prices entry wins; otherwise use the models.dev catalog.
-    if ((!prices.is_object() || !prices.contains(key)) && catalog_priced_endpoint(provider, endpoint))
-        pricing = registry_model_prices(provider, bare);
+    if ((!prices.is_object() || !prices.contains(key)) && catalog_priced_endpoint(service, endpoint))
+        pricing = registry_model_prices(service, bare);
     const bool subscription =
         provider == "codex" || provider == "openai-chatgpt" || provider == "opencode-go" || provider == "antigravity";
-    const bool api = !subscription && (!pricing.empty() || provider == "openai" || provider == "anthropic");
+    const bool api = !subscription && (!pricing.empty() || service == "openai" || service == "anthropic");
     const bool free_local = !subscription && local && pricing.empty();
     return {{"model", model},
             {"provider", provider},

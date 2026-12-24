@@ -61,7 +61,7 @@ uses only its stored browser sign-in, and Claude Code owns its own login.
 ## Keychain storage
 
 By default, API keys saved with `/auth` or the Desktop and Web settings forms
-(OpenCode Go, OpenRouter, Firecrawl) are owner-only (0600) files in
+(OpenCode Go, OpenRouter, Firecrawl and the providers you add) are owner-only (0600) files in
 `<nubols-dir>/oauth`. To keep them in an OS keychain, point
 `NUBOLS_CREDENTIAL_HELPER` at a helper program, much like Git credential
 helpers. On Linux with GNOME Keyring or KWallet, use the included libsecret

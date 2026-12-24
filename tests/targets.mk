@@ -42,7 +42,7 @@ debug_log_test: $(DEBUG_LOG_TEST_OBJ) $(OBJ_DIR)/util/debug_log.o $(OBJ_DIR)/cli
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/debug_log_test $^ -lpthread
 	./$(OBJ_DIR)/debug_log_test
 
-codex_auth_test: $(OBJ_DIR)/runtime/execution/background_events.o $(CODEX_AUTH_TEST_OBJ) $(OBJ_DIR)/httplib.o $(OBJ_DIR)/auth/codex_auth.o $(OBJ_DIR)/runtime/usage/plan_limits.o $(OBJ_DIR)/remote/model_catalog.o $(OBJ_DIR)/remote/model_registry.o $(OBJ_DIR)/session/session.o $(OBJ_DIR)/runtime/usage/usage_ledger.o $(OBJ_DIR)/runtime/usage/usage_pricing.o $(OBJ_DIR)/runtime/paths.o $(OBJ_DIR)/runtime/execution/run_context.o $(OBJ_DIR)/util/crypto.o $(OBJ_DIR)/util/json_io.o $(PLATFORM_OBJS)
+codex_auth_test: $(CODEX_AUTH_TEST_OBJ) $(SHARED_OBJS)
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/codex_auth_test $^ $(LIBS)
 	./$(OBJ_DIR)/codex_auth_test
 
@@ -50,8 +50,8 @@ opencode_auth_test: $(OPENCODE_AUTH_TEST_OBJ) $(OBJ_DIR)/auth/opencode_auth.o $(
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/opencode_auth_test $^ $(LIBS)
 	./$(OBJ_DIR)/opencode_auth_test
 
-model_catalog_test: $(MODEL_CATALOG_TEST_OBJ) $(OBJ_DIR)/remote/model_catalog.o $(OBJ_DIR)/remote/model_registry.o $(PLATFORM_OBJS)
-	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/model_catalog_test $^ -lcurl -lpthread
+model_catalog_test: $(MODEL_CATALOG_TEST_OBJ) $(SHARED_OBJS)
+	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/model_catalog_test $^ $(LIBS)
 	./$(OBJ_DIR)/model_catalog_test
 
 provider_contract_test: $(PROVIDER_CONTRACT_TEST_OBJ) $(SHARED_OBJS)
@@ -136,7 +136,7 @@ task_supervisor_test: $(TASK_SUPERVISOR_TEST_OBJ) $(OBJ_DIR)/runtime/execution/t
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/task_supervisor_test $^ -lpthread
 	./$(OBJ_DIR)/task_supervisor_test
 
-http_security_test: $(HTTP_SECURITY_TEST_OBJ) $(OBJ_DIR)/httplib.o $(OBJ_DIR)/http/security.o $(OBJ_DIR)/util/debug_log.o $(OBJ_DIR)/cli/options.o $(OBJ_DIR)/config/config.o $(OBJ_DIR)/config/env.o $(OBJ_DIR)/session/session.o $(OBJ_DIR)/runtime/usage/usage_ledger.o $(OBJ_DIR)/runtime/usage/usage_pricing.o $(OBJ_DIR)/runtime/paths.o $(OBJ_DIR)/runtime/execution/run_context.o $(OBJ_DIR)/util/crypto.o $(OBJ_DIR)/util/json_io.o $(OBJ_DIR)/auth/opencode_auth.o $(OBJ_DIR)/auth/api_key_store.o $(PLATFORM_OBJS)
+http_security_test: $(HTTP_SECURITY_TEST_OBJ) $(SHARED_OBJS)
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/http_security_test $^ $(LIBS)
 	./$(OBJ_DIR)/http_security_test
 
@@ -685,3 +685,10 @@ test: antigravity_acp_test
 test: send_message_test
 send_message_test: nubols
 	python3 tests/send_message_test.py ./nubols
+
+.PHONY: added_providers_test tui_add_provider_test
+added_providers_test: nubols
+	python3 tests/added_providers_test.py ./nubols
+tui_add_provider_test: nubols
+	python3 tests/tui_add_provider_test.py ./nubols
+test: added_providers_test tui_add_provider_test

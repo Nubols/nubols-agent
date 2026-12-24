@@ -147,6 +147,7 @@ AGENT_SRCS = \
     $(SRC_DIR)/agent/runner.cc \
     $(SRC_DIR)/remote/tool_protocol.cc \
     $(SRC_DIR)/remote/model_catalog.cc \
+    $(SRC_DIR)/remote/added_providers.cc \
     $(SRC_DIR)/remote/model_registry.cc \
     $(SRC_DIR)/remote/provider_discovery.cc \
     $(SRC_DIR)/remote/provider_protocol.cc \
@@ -257,6 +258,7 @@ NUBOLS_SRCS = \
     $(SRC_DIR)/http/frontend_routes.cc \
     $(SRC_DIR)/http/frontend_view.cc \
     $(SRC_DIR)/http/auth_routes.cc \
+    $(SRC_DIR)/http/provider_routes.cc \
     $(SRC_DIR)/http/chat_turn_routes.cc \
     $(SRC_DIR)/http/private_listener.cc \
     $(SRC_DIR)/http/connections_routes.cc \

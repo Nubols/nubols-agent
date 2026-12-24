@@ -4,6 +4,7 @@
 #include "config/hooks.hpp"
 #include "config/mcp.hpp"
 #include "platform/sandbox.hpp"
+#include "remote/added_providers.hpp"
 #include "remote/antigravity_source.hpp"
 #include "remote/claude_cli_source.hpp"
 #include "remote/model_catalog.hpp"
@@ -64,6 +65,8 @@ bool any_provider_configured() {
     for (const auto& provider : built_in_providers())
         if (provider.id != "ollama" && provider.id != "openai-chatgpt" && !config_get_api_key(provider.id).empty())
             return true;
+    if (!added_providers().empty())
+        return true;
     return claude_cli_status().value("authenticated", false) || antigravity_cached_authenticated();
 }
 
