@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <limits>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <stdexcept>
@@ -44,13 +45,20 @@ std::string date(long long timestamp) {
     std::strftime(result, sizeof(result), "%Y-%m-%d", &local);
     return result;
 }
-json usage_records(int days = 0, long long now = 0) {
+// The saved records, read in place: `list` points into `ledger` and `legacy`.
+struct UsageRecords {
+    UsageLedger ledger;
+    json legacy = json::object();
+    std::vector<const json*> list;
+};
+std::shared_ptr<const UsageRecords> usage_records(int days = 0, long long now = 0) {
     // Release session locks before acquiring the usage lock. Writers use the
     // opposite path (session -> statistics), so these locks must not nest here.
     const std::string dir = nebula_dir();
     const fs::path chats_dir = fs::path(dir) / "chats";
     std::vector<std::pair<std::string, json>> batch;
-    json legacy = json::object();
+    auto result = std::make_shared<UsageRecords>();
+    json& legacy = result->legacy;
 
     {
         std::lock_guard<std::mutex> lock(g_sync_mutex);
@@ -113,17 +121,20 @@ json usage_records(int days = 0, long long now = 0) {
     }
     if (!batch.empty() && !record_usage_events_batch(batch))
         throw std::runtime_error("Cannot preserve local usage statistics");
-    const auto ledger = usage_ledger_snapshot(days, now);
-    const auto cleared = ledger.value("cleared_at_ms", 0LL);
-    json records = ledger.at("records");
-    records.update(legacy);
-    json result = json::array();
-    for (const auto& event : records.items()) {
-        const auto& value = event.value();
-        const auto created = value.value("created_at_ms", value.value("created_at", 0LL) * 1000);
-        if (!cleared || created > cleared)
-            result.push_back(value);
-    }
+    result->ledger = usage_ledger_snapshot(days, now);
+    const auto cleared = result->ledger.cleared_at_ms;
+    // By id, and a chat's own copy of a record wins over the ledger's.
+    std::map<std::string_view, const json*> by_id;
+    const auto add = [&](const json& records) {
+        for (auto it = records.begin(); it != records.end(); ++it)
+            by_id[it.key()] = &it.value();
+    };
+    for (const auto& day : result->ledger.days)
+        add(*day);
+    add(legacy);
+    for (const auto& [id, value] : by_id)
+        if (!cleared || value->value("created_at_ms", value->value("created_at", 0LL) * 1000) > cleared)
+            result->list.push_back(value);
     return result;
 }
 } // namespace
@@ -194,11 +205,17 @@ json request_usage_identity(const std::string& provider, const std::string& mode
                                           : "unknown"},
             {"pricing_snapshot", std::move(pricing)}};
 }
+// The object a record holds under `key`, or an empty one, without copying it.
+const json& object_field(const json& record, const char* key) {
+    static const json none = json::object();
+    const auto found = record.find(key);
+    return found != record.end() && found->is_object() ? *found : none;
+}
 // Whether a plan covered the request. Antigravity only runs on an account's plan,
 // though its first requests were recorded without saying so.
 bool plan_request(const json& record) {
     return record.value("billing_kind", "") == "subscription" || record.value("provider", "") == "antigravity" ||
-           record.value("price_estimate", json::object()).value("status", "") == "subscription";
+           object_field(record, "price_estimate").value("status", "") == "subscription";
 }
 // What a plan request would have cost at the API list price of its model. Plans
 // are not billed per token. Each model's price is looked up once.
@@ -219,7 +236,7 @@ private:
     std::map<std::string, json> prices_;
 };
 
-static json usage_snapshot_for_records(int days, long long now, const json& records) {
+static json usage_snapshot_for_records(int days, long long now, const std::vector<const json*>& records) {
     if (!now)
         now = std::time(nullptr);
     // Build calendar days, rather than assuming local days are always 24 hours.
@@ -255,7 +272,8 @@ static json usage_snapshot_for_records(int days, long long now, const json& reco
     std::map<std::string, json> subscriptions;
     PlanPrices plan_prices;
     long long legacy_requests = 0;
-    for (const auto& record : records) {
+    for (const json* saved : records) {
+        const json& record = *saved;
         if (!record.is_object())
             continue;
         const long long timestamp = record.value("started_at", record.value("created_at", 0LL));
@@ -273,8 +291,11 @@ static json usage_snapshot_for_records(int days, long long now, const json& reco
             day[key] = day[key].get<long long>() + value;
         };
         add("requests");
-        const auto details = record.contains("tokens") ? record : request_usage_details(record, record.value("usage", json::object()));
-        const auto measured = details.value("tokens", json::object());
+        json detailed;
+        if (!record.contains("tokens"))
+            detailed = request_usage_details(record, record.value("usage", json::object()));
+        const json& details = detailed.is_null() ? record : detailed;
+        const auto& measured = object_field(details, "tokens");
         if (measured.value("measured", false)) {
             add("measured_requests");
             for (const char* key : {"input", "output", "cached"})
@@ -282,7 +303,7 @@ static json usage_snapshot_for_records(int days, long long now, const json& reco
             add("tokens", measured.value("total", 0LL));
         } else
             add("missing_usage_requests");
-        const auto estimate = record.value("price_estimate", json::object());
+        const auto& estimate = object_field(record, "price_estimate");
         const auto status = estimate.value("status", "unknown_pricing");
         if (plan_request(record)) {
             add("subscription_requests");
@@ -341,7 +362,7 @@ static json usage_snapshot_for_records(int days, long long now, const json& reco
 json usage_snapshot(int days, long long now) {
     if (days < 1 || days > 3650)
         throw std::invalid_argument("Usage period must be 1 to 3650 days");
-    return usage_snapshot_for_records(days, now, usage_records(days, now));
+    return usage_snapshot_for_records(days, now, usage_records(days, now)->list);
 }
 
 double usage_cost_today() {
@@ -359,7 +380,7 @@ json usage_dashboard_snapshot(int days, long long now) {
     if (days < 1 || days > 3650)
         throw std::invalid_argument("Usage period must be 1 to 3650 days");
     const auto records = usage_records(days, now);
-    const auto daily = usage_snapshot_for_records(days, now, records);
+    const auto daily = usage_snapshot_for_records(days, now, records->list);
     const auto empty_totals = [] {
         return json{{"modelTurns", 0LL},      {"inputTokens", 0LL}, {"outputTokens", 0LL},          {"cachedTokens", 0LL},
                     {"reasoningTokens", 0LL}, {"totalTokens", 0LL}, {"estimatedCostMicrousd", 0LL}, {"cacheSavingsMicrousd", 0LL},
@@ -369,7 +390,7 @@ json usage_dashboard_snapshot(int days, long long now) {
     const auto accumulate = [](json& total, const json& event, long long plan_cost) {
         total["planCostMicrousd"] = total["planCostMicrousd"].get<long long>() + plan_cost;
         total["modelTurns"] = total["modelTurns"].get<long long>() + 1;
-        const auto tokens = event.value("tokens", json::object());
+        const auto& tokens = object_field(event, "tokens");
         if (tokens.value("measured", false)) {
             for (const auto& key : std::vector<std::pair<const char*, const char*>>{{"inputTokens", "input"},
                                                                                     {"outputTokens", "output"},
@@ -378,7 +399,7 @@ json usage_dashboard_snapshot(int days, long long now) {
                                                                                     {"totalTokens", "total"}})
                 total[key.first] = total[key.first].get<long long>() + tokens.value(key.second, 0LL);
         }
-        const auto price = event.value("price_estimate", json::object());
+        const auto& price = object_field(event, "price_estimate");
         if (price.value("status", "") == "estimated_api_cost" && price.contains("amount") && price["amount"].is_number()) {
             const double amount = price["amount"].get<double>() * 1000000.0;
             if (std::isfinite(amount) && amount >= 0 && amount < static_cast<double>(std::numeric_limits<long long>::max()))
@@ -395,13 +416,17 @@ json usage_dashboard_snapshot(int days, long long now) {
     json completeness = {{"measuredRequests", 0LL},       {"missingUsageRequests", 0LL}, {"subscriptionRequests", 0LL},
                          {"unknownPricingRequests", 0LL}, {"reportedCostRequests", 0LL}, {"estimatedCostRequests", 0LL},
                          {"localRequests", 0LL}};
-    for (auto event : records) {
-        const auto timestamp = event.value("started_at", event.value("created_at", 0LL));
+    for (const json* saved : records->list) {
+        const auto timestamp = saved->value("started_at", saved->value("created_at", 0LL));
         const auto day = date(timestamp);
         if (!timestamp || timestamp > now || !timeline.count(day))
             continue;
-        if (!event.contains("tokens"))
-            event.update(request_usage_details(event, event.value("usage", json::object())));
+        json detailed;
+        if (!saved->contains("tokens")) {
+            detailed = *saved;
+            detailed.update(request_usage_details(*saved, saved->value("usage", json::object())));
+        }
+        const json& event = detailed.is_null() ? *saved : detailed;
         const std::string provider = event.value("provider", "").empty() ? "unknown" : event.value("provider", "");
         const std::string model = event.value("model", "").empty() ? "unknown" : event.value("model", "");
         const std::string model_key = provider + "\n" + model;
@@ -420,7 +445,7 @@ json usage_dashboard_snapshot(int days, long long now) {
             model_timeline[daily_key] = empty_totals();
             model_timeline[daily_key].update({{"date", day}, {"provider", provider}, {"model", model}});
         }
-        const auto price = event.value("price_estimate", json::object()).value("status", "unknown_pricing");
+        const auto price = object_field(event, "price_estimate").value("status", "unknown_pricing");
         const bool subscription = plan_request(event);
         const bool measured = event["tokens"].value("measured", false);
         long long plan_cost = 0;
@@ -438,7 +463,7 @@ json usage_dashboard_snapshot(int days, long long now) {
             completeness["unknownPricingRequests"] = completeness["unknownPricingRequests"].get<long long>() + 1;
         else {
             // Where the amount came from: the provider's own figure, a local model, or an estimate.
-            const auto source = event.value("price_estimate", json::object()).value("cost_source", "configured");
+            const auto source = object_field(event, "price_estimate").value("cost_source", "configured");
             const char* key = source == "reported" ? "reportedCostRequests"
                               : source == "local"  ? "localRequests"
                                                    : "estimatedCostRequests";

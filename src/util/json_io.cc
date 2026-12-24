@@ -1,5 +1,6 @@
 #include "util/json_io.hpp"
 #include "platform/fs.hpp"
+#include "util/allocator.hpp"
 
 #include <array>
 #include <filesystem>
@@ -15,6 +16,8 @@ namespace fs = std::filesystem;
 namespace nebula::json_io {
 namespace {
 
+constexpr std::uintmax_t kHeavyFile = 1024 * 1024;
+
 bool parse_file(const std::string& path, json& out) {
     std::ifstream f(path);
     if (!f.is_open())
@@ -24,6 +27,9 @@ bool parse_file(const std::string& path, json& out) {
     } catch (const std::ios_base::failure&) {
         return false;
     }
+    std::error_code ec;
+    if (fs::file_size(path, ec) >= kHeavyFile && !ec)
+        nebula::note_heavy_load();
     return !out.is_discarded();
 }
 
@@ -31,9 +37,14 @@ void backup_valid_json(const std::string& path) {
     std::error_code ec;
     if (!fs::exists(path, ec))
         return;
-    json existing;
-    if (!parse_file(path, existing))
+    const auto size = fs::file_size(path, ec);
+    if (ec)
         return;
+    std::string text(static_cast<std::size_t>(size), '\0');
+    std::ifstream file(path, std::ios::binary);
+    if (!file.read(text.data(), static_cast<std::streamsize>(size)) || !json::valid(std::move(text)))
+        return;
+    file.close();
     fs::copy_file(path, path + ".bak", fs::copy_options::overwrite_existing, ec);
 }
 

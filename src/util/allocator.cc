@@ -1,4 +1,6 @@
 #include "util/allocator.hpp"
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #ifdef __GLIBC__
@@ -9,6 +11,12 @@ namespace nebula {
 namespace {
 const char* policy = "platform_default";
 int configured_limit = 0;
+constexpr long long kReleaseForMs = 10000, kReleaseEveryMs = 2000;
+std::atomic<long long> release_until{0};
+
+long long now_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 } // namespace
 
 void configure_allocator() {
@@ -37,6 +45,19 @@ void trim_process_memory() {
 #ifdef __GLIBC__
     malloc_trim(0);
 #endif
+}
+
+void note_heavy_load() {
+    release_until = now_ms() + kReleaseForMs;
+}
+
+void release_memory_after_load() {
+    static std::atomic<long long> last{0};
+    const auto now = now_ms();
+    if (now - last < kReleaseEveryMs || last >= release_until + kReleaseEveryMs)
+        return;
+    last = now;
+    trim_process_memory();
 }
 
 nebula::Json allocator_snapshot() {

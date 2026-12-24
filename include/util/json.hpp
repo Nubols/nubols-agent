@@ -155,6 +155,8 @@ public:
     // The middle argument is always null: there is no parser callback. Without
     // exceptions, invalid text gives a value for which is_discarded() is true.
     static Json parse(std::string_view text, std::nullptr_t = nullptr, bool exceptions = true);
+    /** Whether parse() would accept the text; much cheaper, as no value is built. Changes `text`. */
+    static bool valid(std::string&& text);
     static Json parse(const std::string& text, std::nullptr_t = nullptr, bool exceptions = true) {
         return parse(std::string_view(text), nullptr, exceptions);
     }

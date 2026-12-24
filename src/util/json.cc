@@ -498,13 +498,16 @@ struct JsonBuilder {
         result.type_ = Json::Type::discarded;
         return result;
     }
-    static Json read(char* text, std::size_t size, yyjson_read_flag flags, bool exceptions) {
+    using Document = std::unique_ptr<yyjson_doc, void (*)(yyjson_doc*)>;
+    static Document document(char* text, std::size_t& size, yyjson_read_flag flags, yyjson_read_err& error) {
         // Zeros after the text, as a crash can leave in a file, end it.
         while (size && text[size - 1] == '\0')
             --size;
+        return Document(yyjson_read_opts(text, size, flags | YYJSON_READ_ALLOW_BOM, nullptr, &error), yyjson_doc_free);
+    }
+    static Json read(char* text, std::size_t size, yyjson_read_flag flags, bool exceptions) {
         yyjson_read_err error;
-        const std::unique_ptr<yyjson_doc, void (*)(yyjson_doc*)> document(
-            yyjson_read_opts(text, size, flags | YYJSON_READ_ALLOW_BOM, nullptr, &error), yyjson_doc_free);
+        const auto document = JsonBuilder::document(text, size, flags, error);
         if (document) {
             Json result;
             build(yyjson_doc_get_root(document.get()), result);
@@ -526,6 +529,13 @@ struct JsonBuilder {
 Json Json::parse(std::string_view text, std::nullptr_t, bool exceptions) {
     // Without the in-place flag yyjson only reads the text.
     return JsonBuilder::read(const_cast<char*>(text.data()), text.size(), YYJSON_READ_NOFLAG, exceptions);
+}
+
+bool Json::valid(std::string&& text) {
+    std::size_t size = text.size();
+    text.append(YYJSON_PADDING_SIZE, '\0');
+    yyjson_read_err error;
+    return JsonBuilder::document(text.data(), size, YYJSON_READ_INSITU, error) != nullptr;
 }
 
 Json Json::parse(std::istream& input, std::nullptr_t, bool exceptions) {
