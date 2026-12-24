@@ -123,6 +123,7 @@ CORE_SRCS = \
     $(SRC_DIR)/runtime/configuration/model_picker.cc \
     $(SRC_DIR)/runtime/execution/process_state.cc \
     $(SRC_DIR)/runtime/execution/run_status_bus.cc \
+    $(SRC_DIR)/runtime/execution/unread_chats.cc \
     $(SRC_DIR)/runtime/runtime_info.cc \
     $(SRC_DIR)/runtime/documentation.cc \
     $(SRC_DIR)/runtime/paths.cc \

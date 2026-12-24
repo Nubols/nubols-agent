@@ -1331,6 +1331,19 @@ long long load_session_pinned_at(const std::string& chat_name) {
     return load_session_doc(chat_name)->value("pinned_at_ms", 0LL);
 }
 
+void save_session_unread(const std::string& chat_name, bool unread) {
+    update_session_doc(chat_name, [&](json& s) {
+        if (unread)
+            s["unread"] = true;
+        else
+            s.erase("unread");
+    });
+}
+
+bool load_session_unread(const std::string& chat_name) {
+    return !is_transient_chat(chat_name) && load_session_doc(chat_name)->value("unread", false);
+}
+
 bool load_session_hooks_paused(const std::string& chat_name) {
     if (is_transient_chat(chat_name)) {
         std::lock_guard<std::mutex> lock(transient_state_mutex());
@@ -1736,6 +1749,7 @@ SessionSummary load_session_summary(const std::string& chat_name) {
     const json& doc = *sp;
     out.hooks_paused = doc.value("hooks_paused", false);
     out.pinned_at_ms = doc.value("pinned_at_ms", 0LL);
+    out.unread = doc.value("unread", false);
     out.agent = doc.value("agent", "");
     out.agent_md = doc.value("agent_md", "");
     out.meta = meta_from_document(doc);

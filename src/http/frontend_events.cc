@@ -2,6 +2,7 @@
 #include "runtime/execution/background_events.hpp"
 #include "runtime/execution/run_registry.hpp"
 #include "runtime/execution/run_status_bus.hpp"
+#include "runtime/execution/unread_chats.hpp"
 #include "session/session.hpp"
 #include "tools/terminals.hpp"
 
@@ -111,6 +112,12 @@ void follow_runtime() {
                 shown = true;
             }
         return shown;
+    });
+    nebula::runtime::set_chat_shown_check([](const std::string& chat) {
+        std::lock_guard<std::mutex> lock(mutex);
+        return std::any_of(connected.begin(), connected.end(), [&](const Frontend& frontend) {
+            return focus_of(frontend) == chat;
+        });
     });
     // A chat that gets its name keeps its viewers.
     set_chat_rename_listener([](const std::string& from, const std::string& to) {

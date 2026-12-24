@@ -22,6 +22,7 @@
 #include "runtime/execution/run_status_bus.hpp"
 #include "runtime/execution/session_notices.hpp"
 #include "runtime/execution/task_supervisor.hpp"
+#include "runtime/execution/unread_chats.hpp"
 #include "runtime/input_images.hpp"
 #include "runtime/runtime_info.hpp"
 #include "runtime/usage/plan_limits.hpp"
@@ -584,6 +585,19 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         }
         save_session_pinned(chat_name, body["pinned"].get<bool>());
         res.set_content(json{{"ok", true}, {"pinned_at_ms", load_session_pinned_at(chat_name)}}.dump(), "application/json");
+    });
+
+    // PUT /chat/:name/read  The user has seen the chat's last reply.
+    svr.Put(R"(/chat/([^/]+)/read)", [](const httplib::Request& req, httplib::Response& res) {
+        set_cors(res);
+        const std::string chat_name = req.matches[1];
+        if (!is_transient_chat(chat_name) && !chat_exists(chat_name)) {
+            res.status = 404;
+            res.set_content("chat not found", "text/plain");
+            return;
+        }
+        nebula::runtime::mark_chat_read(chat_name);
+        res.set_content(json{{"ok", true}}.dump(), "application/json");
     });
 
     nebula::http::setup_configuration_routes(svr);
