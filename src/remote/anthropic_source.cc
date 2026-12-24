@@ -1,5 +1,6 @@
 #include "remote/anthropic_source.hpp"
 #include "platform/tls.hpp"
+#include "remote/added_providers.hpp"
 #include "remote/provider_headers.hpp"
 #include "remote/stream_transfer.hpp"
 
@@ -529,7 +530,8 @@ std::unique_ptr<EventSource> make_anthropic_messages_source(const std::string& u
                                                             std::atomic<bool>* stop_flag, const std::string& provider) {
     remote::ToolNameMap names;
     auto settings = effective_settings();
-    settings["provider"] = provider;
+    const auto added = find_added_provider(provider);
+    settings["provider"] = added && added->type == "anthropic" ? added->type : provider;
     settings["url"] = url;
     const json request = build_anthropic_messages_request(agent_request, settings, &names);
     const ProviderAuthType auth_type = find_provider(provider).value_or(ProviderDefinition{}).auth_type;

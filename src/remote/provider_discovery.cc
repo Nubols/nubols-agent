@@ -2,10 +2,12 @@
 #include "platform/tls.hpp"
 
 #include "config/config.hpp"
+#include "remote/added_providers.hpp"
 #include "remote/provider_protocol.hpp"
 
 #include <curl/curl.h>
 
+#include <algorithm>
 #include <chrono>
 #include <future>
 #include <map>
@@ -37,6 +39,30 @@ std::string model_id(const json& item) {
 
 } // namespace
 
+// Not for conversations: embeddings, speech, images and the like.
+static bool chat_model(const std::string& type, const std::string& id) {
+    if (type == "openai" && id.rfind("gpt-", 0) != 0 && id.rfind("chatgpt-", 0) != 0 &&
+        !(id.size() > 1 && id[0] == 'o' && id[1] >= '0' && id[1] <= '9'))
+        return false;
+    for (const char* word : {"embed", "rerank", "whisper"})
+        if (id.find(word) != std::string::npos)
+            return false;
+    if (type == "openai")
+        for (const char* word : {"audio", "realtime", "image", "transcribe", "tts", "search", "instruct"})
+            if (id.find(word) != std::string::npos)
+                return false;
+    return true;
+}
+
+std::vector<std::string> listed_model_ids(const std::string& type, const json& response) {
+    std::vector<std::string> ids;
+    if (response.is_object() && response.contains("data") && response["data"].is_array())
+        for (const auto& item : response["data"])
+            if (auto id = model_id(item); !id.empty() && chat_model(type, id))
+                ids.push_back(std::move(id));
+    return ids;
+}
+
 std::vector<RuntimeModelInfo> parse_provider_models(const std::string& provider, const json& response, std::string* warning) {
     if (warning)
         warning->clear();
@@ -55,14 +81,15 @@ std::vector<RuntimeModelInfo> parse_provider_models(const std::string& provider,
 
     std::vector<RuntimeModelInfo> result;
     std::set<std::string> seen;
+    const auto added = find_added_provider(provider);
     for (const json& item : *items) {
         std::string id = model_id(item);
-        if (id.empty())
+        if (id.empty() || (added && !chat_model(added->type, id)))
             continue;
         const std::string prefix = provider + "/";
         if (id.rfind(prefix, 0) != 0)
             id = prefix + id;
-        auto route = find_runtime_model(id);
+        auto route = added ? std::optional(added->route(id.substr(prefix.size()))) : find_runtime_model(id);
         if (!route) {
             continue;
         }
@@ -71,8 +98,11 @@ std::vector<RuntimeModelInfo> parse_provider_models(const std::string& provider,
         // if endpoint/protocol fields are exposed later.
         if (item.is_object()) {
             const json limits = item.value("limit", json::object());
-            const json window = item.value(
-                "context_window", item.value("context_length", limits.is_object() ? limits.value("context", json(0)) : json(0)));
+            // vLLM reports max_model_len.
+            const json window =
+                item.value("context_window",
+                           item.value("context_length",
+                                      item.value("max_model_len", limits.is_object() ? limits.value("context", json(0)) : json(0))));
             if (window.is_number_integer())
                 record_model_context_window(provider, id, window.get<int>());
             const std::string endpoint = string_field(item, {"endpoint", "url"});
@@ -118,8 +148,9 @@ std::vector<RuntimeModelInfo> discover_provider_models(const std::string& provid
     const auto definition = find_provider(provider);
     if (!definition || definition->models_url.empty())
         return {};
+    const auto added = find_added_provider(provider);
     // Ollama needs no key; other providers are listed only once connected.
-    const bool keyless = definition->auth_type == ProviderAuthType::None;
+    const bool keyless = definition->auth_type == ProviderAuthType::None || (added && added->type == "custom");
     const std::string api_key = config_get_api_key(provider);
     if (api_key.empty() && !keyless)
         return {};
@@ -160,8 +191,11 @@ std::vector<RuntimeModelInfo> discover_provider_models(const std::string& provid
     std::string body;
     struct curl_slist* headers = nullptr;
     if (!api_key.empty()) {
-        const std::string authorization = "Authorization: Bearer " + api_key;
+        const bool messages = definition->auth_type == ProviderAuthType::AnthropicApiKey;
+        const std::string authorization = (messages ? "x-api-key: " : "Authorization: Bearer ") + api_key;
         headers = curl_slist_append(headers, authorization.c_str());
+        if (messages)
+            headers = curl_slist_append(headers, "anthropic-version: 2023-06-01");
     }
     headers = curl_slist_append(headers, "Accept: application/json");
     curl_easy_setopt(curl, CURLOPT_URL, models_url.c_str());
@@ -170,7 +204,7 @@ std::vector<RuntimeModelInfo> discover_provider_models(const std::string& provid
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
     // A local server on loopback answers in <1 ms; 250 ms avoids Windows' 2 s
     // closed-port TCP delay while still giving a running Ollama plenty of time.
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, keyless ? 250L : 5000L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, added && keyless ? 1000L : keyless ? 250L : 5000L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, keyless ? 2000L : 10000L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     const CURLcode code = curl_easy_perform(curl);
@@ -212,7 +246,10 @@ std::vector<RuntimeModelInfo> discover_provider_models(const std::string& provid
 }
 
 std::vector<RuntimeModelInfo> discover_catalog_models(std::vector<std::string>* warnings) {
-    static const std::vector<std::string> catalog_providers = {"opencode-go", "openrouter", "ollama"};
+    std::vector<std::string> catalog_providers = {"opencode-go", "openrouter", "ollama"};
+    const auto added = added_providers();
+    for (const auto& provider : added)
+        catalog_providers.push_back(provider.id);
     std::vector<std::string> problems(catalog_providers.size());
     std::vector<std::future<std::vector<RuntimeModelInfo>>> pending;
     for (size_t i = 0; i < catalog_providers.size(); ++i)
@@ -222,6 +259,21 @@ std::vector<RuntimeModelInfo> discover_catalog_models(std::vector<std::string>* 
     std::vector<RuntimeModelInfo> models;
     for (size_t i = 0; i < pending.size(); ++i) {
         auto found = pending[i].get();
+        // Models typed by the user come first, listed by the provider or not.
+        if (i >= catalog_providers.size() - added.size()) {
+            const auto& provider = added[i - (catalog_providers.size() - added.size())];
+            std::vector<RuntimeModelInfo> typed;
+            for (const auto& model : provider.models) {
+                auto route = provider.route(model);
+                found.erase(std::remove_if(found.begin(), found.end(),
+                                           [&](const auto& other) {
+                                               return other.slug == route.slug;
+                                           }),
+                            found.end());
+                typed.push_back(std::move(route));
+            }
+            found.insert(found.begin(), typed.begin(), typed.end());
+        }
         models.insert(models.end(), std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
         if (warnings && !problems[i].empty()) {
             const auto definition = find_provider(catalog_providers[i]);

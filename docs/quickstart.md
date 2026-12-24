@@ -37,6 +37,7 @@ Pick whichever you already have. Each takes one command inside Nubols; start it 
 | An OpenRouter key | `/auth openrouter`, paste the key | Any OpenRouter model |
 | An OpenCode Go key | `/auth opencode`, paste the key | Any OpenCode Go model |
 | Ollama running locally | `/auth ollama` (checks the server) | An installed model with tool support |
+| An API key, a cloud account or your own server | `/auth add` ([types](models.md#add-a-provider)) | Any model it offers |
 | An Anthropic or OpenAI API key | Add `provider`, `model` and `api_key` to `~/.nubols/config.json` ([example](models.md)) | |
 
 Keys are typed into a masked prompt and saved owner-only; `/auth` asks before replacing an existing sign-in. For Ollama, give the model a context window of at least 16,384 tokens (`num_ctx`), since Nubols' instructions and tools use about 4,000.

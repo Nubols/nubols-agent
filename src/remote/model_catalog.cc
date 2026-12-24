@@ -1,5 +1,6 @@
 #include "remote/model_catalog.hpp"
 #include "platform/tls.hpp"
+#include "remote/added_providers.hpp"
 #include "remote/model_registry.hpp"
 
 #include "util/json.hpp"
@@ -71,6 +72,8 @@ std::optional<ProviderDefinition> find_provider(const std::string& id) {
     for (const auto& provider : built_in_providers())
         if (provider.id == id)
             return provider;
+    if (const auto added = find_added_provider(id))
+        return ProviderDefinition{id, added->name, added->auth_type(), added->lists_models() ? added->base_url() + "/models" : "", ""};
     return std::nullopt;
 }
 
@@ -169,8 +172,10 @@ std::optional<RuntimeModelInfo> infer_provider_model_route(const std::string& pr
                                 ollama_base_url() + "/chat/completions",
                                 ProviderProtocol::OpenAIChatCompletions,
                                 {}};
-    if (provider != "opencode-go")
-        return std::nullopt;
+    if (provider != "opencode-go") {
+        const auto added = find_added_provider(provider);
+        return added ? std::optional(added->route(model_id)) : std::nullopt;
+    }
     const std::string base = opencode_go_base_url();
     ProviderProtocol protocol = ProviderProtocol::OpenAIChatCompletions;
     std::string endpoint = base + "/chat/completions";
@@ -354,6 +359,9 @@ OllamaWindow ollama_window(const std::string& model) {
 } // namespace
 
 ContextWindowInfo model_context_window_details(const std::string& provider, const std::string& model) {
+    const auto added = find_added_provider(provider);
+    if (added && added->context_window > 0)
+        return {added->context_window, "provider settings"};
     {
         std::lock_guard<std::mutex> lock(context_mutex);
         const auto found = context_windows.find(context_key(provider, model));
@@ -376,7 +384,7 @@ ContextWindowInfo model_context_window_details(const std::string& provider, cons
         if (window.maximum > 0)
             return {window.maximum, "ollama model maximum"};
     }
-    if (const auto limits = registry_model_limits(provider, model))
+    if (const auto limits = registry_model_limits(added ? added->type : provider, model))
         return {limits->context, "models.dev"};
     return {};
 }

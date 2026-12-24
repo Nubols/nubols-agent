@@ -404,6 +404,182 @@ static bool save_key(const std::string& path, const std::string& key) {
     }
 }
 
+// One line typed at a prompt; nothing when cancelled. Keys are masked and
+// never enter the command history.
+static std::optional<std::string> read_prompt_line(const std::string& prompt, bool masked = false) {
+    if (masked)
+        linenoiseMaskModeEnable();
+    char* raw = linenoise(prompt.c_str());
+    if (masked) {
+        linenoiseMaskModeDisable();
+        std::cout << "\n";
+    }
+    if (!raw)
+        return std::nullopt;
+    std::string value(raw);
+    linenoiseFree(raw);
+    return value;
+}
+
+static std::string runtime_display_name(const std::string& id);
+
+// The form for a provider, one prompt per field, as when adding a connection.
+// `values` has the current ones; Enter keeps them. False when cancelled.
+static bool ask_provider_fields(const json& type, json& values) {
+    const bool saved_key = values.value("has_key", false);
+    const auto name = read_prompt_line("Name (" + values.value("name", type.at("title").get<std::string>()) + "): ");
+    if (!name)
+        return false;
+    if (!name->empty())
+        values["name"] = *name;
+    for (const auto& field : type.at("fields")) {
+        const std::string id = field.at("id"), kind = field.at("kind"), label = field.at("label");
+        if (field.contains("when")) {
+            bool shown = true;
+            for (const auto& [key, wanted] : field["when"].items())
+                shown = shown && values.contains(key) && values[key] == wanted;
+            if (!shown)
+                continue;
+        }
+        if (kind == "choice") {
+            std::vector<tui::LiveSelectRow> rows;
+            const auto& options = field.at("options");
+            const auto current = values.contains(id) ? values[id] : options.front().at("value");
+            // The one in use comes first, so Enter keeps it.
+            std::vector<json> ordered;
+            for (const auto& option : options)
+                ordered.insert(option.at("value") == current ? ordered.begin() : ordered.end(), option);
+            for (const auto& option : ordered) {
+                tui::LiveSelectRow row;
+                row.title = option.at("label");
+                rows.push_back(std::move(row));
+            }
+            const int picked = tui::select_rows(label, rows, true, {}, nullptr, label, "Enter select · Esc to cancel");
+            if (picked < 0)
+                return false;
+            values[id] = ordered[static_cast<size_t>(picked)].at("value");
+            continue;
+        }
+        std::string shown;
+        if (kind == "key") {
+            shown = saved_key || values.contains(id) ? "Enter keeps the saved key" : "";
+        } else if (values.contains(id)) {
+            const auto& value = values[id];
+            if (value.is_array())
+                for (const auto& item : value)
+                    shown += (shown.empty() ? "" : ", ") + item.get<std::string>();
+            else
+                shown = value.is_string() ? value.get<std::string>() : value.dump();
+        }
+        if (shown.empty()) {
+            const std::string example = field.at("placeholder");
+            shown = field.at("required").get<bool>() ? example : example.empty() ? "optional" : "optional; " + example;
+        }
+        const auto value = read_prompt_line(label + (shown.empty() ? "" : " (" + shown + ")") + ": ", kind == "key");
+        if (!value)
+            return false;
+        // "-" empties an optional field that has a value.
+        if (*value == "-" && !field.at("required").get<bool>())
+            values[id] = "";
+        else if (!value->empty())
+            values[id] = *value;
+    }
+    return true;
+}
+
+// Asks for the fields, tests them and saves. `values` has an "id" when editing.
+static void edit_provider(const json& type, json values) {
+    while (ask_provider_fields(type, values)) {
+        const std::string id = values.value("id", "");
+        const std::string name = values.value("name", type.at("title").get<std::string>());
+        std::string problem;
+        json tested;
+        tui::print_status("Provider", name, "testing…");
+        try {
+            tested = tui::runtime().post("/providers/test", values);
+            if (!tested.value("ok", false))
+                problem = tested.value("error", "The test failed.");
+        } catch (const RuntimeError& error) {
+            if (error.status == 0)
+                throw;
+            problem = error.what();
+        }
+        int next = 1;
+        if (!problem.empty()) {
+            std::cout << tui::c(tui::kError) << problem << tui::c(tui::kReset) << "\n";
+            next = tui::select("This provider did not work yet.", {"Change the details", "Save it anyway", "Cancel"}, false);
+        }
+        if (next == 0)
+            continue;
+        if (next != 1)
+            break;
+        try {
+            const auto saved =
+                id.empty() ? tui::runtime().post("/providers", values) : tui::runtime().put(route({"providers", id}), values);
+            const auto count = tested.value("models", json::array()).size();
+            tui::print_status("Provider", saved.at("name"),
+                              problem.empty()
+                                  ? "saved · " + std::to_string(count) + (count == 1 ? " model" : " models") + " · /models to choose"
+                                  : "saved without a working test");
+            return;
+        } catch (const RuntimeError& error) {
+            if (error.status == 0)
+                throw;
+            std::cout << tui::c(tui::kError) << error.what() << tui::c(tui::kReset) << "\n";
+        }
+    }
+    tui::print_status("Provider", "unchanged", "", tui::kGray);
+}
+
+static void add_provider() {
+    const auto types = tui::runtime().get("/providers").at("types");
+    size_t width = 0;
+    for (const auto& type : types)
+        width = std::max(width, type.at("title").get<std::string>().size());
+    std::vector<tui::LiveSelectRow> rows;
+    for (const auto& type : types) {
+        tui::LiveSelectRow row;
+        row.title = type.at("title");
+        row.suffix = std::string(width - row.title.size() + 2, ' ') + type.at("description").get<std::string>();
+        rows.push_back(std::move(row));
+    }
+    const int kind = tui::select_rows("Add provider", rows, false, {}, nullptr, {}, "Enter select · Esc back");
+    if (kind < 0)
+        return tui::print_status("Provider", "unchanged", "", tui::kGray);
+    const auto& type = types.at(static_cast<size_t>(kind));
+    if (type.at("id") == "custom" && tui::active != "local")
+        std::cout << "Addresses are seen from " << runtime_display_name(tui::active) << ": localhost is that machine, not this one.\n";
+    edit_provider(type, {{"type", type.at("id")}});
+}
+
+static void manage_provider(const json& provider, const json& types) {
+    const std::string id = provider.at("id"), name = provider.at("name");
+    std::vector<tui::LiveSelectRow> rows(3);
+    rows[0].title = "Edit";
+    rows[1].title = "Test connection";
+    rows[2].title = "Remove";
+    const int action = tui::select_rows(name, rows, false, {}, nullptr, {}, "Enter select · Esc back");
+    if (action == 0) {
+        for (const auto& type : types)
+            if (type.at("id") == provider.at("type"))
+                return edit_provider(type, provider);
+    } else if (action == 1) {
+        tui::print_status("Provider", name, "testing…");
+        const auto tested = tui::runtime().post("/providers/test", {{"id", id}});
+        if (tested.value("ok", false))
+            tui::print_status("Provider", name, tested.at("model").get<std::string>() + " answered");
+        else
+            std::cout << tui::c(tui::kError) << tested.value("error", "The test failed.") << tui::c(tui::kReset) << "\n";
+        return;
+    } else if (action == 2) {
+        if (tui::select("Remove " + name + "? Chats that use it need another model.", {"No, keep it", "Yes, remove it"}, false) == 1) {
+            tui::runtime().remove(route({"providers", id}));
+            return tui::print_status("Provider", name, "removed");
+        }
+    }
+    tui::print_status("Provider", "unchanged", "", tui::kGray);
+}
+
 static std::string runtime_display_name(const std::string& id) {
     if (id.empty() || id == "local")
         return "Local";
@@ -1740,9 +1916,19 @@ void register_builtin_commands() {
                       }});
 
     register_command(
-        {"auth", "Sign in to a provider: /auth chatgpt|claude|antigravity|opencode|openrouter|ollama|firecrawl",
+        {"auth", "Sign in to a provider or add one: /auth add|chatgpt|claude|antigravity|opencode|openrouter|ollama|firecrawl",
          [](ChatView&, const std::string& raw_args) {
              std::string args = raw_args;
+             // A runtime from before added providers has no /providers.
+             auto added_list = [] {
+                 try {
+                     return tui::runtime().get("/providers");
+                 } catch (const RuntimeError& error) {
+                     if (error.status == 0)
+                         throw;
+                     return json{{"providers", json::array()}, {"types", json::array()}};
+                 }
+             };
              if (args.empty() && nebula::platform::is_stdin_tty() && nebula::platform::is_stdout_tty()) {
                  struct ProviderSpec {
                      const char* id;
@@ -1795,13 +1981,44 @@ void register_builtin_commands() {
                      }
                      rows.push_back(std::move(row));
                  }
+                 const auto added = added_list();
+                 for (const auto& provider : added.at("providers")) {
+                     tui::LiveSelectRow row;
+                     row.title = provider.at("name");
+                     row.suffix = std::string(20 > row.title.size() ? 20 - row.title.size() : 2, ' ');
+                     row.status = "Added";
+                     row.status_color = tui::c(tui::kSuccess);
+                     rows.push_back(std::move(row));
+                 }
+                 if (!added.at("types").empty()) {
+                     tui::LiveSelectRow row;
+                     row.title = "+ Add provider";
+                     rows.push_back(std::move(row));
+                 }
                  const int picked =
-                     tui::select_rows(scoped_title("Provider sign-in"), rows, false, {}, nullptr, {}, "Enter sign in · Esc to exit");
+                     tui::select_rows(scoped_title("Provider sign-in"), rows, false, {}, nullptr, {}, "Enter select · Esc to exit");
                  if (picked < 0) {
                      tui::print_status("Auth", "unchanged", "", tui::kGray);
                      return CommandResult::Continue;
                  }
-                 args = specs[static_cast<size_t>(picked)].id;
+                 const auto index = static_cast<size_t>(picked);
+                 const auto& providers = added.at("providers");
+                 if (index >= std::size(specs) + providers.size())
+                     args = "add";
+                 else if (index >= std::size(specs))
+                     args = providers.at(index - std::size(specs)).at("id");
+                 else
+                     args = specs[index].id;
+             }
+             if (args == "add") {
+                 try {
+                     add_provider();
+                 } catch (const RuntimeError& error) {
+                     if (error.status == 0)
+                         throw;
+                     std::cout << (error.status == 404 ? "Update this runtime to add providers." : error.what()) << "\n";
+                 }
+                 return CommandResult::Continue;
              }
              // Every sign-in first reports an existing one and asks before
              // replacing it, defaulting to No. Cancelling at any later step
@@ -1978,7 +2195,15 @@ void register_builtin_commands() {
                                << ". Start it with ollama serve, or set NUBOLS_OLLAMA_BASE_URL.\n";
                  return CommandResult::Continue;
              }
-             std::cout << "Usage: /auth chatgpt|claude|antigravity|opencode|openrouter|ollama|firecrawl\n";
+             if (!args.empty()) {
+                 const auto added = added_list();
+                 for (const auto& provider : added.at("providers"))
+                     if (provider.at("id") == args) {
+                         manage_provider(provider, added.at("types"));
+                         return CommandResult::Continue;
+                     }
+             }
+             std::cout << "Usage: /auth add|chatgpt|claude|antigravity|opencode|openrouter|ollama|firecrawl\n";
              return CommandResult::Continue;
          }});
 

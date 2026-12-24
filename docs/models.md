@@ -11,8 +11,9 @@ Nubols runs the conversation and the tools; a model provider supplies the model.
 | An OpenCode Go subscription | `/auth opencode`, then paste the key | Included in the subscription |
 | An OpenRouter key | `/auth openrouter`, then paste the key | Billed by OpenRouter per request |
 | Ollama on this computer | `/auth ollama` checks the server | Free |
-| An Anthropic or OpenAI API key | Add it to `config.json`, see below | Billed per request |
-| Azure OpenAI, Vertex AI or Bedrock | Environment variables, see below | Billed by your cloud |
+| An Anthropic or OpenAI API key | `/auth add` | Billed per request |
+| Azure OpenAI, Vertex AI or Bedrock | `/auth add` | Billed by your cloud |
+| LM Studio, vLLM, llama.cpp, or Ollama on another computer | `/auth add` | Free on your own hardware |
 
 Not sure? A plan you already pay for (ChatGPT or Claude) costs nothing extra. Ollama runs models on your own machine for free but needs a capable computer.
 
@@ -131,6 +132,42 @@ from Ollama automatically and shows it in `/context`. Give the model at least
 `OLLAMA_CONTEXT_LENGTH` for the server: Nubols' instructions and tools alone use
 about 4,000 tokens, and Ollama silently cuts prompts that do not fit. When a
 window is too small, Nubols says so instead of sending the request.
+
+## Add a provider
+
+Run `/auth add`, or use **Add provider** under Settings → Providers in Desktop
+and Web, to connect:
+
+| Type | What it asks for |
+| --- | --- |
+| Local or custom server | Address, and a key if the server needs one |
+| Azure OpenAI | Resource name, deployment names, and a key or the Azure CLI |
+| Vertex AI | Project, region, model names, and the Google Cloud CLI or an access token |
+| Amazon Bedrock | Region and a Bedrock API key |
+| OpenAI API, Anthropic API | A key |
+
+You can add as many as you like, including several of the same type. **Test**
+lists the models and sends one short request, which your provider may bill, and
+shows the provider's own error if it fails. `/auth add` tests before saving.
+
+`/models` then lists the provider's models as `<provider>/<model>`. Nubols asks
+the provider which models it has; type their names when it cannot list them, as
+with Azure deployments. For a local server, set the context size to what it
+actually serves.
+
+`/auth` lists your providers so you can edit, test or remove them. Each key is
+saved apart from the other settings, is never shown again, and is only sent to
+the address it was saved for: changing the address asks for the key again.
+Chats that used a removed provider ask you to choose another model; adding a
+provider with the same name brings them back.
+
+An address is seen from the machine running Nubols. In a Cloud workspace,
+`localhost` is that workspace, not your computer.
+
+Providers are saved in `<nubols-dir>/providers.json`. The `config.json` and
+environment settings below keep working beside them. Vertex AI covers Gemini and
+partner models with its OpenAI-compatible API, not Claude; Bedrock covers the
+models with its OpenAI-compatible API.
 
 ## Direct Anthropic Messages API
 
