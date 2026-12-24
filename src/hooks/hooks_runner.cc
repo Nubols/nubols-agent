@@ -506,7 +506,7 @@ void hook_worker_run() {
                     }
                     return;
                 }
-                auto history = load_chat_snapshot(target_chat);
+                auto history = load_live_chat_snapshot(target_chat);
                 json messages = std::move(history.messages);
                 // Recheck after the parent lock: a foreground turn may have
                 // consumed this exact completion while the hook waited.
@@ -569,7 +569,7 @@ void hook_worker_run() {
                         return;
                     // A peer turn may have run after initial publication and
                     // before this lease was acquired. Use its completed history.
-                    history = load_chat_snapshot(target_chat);
+                    history = load_live_chat_snapshot(target_chat);
                     messages = history.messages;
                 }
                 Session session = RunService::acquire_session(target_chat);
@@ -581,7 +581,7 @@ void hook_worker_run() {
                                                    : hook_name,
                                "", run_cancel);
                 run.adopt_lock(std::move(cguard));
-                run.expect_history_revision(std::move(history.revision));
+                run.expect_history_revision(std::move(history.revision), std::move(history.cursor));
 
                 auto bus = SessionManager::instance().event_bus(target_chat);
                 const bool serving = g_serve_mode && !g_stop;

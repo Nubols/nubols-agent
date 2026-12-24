@@ -44,8 +44,10 @@ public:
                         RequestOptions options);
     TurnResult execute(TurnRequest request);
     // Mutable history readers retain a storage revision across all checkpoints.
+    // What the model no longer needs word for word stays on disk.
     json load_history();
-    void expect_history_revision(std::string revision);
+    json load_full_history();
+    void expect_history_revision(std::string revision, std::shared_ptr<nebula::history::Cursor> cursor = nullptr);
     // Pass the checkpoint revision to the next run using this same draft.
     std::string history_revision() const;
     // No implicit overwrite path: load_history/expect_history_revision is required.
@@ -62,4 +64,5 @@ private:
     RunScope run_;
     std::optional<ChatLock> lock_;
     mutable std::optional<std::string> history_revision_;
+    mutable std::shared_ptr<nebula::history::Cursor> history_cursor_;
 };

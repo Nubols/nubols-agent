@@ -336,15 +336,15 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::share
         // Validate the complete settings batch before creating or updating a session.
         bool is_first_turn = false;
         if (expected_revision.empty())
-            is_first_turn = load_chat(chat_name).empty();
+            is_first_turn = chat_history_empty(chat_name);
         else {
-            const auto snapshot = load_chat_snapshot(chat_name);
-            if (snapshot.revision == "missing" || snapshot.revision != expected_revision) {
+            const auto revision = chat_history_revision(chat_name);
+            if (revision == "missing" || revision != expected_revision) {
                 res.status = 409;
                 res.set_content(R"({"error":"history_conflict"})", "application/json");
                 return;
             }
-            is_first_turn = snapshot.messages.empty();
+            is_first_turn = chat_history_empty(chat_name);
         }
         if (!publish) {
             json settings = json::object();
@@ -444,7 +444,9 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::share
 
                 Session session = run.session();
 
-                json messages = run.load_history();
+                // A command may look at the whole chat.
+                json messages =
+                    !publish && nebula::runtime::is_command_line(message) ? run.load_full_history() : run.load_history();
                 // Admission can race a turn holding the chat lock. Recheck
                 // before dispatching even a command with side effects.
                 if ((!expected_revision.empty() && run.history_revision() != expected_revision) ||

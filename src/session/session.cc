@@ -1,3 +1,4 @@
+#include "session/history_file.hpp"
 #include "session/session.hpp"
 #include "runtime/execution/job_budget.hpp"
 #include "runtime/execution/run_context.hpp"
@@ -202,19 +203,6 @@ json durable_chat_messages(const json& messages) {
     return durable;
 }
 
-json load_chat(const std::string& name) {
-    if (is_transient_chat(name))
-        return load_transient_messages(name);
-    json messages = nebula::json_io::load_array(chat_path(name));
-    auto& items = messages.get_ref<json::array_t&>();
-    items.erase(std::remove_if(items.begin(), items.end(),
-                               [](const json& message) {
-                                   return message.is_object() && message.value("role", "") == "thinking";
-                               }),
-                items.end());
-    return messages;
-}
-
 namespace {
 std::string history_lock_target(const std::string& name) {
     const fs::path path(chat_path(name));
@@ -236,7 +224,22 @@ std::string file_revision(const std::string& path) {
     return result;
 }
 std::string history_revision(const std::string& name) {
-    return file_revision(chat_path(name));
+    nebula::platform::FileStamp stamp;
+    return nebula::platform::stat_file_stamp(chat_path(name), stamp) ? nebula::history::revision(stamp) : "missing";
+}
+// For callers that hold the chat's storage lock.
+json read_chat_unlocked(const std::string& name) {
+    return is_transient_chat(name) ? load_transient_messages(name) : nebula::history::read(chat_path(name));
+}
+// Replaces what the compaction summary stands for. What later requests still
+// need stays: the user's latest message, and the subagent reports already seen.
+bool sent_as_summary(const json& compact, std::size_t position) {
+    const int end = compact.value("end_index", -1);
+    return compact.is_object() && compact.value("start_index", -1) == 0 && end >= 0 && !compact.value("summary", "").empty() &&
+           position <= static_cast<std::size_t>(end) && static_cast<int>(position) != compact.value("kept_user_index", -1);
+}
+bool is_user_request(const json& message) {
+    return message.is_object() && message.value("role", "") == "user" && !message.value("command_input", false);
 }
 std::string pending_path(const std::string& name) {
     return nebula_dir() + "/pending/" + name + ".json";
@@ -267,17 +270,97 @@ std::optional<PendingInputSnapshot> pending_input_snapshot(const std::string& ch
     }
     return state;
 }
-static void save_chat_unlocked(const std::string& name, const json& messages) {
+static void save_chat_unlocked(const std::string& name, const json& messages, nebula::history::Cursor* cursor = nullptr) {
     if (is_transient_chat(name))
         return;
     ensure_session_location(name);
-    const bool needs_filter = !messages.is_array() || std::any_of(messages.begin(), messages.end(), [](const json& message) {
-        return message.is_object() && message.value("role", "") == "thinking";
+    nebula::history::Cursor scanned;
+    nebula::history::write(chat_path(name), messages, cursor ? *cursor : scanned);
+}
+
+json load_chat(const std::string& name) {
+    if (is_transient_chat(name))
+        return load_transient_messages(name);
+    if (!chat_exists(name))
+        return json::array();
+    nebula::persistence::FileLock transaction(history_lock_target(name));
+    return read_chat_unlocked(name);
+}
+
+bool chat_history_empty(const std::string& name) {
+    nebula::platform::FileStamp stamp;
+    // Longer than an empty list with some space around it.
+    if (chat_history_stamp(name, stamp) && stamp.size > 16)
+        return false;
+    return load_chat(name).empty();
+}
+
+json load_chat_end(const std::string& name, std::size_t count) {
+    if (is_transient_chat(name) || !chat_exists(name)) {
+        json messages = load_chat(name);
+        if (messages.size() > count)
+            messages.erase(messages.begin(), messages.end() - static_cast<std::ptrdiff_t>(count));
+        return messages;
+    }
+    nebula::persistence::FileLock transaction(history_lock_target(name));
+    return nebula::history::read_last(chat_path(name), count);
+}
+
+ChatHistorySnapshot load_live_chat_snapshot(const std::string& name) {
+    if (is_transient_chat(name))
+        return load_chat_snapshot(name);
+    const json compact = load_session_compaction(name);
+    nebula::persistence::FileLock transaction(history_lock_target(name));
+    auto cursor = std::make_shared<nebula::history::Cursor>();
+    json messages = json::array();
+    json latest_request;
+    std::size_t latest_position = 0;
+    *cursor = nebula::history::scan(chat_path(name), [&](std::size_t position, const std::string& text) {
+        if (!sent_as_summary(compact, position) || text.find("\"list_subagents\"") != std::string::npos) {
+            messages.push_back(json::parse(text));
+            return;
+        }
+        messages.push_back(nebula::history::omitted_message());
+        if (text.find("\"user\"") == std::string::npos)
+            return;
+        if (json message = json::parse(text); is_user_request(message)) {
+            latest_request = std::move(message);
+            latest_position = position;
+        }
     });
-    const bool saved = needs_filter ? nebula::json_io::atomic_write_json(chat_path(name), durable_chat_messages(messages))
-                                    : nebula::json_io::atomic_write_json(chat_path(name), messages);
-    if (!saved)
-        throw std::runtime_error("Failed to save chat history");
+    if (!latest_request.is_null())
+        messages[latest_position] = std::move(latest_request);
+    // A summary of more messages than there are is not used, and a damaged file
+    // may be recovered from its copy.
+    if ((cursor->known && !cursor->complete) || compact.value("end_index", -1) >= static_cast<int>(messages.size()))
+        messages = read_chat_unlocked(name);
+    return {std::move(messages), history_revision(name), std::move(cursor)};
+}
+
+void omit_summarized_messages(const std::string& name, json& messages) {
+    const json compact = load_session_compaction(name);
+    if (is_transient_chat(name) || !messages.is_array() || compact.value("end_index", -1) >= static_cast<int>(messages.size()))
+        return;
+    std::size_t latest = messages.size();
+    while (latest > 0 && !is_user_request(messages[latest - 1]))
+        --latest;
+    for (std::size_t i = 0; i < messages.size(); ++i)
+        if (sent_as_summary(compact, i) && i + 1 != latest && messages[i].value("name", "") != "list_subagents")
+            messages[i] = nebula::history::omitted_message();
+}
+
+json with_omitted_messages(const std::string& name, json messages) {
+    json saved;
+    for (std::size_t i = 0; i < messages.size(); ++i) {
+        if (!nebula::history::is_omitted(messages[i]))
+            continue;
+        if (saved.is_null())
+            saved = load_chat(name);
+        if (i >= saved.size())
+            throw ChatHistoryConflict();
+        messages[i] = saved[i];
+    }
+    return messages;
 }
 
 void save_chat(const std::string& name, const json& messages) {
@@ -290,7 +373,7 @@ void update_chat(const std::string& name, const std::function<void(json&)>& muta
     if (is_transient_chat(name))
         throw std::invalid_argument("Cannot update transient chat storage");
     nebula::persistence::FileLock transaction(history_lock_target(name));
-    auto messages = load_chat(name);
+    auto messages = read_chat_unlocked(name);
     mutate(messages);
     // A passive no-op must not turn an unsaved session into an empty chat.
     if (messages.empty() && !chat_exists(name))
@@ -306,13 +389,17 @@ void read_chat_history(const std::string& name, const std::function<void(const s
 bool chat_history_stamp(const std::string& name, nebula::platform::FileStamp& out) {
     return !is_transient_chat(name) && nebula::platform::stat_file_stamp(chat_path(name), out);
 }
+std::string chat_history_revision(const std::string& name) {
+    return is_transient_chat(name) ? "transient" : history_revision(name);
+}
 ChatHistorySnapshot load_chat_snapshot(const std::string& name) {
     if (is_transient_chat(name))
-        return {load_transient_messages(name), "transient"};
+        return {load_transient_messages(name), "transient", nullptr};
     nebula::persistence::FileLock transaction(history_lock_target(name));
-    return {load_chat(name), history_revision(name)};
+    return {read_chat_unlocked(name), history_revision(name), nullptr};
 }
-std::string save_chat_snapshot(const std::string& name, const json& messages, const std::string& expected_revision) {
+std::string save_chat_snapshot(const std::string& name, const json& messages, const std::string& expected_revision,
+                               nebula::history::Cursor* cursor) {
     if (is_transient_chat(name))
         return "transient";
     if (expected_revision.empty())
@@ -320,7 +407,7 @@ std::string save_chat_snapshot(const std::string& name, const json& messages, co
     nebula::persistence::FileLock transaction(history_lock_target(name));
     if (history_revision(name) != expected_revision)
         throw ChatHistoryConflict();
-    save_chat_unlocked(name, messages);
+    save_chat_unlocked(name, messages, cursor);
     return history_revision(name);
 }
 
@@ -719,10 +806,11 @@ std::string fork_chat(const std::string& source, size_t through_message, const s
             throw ChatHistoryConflict();
         if (chat_namespace_exists(target) || fs::exists(fs::symlink_status(fs::path(chats_dir()) / target)))
             continue;
-        json messages = load_chat(source);
+        json messages = read_chat_unlocked(source);
         if (through_message >= messages.size() || (messages[through_message].value("role", "") != "assistant" &&
                                                    messages[through_message].value("role", "") != "tool_result"))
             throw std::invalid_argument("Fork point must be an assistant message");
+        const bool shortened = through_message + 1 < messages.size();
         messages.erase(messages.begin() + through_message + 1, messages.end());
         json settings = load_session_doc_raw(source);
         const auto saved_title = settings.value("display_name", "");
@@ -731,7 +819,7 @@ std::string fork_chat(const std::string& source, size_t through_message, const s
         settings.erase("opencode_session_id"); // Provider routing identity belongs to the new session.
         for (const auto* key : {"status", "terminal", "completion_id"})
             settings.erase(key);
-        if (through_message + 1 < load_chat(source).size())
+        if (shortened)
             settings.erase("compact");
         const auto sources = chat_storage_paths(source);
         const auto targets = chat_storage_paths(target);
@@ -803,7 +891,7 @@ std::string fork_chat(const std::string& source, size_t through_message, const s
 ChatHistorySnapshot pop_last_user_turn(const std::string& name, const std::string& expected_content, const json& expected_identity) {
     ChatStorageLocks transaction({name});
     transaction.lock_settings();
-    json messages = load_chat(name);
+    json messages = read_chat_unlocked(name);
     size_t user = messages.size();
     while (user > 0) {
         --user;
@@ -825,7 +913,7 @@ ChatHistorySnapshot pop_last_user_turn(const std::string& name, const std::strin
             throw std::invalid_argument("Cannot edit a message after a tool has been called");
     }
     messages.erase(messages.begin() + user, messages.end());
-    return {messages, history_revision(name)};
+    return {messages, history_revision(name), nullptr};
 }
 
 std::string active_chat() {

@@ -7,6 +7,7 @@
 #include "runtime/execution/run_context.hpp"
 #include "runtime/harness_messages.hpp"
 #include "runtime/usage/usage.hpp"
+#include "session/history_file.hpp"
 #include "session/session.hpp"
 #include "session/session_explain.hpp"
 #include "session/session_manager.hpp"
@@ -370,9 +371,24 @@ static int recent_tail_start(const json& projected, size_t budget) {
     return start;
 }
 
+// Whether a message that no summary stands for was left on disk.
+static bool lacks_messages(const json& messages, const json& compact) {
+    const int end = compact.is_object() && !compact.value("summary", "").empty() && compact.value("start_index", -1) == 0
+                        ? compact.value("end_index", -1)
+                        : -1;
+    const int kept_user = compact.is_object() ? compact.value("kept_user_index", -1) : -1;
+    const int size = messages.is_array() ? static_cast<int>(messages.size()) : 0;
+    for (int i = end < size ? end + 1 : 0; i < size; ++i)
+        if (nebula::history::is_omitted(messages[static_cast<size_t>(i)]))
+            return true;
+    return kept_user >= 0 && kept_user < size && nebula::history::is_omitted(messages[static_cast<size_t>(kept_user)]);
+}
+
 json effective_messages_for_session(const std::string& chat_name, const json& messages) {
-    json projected = project_messages_for_context(messages);
     json compact = load_session_compaction(chat_name);
+    if (lacks_messages(messages, compact))
+        return effective_messages_for_session(chat_name, with_omitted_messages(chat_name, messages));
+    json projected = project_messages_for_context(messages);
     if (!compact.is_object() || compact.empty())
         return clean_repeated_file_read_results(projected);
     prune_command_outputs(projected, compact.value("pruned_through", -1));
@@ -441,7 +457,7 @@ bool compact_session_context(const std::string& chat, const std::string& guidanc
     const json projected = project_messages_for_model(messages);
     const int end = compaction_end(projected, recent_tail_tokens(context_limits(chat)));
     if (end < 0)
-        return false;
+        return false; // Too short: such a chat has nothing left on disk either.
     const json previous = load_session_compaction(chat);
     int start = 0;
     std::string summary;
@@ -449,6 +465,10 @@ bool compact_session_context(const std::string& chat, const std::string& guidanc
         start = previous.value("end_index", -1) + 1;
         summary = previous.value("summary", "");
     }
+    // A summary that starts over, or ends earlier than the last one, is made
+    // from messages that may have been left on disk.
+    if ((start == 0 || start > end) && std::any_of(messages.begin(), messages.end(), nebula::history::is_omitted))
+        return compact_session_context(chat, guidance, with_omitted_messages(chat, messages), factory, stop);
     if (start > end)
         return false;
     std::string transcript;

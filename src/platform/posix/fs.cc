@@ -190,6 +190,28 @@ bool atomic_write_file(const std::string& path,
     return true;
 }
 
+bool rewrite_file_end(const std::string& path, std::uint64_t offset,
+                      const std::function<bool(const std::function<bool(const char*, std::size_t)>&)>& writer) {
+    const int fd = open(path.c_str(), O_WRONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    const auto position = static_cast<off_t>(offset);
+    bool ok = ftruncate(fd, position) == 0 && lseek(fd, position, SEEK_SET) == position;
+    try {
+        ok = ok && writer([fd](const char* data, std::size_t size) {
+                 return write_all(fd, data, size);
+             });
+    } catch (...) {
+        close(fd);
+        throw;
+    }
+    if (ok && fsync(fd) != 0)
+        ok = false;
+    if (close(fd) != 0)
+        ok = false;
+    return ok;
+}
+
 bool restrict_file_permissions(const fs::path& path) {
     return chmod(path.c_str(), 0600) == 0;
 }

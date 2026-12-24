@@ -212,6 +212,30 @@ bool atomic_write_file(const std::string& path,
     return true;
 }
 
+bool rewrite_file_end(const std::string& path, std::uint64_t offset,
+                      const std::function<bool(const std::function<bool(const char*, std::size_t)>&)>& writer) {
+    const HANDLE handle = CreateFileW(utf8_to_wide(path).c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                      FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+        return false;
+    LARGE_INTEGER position{};
+    position.QuadPart = static_cast<LONGLONG>(offset);
+    bool ok = SetFilePointerEx(handle, position, nullptr, FILE_BEGIN) && SetEndOfFile(handle);
+    try {
+        ok = ok && writer([handle](const char* data, std::size_t size) {
+                 return write_all_handle(handle, data, size);
+             });
+    } catch (...) {
+        CloseHandle(handle);
+        throw;
+    }
+    if (ok && !FlushFileBuffers(handle))
+        ok = false;
+    if (!CloseHandle(handle))
+        ok = false;
+    return ok;
+}
+
 bool restrict_file_permissions(const fs::path& /*path*/) {
     // Windows user profile folders inherit per-user ACLs by default.
     return true;
