@@ -7,7 +7,7 @@ Include this file and the licenses directory with source and binary releases.
 | Component | Included files | Version / origin | License |
 | --- | --- | --- | --- |
 | yyjson | `src/yyjson.c`, `include/yyjson.h` | ibireme/yyjson 0.13.0 | MIT |
-| cpp-httplib | `include/httplib.h` | yhirose/cpp-httplib 0.43.1 | MIT |
+| cpp-httplib (modified) | `include/httplib.h`, `src/httplib.cc` | yhirose/cpp-httplib 0.43.1, split in two files, with a fix for requests without a body | MIT |
 | linenoise (modified fork) | `src/linenoise.c`, `include/linenoise.h` | antirez/linenoise; upstream notices retained, original revision not recorded | BSD-2-Clause |
 | nanobench formatting configuration (adapted) | `.clang-format` | martinus/nanobench LLVM-based configuration | MIT |
 

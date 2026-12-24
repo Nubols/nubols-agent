@@ -6,6 +6,10 @@
 #include <string>
 #include <thread>
 
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 namespace {
 
 void require(bool condition, const std::string& message) {
@@ -42,9 +46,55 @@ private:
     std::filesystem::path path_;
 };
 
+// A browser's DELETE has no body and no Content-Length. The next request on the
+// connection must be answered at once, not taken for that body.
+void request_after_delete() {
+    httplib::Server server;
+    server.Delete("/file", [](const httplib::Request&, httplib::Response& res) {
+        res.status = 204;
+    });
+    server.Post("/file", [](const httplib::Request& req, httplib::Response& res) {
+        res.set_content("got " + req.body, "text/plain");
+    });
+    const int port = server.bind_to_any_port("127.0.0.1");
+    std::thread listening([&] {
+        server.listen_after_bind();
+    });
+    server.wait_until_ready();
+    const int client = socket(AF_INET, SOCK_STREAM, 0);
+    timeval limit{2, 0};
+    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(static_cast<uint16_t>(port));
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    require(connect(client, reinterpret_cast<sockaddr*>(&address), sizeof address) == 0, "connect to the test server");
+    const auto exchange = [&](const std::string& request, const std::string& until) {
+        require(send(client, request.data(), request.size(), 0) == static_cast<ssize_t>(request.size()), "send a request");
+        std::string answer;
+        char bytes[1024];
+        while (answer.find(until) == std::string::npos) {
+            const auto count = recv(client, bytes, sizeof bytes, 0);
+            if (count <= 0)
+                break;
+            answer.append(bytes, static_cast<size_t>(count));
+        }
+        return answer.find(until) != std::string::npos;
+    };
+    for (int round = 0; round < 2; ++round) {
+        require(exchange("DELETE /file HTTP/1.1\r\nHost: x\r\n\r\n", "\r\n\r\n"), "a DELETE without a body is answered");
+        require(exchange("POST /file HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhello", "got hello"),
+                "the request after a DELETE is answered at once");
+    }
+    close(client);
+    server.stop();
+    listening.join();
+}
+
 } // namespace
 
 int main() {
+    request_after_delete();
     TempHome home;
     unsetenv("NUBOLS_HTTP_PORT");
     require(load_http_port() == 7777, "default runtime port is retained");
