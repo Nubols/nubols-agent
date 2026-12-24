@@ -22,8 +22,6 @@ bool antigravity_cached_authenticated();
 std::string antigravity_executable();
 // Drops the cached sign-in check, e.g. after running `agy acp --login`.
 void antigravity_forget_status();
-// Starts a process ahead of the chat's next turn, unless it has one already.
-void antigravity_prewarm(const std::string& chat = "");
 // Closes processes no turn has used for a while.
 void antigravity_close_idle();
 std::vector<RuntimeModelInfo> antigravity_models(const nebula::Json& status);
