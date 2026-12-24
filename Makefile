@@ -322,7 +322,7 @@ eval: nubols
 	python3 -B profiling/coding_tasks/eval.py --binary ./nubols --model "$(MODEL)" --output "$(EVAL_OUT)" $(if $(BASELINE),--baseline "$(BASELINE)")
 -include $(ALL_OBJS:.o=.d)
 
-# Embed the tracked Configurer and Default profiles; user agent files override these fallbacks.
+# Embed the tracked Configurer and Default profiles and the base instructions; user agent files override these fallbacks.
 $(OBJ_DIR)/generated/configurer_profile.hpp: resources/agents/configurer.md
 	@mkdir -p $(@D)
 	@printf 'static constexpr const char kConfigurerProfile[] =\n' > $@.tmp
@@ -337,7 +337,14 @@ $(OBJ_DIR)/generated/default_profile.hpp: resources/agents/default.md
 	@printf ';\n' >> $@.tmp
 	@mv $@.tmp $@
 
-$(OBJ_DIR)/config/builtin_agents.o: $(SRC_DIR)/config/builtin_agents.cc $(OBJ_DIR)/generated/configurer_profile.hpp $(OBJ_DIR)/generated/default_profile.hpp
+$(OBJ_DIR)/generated/nubols_instructions.hpp: resources/agents/instructions.md
+	@mkdir -p $(@D)
+	@printf 'static constexpr const char kNubolsInstructions[] =\n' > $@.tmp
+	@sed 's/\\/\\\\/g;s/"/\\"/g;s/^/"/;s/$$/\\n"/' $< >> $@.tmp
+	@printf ';\n' >> $@.tmp
+	@mv $@.tmp $@
+
+$(OBJ_DIR)/config/builtin_agents.o: $(SRC_DIR)/config/builtin_agents.cc $(OBJ_DIR)/generated/configurer_profile.hpp $(OBJ_DIR)/generated/default_profile.hpp $(OBJ_DIR)/generated/nubols_instructions.hpp
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -I$(OBJ_DIR)/generated -c $< -o $@
 

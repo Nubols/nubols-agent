@@ -1,4 +1,5 @@
 #include "http/session_json.hpp"
+#include "config/builtin_agents.hpp"
 #include "runtime/configuration/configuration.hpp"
 #include "runtime/configuration/tool_catalog.hpp"
 
@@ -84,6 +85,8 @@ json agent_definition_json(const AgentDef& ag, bool include_agent_name) {
     if (ag.security_mode)
         out["security_mode"] = security_mode_name(*ag.security_mode);
 
+    if (!ag.base_instructions)
+        out["base_instructions"] = false;
     if (!ag.permissions.empty()) {
         json tools = json::object();
         for (auto& [k, v] : ag.permissions)
@@ -118,6 +121,8 @@ json agents_index_json() {
     }
     json default_entry = {{"name", "Default"}, {"icon", ""}};
     default_entry.update(default_agent_definition_json());
+    // What an editor shows for Default and goes back to.
+    default_entry["instructions"] = bundled_instructions();
     return json{{"agents", arr}, {"default", std::move(default_entry)}};
 }
 

@@ -136,6 +136,8 @@ AgentDef parse_agent_md(const std::string& content) {
             def.thinking = (val == "true");
         else if (key == "auto_summarize")
             def.auto_summarize = (val == "true");
+        else if (key == "base_instructions")
+            def.base_instructions = val != "false";
         else if (key == "security_mode")
             def.security_mode = parse_security_mode(val);
         else if (key == "temperature") {
@@ -194,6 +196,8 @@ std::string serialize_agent_md(const AgentDef& def) {
         out << "auto_summarize: " << (*def.auto_summarize ? "true" : "false") << "\n";
     if (def.security_mode)
         out << "security_mode: " << security_mode_name(*def.security_mode) << "\n";
+    if (!def.base_instructions)
+        out << "base_instructions: false\n";
     if (!def.permissions.empty()) {
         out << "tools:\n";
         std::vector<std::pair<std::string, std::string>> entries(def.permissions.begin(), def.permissions.end());

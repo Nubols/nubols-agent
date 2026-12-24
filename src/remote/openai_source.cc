@@ -108,16 +108,7 @@ json build_openai_chat_completions_request(const json& agent_req, const json& cf
                 {"top_p", cfg.value("top_p", 0.95)},
                 {"max_tokens", agent_req.value("max_tokens", cfg.value("max_tokens", 16384))}};
 
-    // The hard-prompt section contains a text-based tool protocol
-    // ("output JSON {\"tool\":{...}}") that conflicts with native tool_calls.
-    // Strip it; keep only the soft instructions after the separator.
-    std::string system = agent_req.value("system", "");
-    {
-        static const std::string sep = "\n---\n\n";
-        auto pos = system.find(sep);
-        if (pos != std::string::npos)
-            system = system.substr(pos + sep.size());
-    }
+    const std::string system = agent_req.value("system", "");
     // Tools
     remote::ToolNameMap names;
     if (agent_req.contains("tools") && !agent_req["tools"].empty()) {

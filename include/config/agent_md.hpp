@@ -31,6 +31,8 @@ struct AgentDef {
 
     // ── System prompt body (replaces rules) ───────────────────────
     std::string prompt;
+    // Nubols' own instructions come before the body. false: the body is used in their place.
+    bool base_instructions = true;
 
     // ── Metadata ──────────────────────────────────────────────────────────────
     std::string name;            // stem of the .md file; empty if parsed inline

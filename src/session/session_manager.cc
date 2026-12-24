@@ -1,6 +1,7 @@
 #include "session/session_manager.hpp"
 #include "agent/prompt.hpp"
 #include "agent/subagent.hpp"
+#include "config/builtin_agents.hpp"
 #include "config/config.hpp"
 #include "config/mcp.hpp"
 #include "config/rules.hpp"
@@ -150,8 +151,8 @@ std::string Session::effective_reasoning_effort() const {
 }
 
 std::string Session::effective_system_prompt(std::vector<nebula::runtime::CapabilityRule>* resolved_rules) const {
-    json tools = effective_tools_json();
-    std::string hard = build_hard_prompt(tools, effective_model());
+    std::string hard =
+        build_hard_prompt(agent && !agent->base_instructions ? agent->prompt : bundled_instructions(), effective_model());
     const auto working_directory = load_session_cwd(chat_name);
     hard += "\n\n## Working directory\n\nThis session's current working directory is " + working_directory +
             ". Resolve relative file paths and commands here. The application's storage directory is not the session project.";

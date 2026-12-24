@@ -82,12 +82,6 @@ void append_content(json& messages, const std::string& role, json block) {
     messages.push_back({{"role", role}, {"content", json::array({std::move(block)})}});
 }
 
-std::string soft_system_prompt(const std::string& system) {
-    static const std::string separator = "\n---\n\n";
-    const auto position = system.find(separator);
-    return position == std::string::npos ? system : system.substr(position + separator.size());
-}
-
 json effective_settings() {
     json settings = config_with_default_agent();
     const std::string& session_name = current_run_session_name();
@@ -350,7 +344,7 @@ json build_anthropic_messages_request(const json& agent_request, const json& set
         {"messages", std::move(messages)},
         {"stream", true},
     };
-    const std::string system = soft_system_prompt(agent_request.value("system", ""));
+    const std::string system = agent_request.value("system", "");
     if (!system.empty())
         request["system"] = system;
     if (!tools.empty()) {
