@@ -103,6 +103,25 @@ int main() {
     check(rules.size() == 5 && rules[3].content == "renamed rules", "agent-selected rules precede agent body");
     const auto rendered = nebula::runtime::render_rules(rules);
     check(session.effective_system_prompt().find(rendered) != std::string::npos, "prompt uses the resolved inspection rules verbatim");
+    {
+        const auto has = [&](const Session& value, const std::string& text) {
+            return value.effective_system_prompt().find(text) != std::string::npos;
+        };
+        Session own = session;
+        own.model = "test-model";
+        own.agent = parse_agent_md("---\nbase_instructions: false\n---\n\nOnly {{model}} on {{date}}, {{other}} {{.\n");
+        check(serialize_agent_md(*own.agent).find("base_instructions: false\n") != std::string::npos, "the choice survives a save");
+        check(own.effective_system_prompt().rfind("Only test-model on 20", 0) == 0 && has(own, ", {{other}} {{.\n"),
+              "an agent's own instructions open the prompt with date and model filled in");
+        check(!has(own, "You are Nubols") && has(own, "## Working directory") && has(own, "## Security mode") &&
+                  has(own, "nested project rules"),
+              "they replace Nubols' instructions, not the session's context or project rules");
+        check(!has(own, "renamed rules"), "a named agent's body still replaces rule files");
+        own.default_profile = true;
+        check(has(own, "renamed rules"), "Default keeps the rule files when its instructions are edited");
+        own.agent->base_instructions = true;
+        check(has(own, "You are Nubols") && has(own, "Only test-model on 20"), "otherwise the body follows Nubols' instructions");
+    }
     auto live = SessionManager::instance().get_or_create("rules-test");
     SessionManager::instance().set_cwd("rules-test", session.cwd);
     json messages = json::array();

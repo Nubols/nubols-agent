@@ -1,6 +1,7 @@
 #include "config/builtin_agents.hpp"
 #include "configurer_profile.hpp"
 #include "default_profile.hpp"
+#include "nubols_instructions.hpp"
 #include "util/crypto.hpp"
 #include <cstring>
 
@@ -22,6 +23,10 @@ AgentDef bundled_configurer() {
 
 AgentDef bundled_default() {
     return bundled(kDefaultProfile, "Default", "default");
+}
+
+const char* bundled_instructions() {
+    return kNubolsInstructions;
 }
 
 const char* bundled_default_markdown() {

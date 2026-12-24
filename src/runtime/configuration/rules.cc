@@ -1,3 +1,4 @@
+#include "agent/prompt.hpp"
 #include "runtime/configuration/capabilities.hpp"
 #include "session/session_manager.hpp"
 #include <algorithm>
@@ -7,6 +8,8 @@
 namespace nebula::runtime {
 std::vector<CapabilityRule> effective_rules(const Session& session) {
     const auto snapshot = capabilities(session.cwd);
+    // Used in place of Nubols' instructions, the body opens the prompt instead (effective_system_prompt).
+    const bool replaces_base = session.agent && !session.agent->base_instructions;
     std::vector<CapabilityRule> result;
     std::set<std::string> seen;
     for (const auto& rule : snapshot->rules)
@@ -35,19 +38,20 @@ std::vector<CapabilityRule> effective_rules(const Session& session) {
             const auto& filter = session.agent->rules;
             if (filter && std::find(filter->begin(), filter->end(), rule.source.name) == filter->end())
                 continue;
-            if (!filter && !session.agent->prompt.empty())
+            // Default with its instructions edited is still Default: it keeps the rule files.
+            if (!filter && !session.agent->prompt.empty() && !(replaces_base && session.default_profile))
                 continue;
         }
         if (!rule.content.empty())
             result.push_back(rule);
     }
-    if (session.agent && !session.agent->prompt.empty()) {
+    if (session.agent && !session.agent->prompt.empty() && !replaces_base) {
         CapabilitySource source{
             "agent", session.agent->name, session.agent->source_file.empty() ? "(inline)" : session.agent->source_file, "session", {}};
         for (const auto& candidate : snapshot->sources)
             if (candidate.path == session.agent->source_file)
                 source = candidate;
-        result.push_back({std::move(source), session.agent->prompt});
+        result.push_back({std::move(source), render_instructions(session.agent->prompt, session.effective_model())});
     }
     return result;
 }

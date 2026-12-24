@@ -1,6 +1,7 @@
 #include "agent/prompt.hpp"
 #include "agent/subagent.hpp"
 #include "agent/tool_executor.hpp"
+#include "config/builtin_agents.hpp"
 #include "runtime/execution/run_context.hpp"
 #include "runtime/execution/run_registry.hpp"
 #include "session/session.hpp"
@@ -580,7 +581,7 @@ int main() {
                    1) == 0,
             "set external system context");
     json definitions = ToolRegistry::instance().definitions();
-    const std::string prompt = build_hard_prompt(definitions, "test-model");
+    const std::string prompt = build_hard_prompt(bundled_instructions(), "test-model");
     require(prompt.find("## Available Tools") == std::string::npos && prompt.find("### bash") == std::string::npos,
             "tools reach providers natively; the system prompt does not repeat them");
     require(prompt.find("Ask the user to run /agent configurer") != std::string::npos &&

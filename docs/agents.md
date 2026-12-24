@@ -87,6 +87,7 @@ All fields are optional. When absent a named agent inherits the [Default agent](
 | `reasoning_effort` | string | Requested effort; accepted values and applicability depend on provider/model. Session overrides take precedence. |
 | `context_limit` | integer | Overrides the displayed context limit. Auto-compaction triggers at 80% of the input budget; for models with an unknown window it uses 250,000 estimated tokens |
 | `auto_summarize` | boolean | Auto-compact when over `context_limit` |
+| `base_instructions` | boolean | `false` uses the body in place of Nubols' own instructions. Default `true`. See [Body](#body). |
 | `security_mode` | string | `default`, `sandbox`, or `full`. A session override takes precedence. |
 | `description` | string | Human-readable description (shown in `GET /sessions`) |
 | `icon` | string | Icon the apps show for the agent (for example `search`, `code`, `rocket`); chosen by clicking the icon on its card. Unknown names show the usual robot. |
@@ -181,7 +182,23 @@ and agent keys in `config.json` are ignored and reported as leftovers.
 
 ### Body
 
-Everything after the closing `---` is the session's own system prompt. It **replaces** the rule files that would otherwise be loaded.
+Everything after the closing `---` is the agent's instructions. They follow Nubols' own instructions (how to work, edit, communicate and use tools) and **replace** the rule files that would otherwise be loaded.
+
+Two variables are filled in: `{{date}}` (such as `2026-12-25`) and `{{model}}`. Any other braces stay as written.
+
+To use the body **in place of** Nubols' own instructions, set `base_instructions: false`:
+
+```markdown
+---
+base_instructions: false
+---
+
+You are a release bot. Today is {{date}}.
+```
+
+The Default agent is edited the same way. The apps show Nubols' instructions as its text; saving a changed text writes this setting, and **Reset** goes back to the text Nubols ships, which updates with each release. An edited text does not. Default keeps its rule files either way.
+
+The working directory, security mode, skills, MCP servers and project `AGENTS.md` rules are always added after the instructions.
 
 If `rules:` is also set, those rule files come first, then the body. This lets a custom persona reuse shared guidelines.
 

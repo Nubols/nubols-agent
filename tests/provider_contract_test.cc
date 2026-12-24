@@ -25,7 +25,7 @@ void require(bool condition, const std::string& message) {
 
 json fixture_request() {
     return {
-        {"system", "hard tool protocol\n---\n\nYou are concise."},
+        {"system", "Base instructions.\n---\n\nYou are concise."},
         {"tools", json::array({{
                       {"name", "read file"},
                       {"description", "Read a file"},
@@ -45,8 +45,8 @@ void request_contracts() {
 
     const json chat = build_openai_chat_completions_request(request, {{"model", "glm-5.3"}, {"max_tokens", 1024}}, &names);
     require(chat["model"] == "glm-5.3" && chat["stream"] == true, "Chat Completions request selects the routed model and streaming");
-    require(chat["messages"][0]["role"] == "system" && chat["messages"][0]["content"] == "You are concise.",
-            "Chat Completions strips the legacy hard tool prompt");
+    require(chat["messages"][0]["role"] == "system" && chat["messages"][0]["content"] == request["system"],
+            "Chat Completions sends the whole system prompt");
     require(chat["tools"][0]["type"] == "function" && names.api_to_internal.at("read_file") == "read file",
             "Chat Completions emits native tools with reversible safe names");
 
@@ -68,8 +68,8 @@ void request_contracts() {
     require(codex_responses["prompt_cache_key"] == "nubols:test", "Codex can add cache metadata without changing the wire adapter");
 
     const json anthropic = build_anthropic_messages_request(request, {{"model", "minimax-m3"}, {"max_tokens", 2048}}, &names);
-    require(anthropic["model"] == "minimax-m3" && anthropic["system"] == "You are concise.",
-            "Messages emits the routed model and soft system prompt");
+    require(anthropic["model"] == "minimax-m3" && anthropic["system"] == request["system"],
+            "Messages emits the routed model and the whole system prompt");
     require(anthropic["messages"][1]["content"][0]["type"] == "tool_use" &&
                 anthropic["messages"][2]["content"][0]["type"] == "tool_result",
             "Messages preserves native tool use and result blocks");
