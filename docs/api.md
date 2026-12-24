@@ -388,8 +388,7 @@ runs after the stopped turn. The request is `404` if no turn is active.
 
 The session state without `llm_request_log`, the record of every model request,
 which grows with the chat. Clients that only show the session's agent, model,
-effort and security should ask for this view. Add `opened=1` when the chat is on
-screen: the runtime then gets its model's local helper ready for the next message.
+effort and security should ask for this view.
 
 ### `GET /chat/:name?view=outline`
 

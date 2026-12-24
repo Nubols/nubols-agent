@@ -37,7 +37,6 @@ using namespace std::chrono_literals;
 constexpr auto kStartupLimit = 90s;
 constexpr auto kQuietLimit = 10min;
 constexpr auto kIdleSession = 30min;
-constexpr auto kIdleStandby = 10min;
 
 // Tests shorten how long an unused process may stay.
 std::chrono::seconds idle_limit(std::chrono::seconds usual) {
@@ -405,48 +404,6 @@ bool init_supports_system_prompt_append(const json& init) {
            caps["_meta"]["antigravity"]["systemPrompt"].value("append", false);
 }
 
-struct StandbyProcess {
-    std::unique_ptr<AcpProcess> proc;
-    std::string executable;
-    SecurityMode security_mode = SecurityMode::Default;
-    bool supports_system_prompt_append = false;
-    std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now();
-};
-
-std::mutex standby_mutex;
-StandbyProcess standby_process;
-
-void stash_standby_process(StandbyProcess candidate) {
-    const std::lock_guard lock(standby_mutex);
-    std::swap(standby_process, candidate);
-}
-
-std::optional<StandbyProcess> take_standby_process(const std::string& exe, SecurityMode mode) {
-    const std::lock_guard lock(standby_mutex);
-    if (!standby_process.proc || standby_process.proc->ended() || standby_process.executable != exe ||
-        standby_process.security_mode != mode)
-        return std::nullopt;
-    StandbyProcess out = std::move(standby_process);
-    standby_process = {};
-    return out;
-}
-
-void clear_standby_process() {
-    const std::lock_guard lock(standby_mutex);
-    standby_process = {};
-}
-
-bool has_standby_process(const std::string& exe, SecurityMode mode) {
-    const std::lock_guard lock(standby_mutex);
-    return standby_process.proc && !standby_process.proc->ended() && standby_process.executable == exe &&
-           standby_process.security_mode == mode;
-}
-
-std::atomic<bool> prewarm_running{false};
-// Set when an Antigravity turn is likely soon: the next check then keeps its
-// process for it. Any other check closes the process, which holds ~270 MB.
-std::atomic<bool> standby_wanted{false};
-
 CachedStatus probe_status() {
     if (g_stop.load())
         return {{{"status", "error"}, {"authenticated", false}}, {}, {}, {}};
@@ -476,10 +433,6 @@ CachedStatus probe_status() {
         return {{{"status", "error"}, {"authenticated", false}}, {}, {}, negative_expiry()};
     }
     auto parsed = parse_acp_models(*session);
-    // Keep the initialized process warm so the first chat turn skips the ~1.7s
-    // language-server cold start and only pays a ~35ms session/new.
-    if (standby_wanted.exchange(false))
-        stash_standby_process(StandbyProcess{std::move(proc), exe, SecurityMode::Default, init_supports_system_prompt_append(*init)});
     return {{{"status", "connected"}, {"authenticated", true}, {"executable", exe}},
             std::move(parsed.models),
             std::move(parsed.variants),
@@ -495,12 +448,11 @@ std::optional<json> recent_status() {
 
 // Each check starts a whole agy process, so callers that arrive during one
 // wait for its answer instead of starting their own.
-json check_status(const std::function<bool()>& needed) {
+json check_status() {
     static std::mutex probe_mutex;
     const std::lock_guard probing(probe_mutex);
-    if (!needed())
-        if (auto status = recent_status())
-            return *status;
+    if (auto status = recent_status())
+        return *status;
     unsigned generation = 0;
     {
         const std::lock_guard lock(status_mutex);
@@ -814,13 +766,6 @@ std::shared_ptr<WarmSession> get_warm_session(const std::string& key) {
     return entry;
 }
 
-bool has_warm_session(const std::string& key) {
-    const std::lock_guard lock(sessions_mutex);
-    const auto found = warm_sessions.find(key);
-    // A running turn holds its own reference and may be replacing the process.
-    return found != warm_sessions.end() && (found->second.use_count() > 1 || (found->second->proc && !found->second->proc->ended()));
-}
-
 void drop_warm_session(const std::string& key) {
     const std::lock_guard lock(sessions_mutex);
     warm_sessions.erase(key);
@@ -1013,34 +958,27 @@ private:
             warm_->current_model.clear();
             warm_->thinking_config_id.clear();
             warm_->variants.clear();
-            if (auto standby = take_standby_process(exe, security_mode_)) {
-                warm_->proc = std::move(standby->proc);
-                warm_->executable = exe;
-                warm_->security_mode = security_mode_;
-                warm_->supports_system_prompt_append = standby->supports_system_prompt_append;
-            } else {
-                warm_->proc = std::make_unique<AcpProcess>();
-                if (!warm_->proc->start(exe, security_mode_)) {
-                    drop_warm_session(chat_key_);
-                    pending_.push_back(Event::error_event("Could not start agy acp process."));
-                    return false;
-                }
-                json err;
-                const auto init = rpc_call(*warm_->proc, "initialize",
-                                           {{"protocolVersion", 1},
-                                            {"clientCapabilities", json::object()},
-                                            {"clientInfo", {{"name", "nubols"}, {"version", nebula::runtime::kVersion}}}},
-                                           kStartupLimit, stop_flag_, &err);
-                if (!init) {
-                    drop_warm_session(chat_key_);
-                    pending_.push_back(Event::error_event(is_auth_error(err) ? "Sign in with /auth antigravity first."
-                                                                             : "Antigravity ACP initialize failed."));
-                    return false;
-                }
-                warm_->executable = exe;
-                warm_->security_mode = security_mode_;
-                warm_->supports_system_prompt_append = init_supports_system_prompt_append(*init);
+            warm_->proc = std::make_unique<AcpProcess>();
+            if (!warm_->proc->start(exe, security_mode_)) {
+                drop_warm_session(chat_key_);
+                pending_.push_back(Event::error_event("Could not start agy acp process."));
+                return false;
             }
+            json err;
+            const auto init = rpc_call(*warm_->proc, "initialize",
+                                       {{"protocolVersion", 1},
+                                        {"clientCapabilities", json::object()},
+                                        {"clientInfo", {{"name", "nubols"}, {"version", nebula::runtime::kVersion}}}},
+                                       kStartupLimit, stop_flag_, &err);
+            if (!init) {
+                drop_warm_session(chat_key_);
+                pending_.push_back(Event::error_event(is_auth_error(err) ? "Sign in with /auth antigravity first."
+                                                                         : "Antigravity ACP initialize failed."));
+                return false;
+            }
+            warm_->executable = exe;
+            warm_->security_mode = security_mode_;
+            warm_->supports_system_prompt_append = init_supports_system_prompt_append(*init);
         }
         bool fresh_session = false;
         if (warm_->session_id.empty() || warm_->cwd != cwd || warm_->mcp_fingerprint != mcp_fingerprint) {
@@ -1480,40 +1418,13 @@ void antigravity_forget_status() {
         cached_status = {};
         ++status_generation;
     }
-    clear_standby_process();
     clear_warm_sessions();
-}
-
-void antigravity_prewarm(const std::string& chat) {
-    const std::string exe = executable_path();
-    if (exe.empty() || has_standby_process(exe, SecurityMode::Default) || (!chat.empty() && has_warm_session(chat)))
-        return;
-    bool expected = false;
-    if (!prewarm_running.compare_exchange_strong(expected, true))
-        return;
-    standby_wanted = true;
-    std::thread([exe] {
-        try {
-            check_status([&] {
-                return !has_standby_process(exe, SecurityMode::Default);
-            });
-        } catch (...) {
-        }
-        standby_wanted = false;
-        prewarm_running = false;
-    }).detach();
 }
 
 void antigravity_close_idle() {
     const auto now = std::chrono::steady_clock::now();
-    // Closing waits for the process to exit, so it happens after the locks.
-    StandbyProcess standby;
+    // Closing waits for the process to exit, so it happens after the lock.
     std::vector<std::shared_ptr<WarmSession>> idle;
-    {
-        const std::lock_guard lock(standby_mutex);
-        if (standby_process.proc && (now - standby_process.since > idle_limit(kIdleStandby) || standby_process.proc->ended()))
-            std::swap(standby, standby_process);
-    }
     const std::lock_guard lock(sessions_mutex);
     for (auto it = warm_sessions.begin(); it != warm_sessions.end();) {
         // A running turn holds its own reference.
@@ -1529,9 +1440,7 @@ void antigravity_close_idle() {
 nebula::Json antigravity_status() {
     if (auto status = recent_status())
         return *status;
-    auto status = check_status([] {
-        return false;
-    });
+    auto status = check_status();
     if (status.value("status", "") == "signed_out")
         nebula::runtime::forget_plan_windows("antigravity");
     return status;

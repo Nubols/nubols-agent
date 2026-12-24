@@ -150,8 +150,6 @@ DefaultModelSaved save_default_model(const std::string& provider, const std::str
         if (!effort.empty())
             agent.reasoning_effort = effort;
     });
-    if (provider == "antigravity")
-        antigravity_prewarm();
     if (load_config().value("provider", "") != provider)
         return {false, "This project's configuration still takes precedence."};
     if (const char* env = std::getenv("NUBOLS_MODEL"); env && *env && model != env)
@@ -172,8 +170,6 @@ void prefetch_models() {
     prefetch_running = true;
     prefetch_thread = std::thread([] {
         try {
-            if (load_config().value("provider", "") == "antigravity")
-                antigravity_prewarm();
             auto claude = std::async(std::launch::async, [] {
                 return claude_cli_models(claude_cli_status());
             });
