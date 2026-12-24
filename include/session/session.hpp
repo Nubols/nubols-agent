@@ -161,8 +161,9 @@ public:
 // Capture and retain this revision with the mutable history. Snapshot metadata
 // never enters the message array or the provider context.
 ChatHistorySnapshot load_chat_snapshot(const std::string& name);
-// The saved history file; empty for a transient chat, which has none.
-std::string chat_history_path(const std::string& name);
+// Calls `read` with the saved history file while no one saves it: Windows cannot
+// replace a file that is being read. Not called for a transient chat.
+void read_chat_history(const std::string& name, const std::function<void(const std::string& path)>& read);
 // Identifies the saved history file without reading it. False when there is none.
 bool chat_history_stamp(const std::string& name, nebula::platform::FileStamp& out);
 std::string save_chat_snapshot(const std::string& name, const json& messages, const std::string& expected_revision);

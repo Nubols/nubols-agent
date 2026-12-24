@@ -1066,37 +1066,42 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
             }
         } trim_on_exit;
         // One page, or the outline, without loading the whole history.
-        const std::string file = chat_history_path(name);
-        if (!file.empty() && ((view.empty() && limit) || view == "outline")) {
+        if ((view.empty() && limit) || view == "outline") {
             static nebula::http::ChatIndexCache indexes;
-            auto index = view == "outline" ? nullptr : indexes.get(file);
-            if (!index) {
-                json outline;
-                if (auto built = nebula::http::index_chat_file(file, &outline)) {
+            json outline, page;
+            std::shared_ptr<const nebula::http::ChatFileIndex> index;
+            read_chat_history(name, [&](const std::string& file) {
+                index = view == "outline" ? nullptr : indexes.get(file);
+                if (!index) {
+                    auto built = nebula::http::index_chat_file(file, &outline);
+                    if (!built)
+                        return;
                     index = std::make_shared<const nebula::http::ChatFileIndex>(std::move(*built));
                     indexes.put(file, index);
-                    std::string text =
-                        json{{"chat", name}, {"history_revision", index->revision}, {"outline", std::move(outline)}}.dump();
-                    // The outline is asked for right after the page.
-                    views.put(outline_key, index->stamp, text);
-                    if (view == "outline") {
-                        res.set_content(std::move(text), "application/json");
-                        return;
-                    }
                 }
+                if (view.empty())
+                    if (auto found = nebula::http::read_chat_page(file, *index, limit, before))
+                        page = std::move(*found);
+            });
+            std::string text;
+            if (outline.is_array() && index) {
+                text = json{{"chat", name}, {"history_revision", index->revision}, {"outline", std::move(outline)}}.dump();
+                // The outline is asked for right after the page.
+                views.put(outline_key, index->stamp, text);
             }
-            if (index)
-                if (auto page = nebula::http::read_chat_page(file, *index, limit, before)) {
-                    for (auto& message : (*page)["messages"])
-                        message["history_revision"] = index->revision;
-                    (*page)["chat"] = name;
-                    (*page)["history_revision"] = index->revision;
-                    std::string text = page->dump();
-                    if (latest_page)
-                        views.put(page_key, index->stamp, text);
-                    res.set_content(std::move(text), "application/json");
-                    return;
-                }
+            if (page.is_object()) {
+                for (auto& message : page["messages"])
+                    message["history_revision"] = index->revision;
+                page["chat"] = name;
+                page["history_revision"] = index->revision;
+                text = page.dump();
+                if (latest_page)
+                    views.put(page_key, index->stamp, text);
+            }
+            if (page.is_object() || (view == "outline" && !text.empty())) {
+                res.set_content(std::move(text), "application/json");
+                return;
+            }
         }
         const auto snapshot = load_chat_snapshot(name);
         // Written while it was read: the stamp may be of the older history.

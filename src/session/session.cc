@@ -297,8 +297,11 @@ void update_chat(const std::string& name, const std::function<void(json&)>& muta
         return;
     save_chat_unlocked(name, messages);
 }
-std::string chat_history_path(const std::string& name) {
-    return is_transient_chat(name) ? std::string{} : chat_path(name);
+void read_chat_history(const std::string& name, const std::function<void(const std::string& path)>& read) {
+    if (is_transient_chat(name))
+        return;
+    nebula::persistence::FileLock transaction(history_lock_target(name));
+    read(chat_path(name));
 }
 bool chat_history_stamp(const std::string& name, nebula::platform::FileStamp& out) {
     return !is_transient_chat(name) && nebula::platform::stat_file_stamp(chat_path(name), out);
