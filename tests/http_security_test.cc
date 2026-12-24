@@ -198,6 +198,11 @@ int main() {
     require(preflight->get_header_value_count("Access-Control-Allow-Methods") == 1, "preflight emits one allow-methods header");
     require(preflight->get_header_value("Access-Control-Allow-Headers").find("Authorization") != std::string::npos,
             "preflight permits the bearer header");
+    require(preflight->get_header_value("Access-Control-Allow-Headers").find("If-Match") != std::string::npos,
+            "preflight permits the revision header a delete carries");
+    for (const char* method : {"PUT", "PATCH", "DELETE"})
+        require(preflight->get_header_value("Access-Control-Allow-Methods").find(method) != std::string::npos,
+                "preflight permits every method the interface uses");
 
     auto rejected_preflight =
         client.Options("/control", {{"Origin", "https://evil.example"}, {"Access-Control-Request-Method", "GET"}});

@@ -2,6 +2,7 @@
 
 #include "config/config.hpp"
 #include "config/env.hpp"
+#include "http/response.hpp"
 #include "session/session.hpp"
 #include "util/debug_log.hpp"
 
@@ -113,8 +114,7 @@ void apply_cors(const httplib::Request& request, httplib::Response& response, co
     if (!origin_allowed(request, config))
         return;
     response.set_header("Access-Control-Allow-Origin", request.get_header_value("Origin"));
-    response.set_header("Access-Control-Allow-Headers", "Authorization, Content-Type");
-    response.set_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+    nebula::http::set_cors(response);
     response.set_header("Vary", "Origin");
 }
 
