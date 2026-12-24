@@ -128,6 +128,8 @@ AgentDef parse_agent_md(const std::string& content) {
             def.model = val;
         else if (key == "description")
             def.description = val;
+        else if (key == "icon")
+            def.icon = val;
         else if (key == "reasoning_effort")
             def.reasoning_effort = val;
         else if (key == "thinking")
@@ -174,6 +176,8 @@ std::string serialize_agent_md(const AgentDef& def) {
     out << "---\n";
     if (!def.description.empty())
         out << "description: " << def.description << "\n";
+    if (!def.icon.empty())
+        out << "icon: " << def.icon << "\n";
     if (def.model)
         out << "model: " << *def.model << "\n";
     if (def.temperature)

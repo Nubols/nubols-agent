@@ -380,7 +380,7 @@ void setup_configuration_routes(httplib::Server& svr) {
             res.set_content(json{{"error", error.what()}}.dump(), "application/json");
         }
     });
-    svr.Delete(R"(/capabilities/(skills|rules|commands|hooks|mcps)/([^/]+))",
+    svr.Delete(R"(/capabilities/(agents|skills|rules|commands|hooks|mcps)/([^/]+))",
                [document_error](const httplib::Request& req, httplib::Response& res) {
                    set_cors(res);
                    try {

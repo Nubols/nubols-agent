@@ -1050,8 +1050,10 @@ Commands are saved as `.nubols/commands/<name>.md` prompt files and rules as `.n
 runtime capability catalogue; agent edits also refresh loaded profiles.
 Existing `PUT /agents/:name` and `PUT /capabilities/{skills|rules|commands}/:name`
 delegate to the same service and also require `expected_revision` in their
-existing request body. Text-capability deletes require the captured revision in
-the `If-Match` header. They return 409 when stale and 428 when absent.
+existing request body. `DELETE /capabilities/agents/:name` deletes an agent's
+file and changes the chats that used it to Default; the built-in Default and
+Configurer are refused with 400. Agent and
+text-capability deletes require the captured revision in the `If-Match` header. They return 409 when stale and 428 when absent.
 The document read response includes parsed `agent` or `skill` fields where
 applicable, derived from those same content bytes, so structured editors can
 keep a coherent draft and revision. An absent target can be populated from an
