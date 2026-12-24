@@ -304,7 +304,7 @@ with temporary_home('nubols-command-ui-') as directory:
         assert 'security_mode: full' in default_agent() and saved['hide_thinking'] is True, saved
         command('/config security default hide-thinking off')
         write_config(state / 'config.json', json.dumps(config))
-        assert 'Usage: /auth chatgpt|claude|antigravity|opencode|openrouter|ollama|firecrawl' in command('/auth unknown')
+        assert 'Usage: /auth add|chatgpt|claude|antigravity|opencode|openrouter|ollama|firecrawl' in command('/auth unknown')
         assert 'Unknown command' in command('/oauth codex')
         assert 'Install Claude Code' in command('/auth claude')
         send('/auth opencode\r')

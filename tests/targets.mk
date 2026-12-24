@@ -86,8 +86,8 @@ codex_stream_parser_test: $(CODEX_STREAM_PARSER_TEST_OBJ) $(OBJ_DIR)/remote/code
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/codex_stream_parser_test $^
 	$(OBJ_DIR)/codex_stream_parser_test
 
-stream_source_test: $(TEST_OBJ) $(OBJ_DIR)/remote/curl_source.o $(OBJ_DIR)/remote/stream_parser.o $(PLATFORM_OBJS)
-	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/stream_source_test $^ -lcurl -lpthread
+stream_source_test: $(TEST_OBJ) $(SHARED_OBJS)
+	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/stream_source_test $^ $(LIBS)
 	@set -eu; \
 	port=$${NUBOLS_TEST_PORT:-18080}; \
 	log=$${TMPDIR:-/tmp}/nubols-stream-source-test.log; \
