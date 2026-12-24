@@ -5,6 +5,7 @@
 #include "session/session.hpp"
 #include "util/file_lock.hpp"
 #include "util/json_io.hpp"
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -12,6 +13,7 @@
 #include <set>
 #include <signal.h>
 #include <sys/wait.h>
+#include <thread>
 #include <vector>
 using namespace std::chrono_literals;
 void require(bool value, const char* why) {
@@ -522,6 +524,39 @@ int main(int argc, char** argv) {
             "rename/delete retain stable lock sidecars");
     save_session_numeric_settings("settings-only", {{"token_budget_tokens", 300000}});
     require(!rename_chat(loser, "settings-only"), "rename does not overwrite destination settings without history");
+
+    // Waiters get the lock in the order they asked for it.
+    {
+        const auto target = (root / "queue.json").string();
+        std::vector<int> order;
+        std::vector<std::thread> waiters;
+        {
+            nebula::persistence::FileLock held(target);
+            for (int i = 0; i < 12; ++i) {
+                waiters.emplace_back([&, i] {
+                    nebula::persistence::FileLock turn(target);
+                    order.push_back(i);
+                    std::this_thread::sleep_for(5ms);
+                });
+                std::this_thread::sleep_for(20ms);
+            }
+            bool timed_out = false;
+            try {
+                nebula::persistence::FileLock late(target, 30ms);
+            } catch (const std::system_error& error) {
+                timed_out = error.code().value() == ETIMEDOUT;
+            }
+            require(timed_out, "a waiter behind others still times out");
+            int asked = 0;
+            nebula::persistence::FileLock left(target, 5s, [&] {
+                return ++asked > 3;
+            });
+            require(!left.owns_lock(), "a waiter behind others can stop waiting");
+        }
+        for (auto& waiter : waiters)
+            waiter.join();
+        require(order.size() == 12 && std::is_sorted(order.begin(), order.end()), "the lock is given first come, first served");
+    }
 
     std::filesystem::remove_all(root);
     std::cout << "PASS: cross-process config/session updates, layer isolation, timeout, crash release and symlink rejection\n";
