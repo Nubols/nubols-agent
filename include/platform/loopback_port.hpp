@@ -9,7 +9,7 @@
 #    include <unistd.h>
 #endif
 
-namespace nebula::http {
+namespace nebula::platform {
 
 /**
  * Binds `server` to a free port on 127.0.0.1 and returns it, or -1.
@@ -43,4 +43,4 @@ inline int bind_loopback_port(httplib::Server& server) {
     return server.bind_to_any_port("127.0.0.1");
 }
 
-} // namespace nebula::http
+} // namespace nebula::platform

@@ -11,11 +11,11 @@
 #include "http/frontend_view.hpp"
 #include "http/hook_sources.hpp"
 #include "http/http_server.hpp"
-#include "http/loopback_port.hpp"
 #include "http/private_listener.hpp"
 #include "http/response.hpp"
 #include "http/security.hpp"
 #include "platform/fs.hpp"
+#include "platform/loopback_port.hpp"
 #include "platform/process.hpp"
 #include "remote/model_registry.hpp"
 #include "runtime/configuration/model_picker.hpp"
@@ -393,7 +393,7 @@ int run_shared_runtime(const CliOptions& cli) {
         set_session_prompt_sink(push_session_event);
         // As for a terminal's own runtime: its port changes every run.
         configure_webhook_source(load_hooks(), nullptr);
-        const int port = nebula::http::bind_loopback_port(server);
+        const int port = nebula::platform::bind_loopback_port(server);
         if (port <= 0)
             throw std::runtime_error("Cannot open a local port for the runtime");
 

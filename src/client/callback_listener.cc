@@ -1,6 +1,6 @@
 #include "client/callback_listener.hpp"
-#include "http/loopback_port.hpp"
 #include "httplib.h"
+#include "platform/loopback_port.hpp"
 
 #include <mutex>
 #include <stdexcept>
@@ -28,7 +28,7 @@ CallbackListener::CallbackListener()
     impl_->server.new_task_queue = [] {
         return new httplib::ThreadPool(1);
     };
-    impl_->port = nebula::http::bind_loopback_port(impl_->server);
+    impl_->port = nebula::platform::bind_loopback_port(impl_->server);
     if (impl_->port < 0)
         throw std::runtime_error("Cannot open a port for the login callback");
     impl_->server.Get("/callback", [impl = impl_.get()](const httplib::Request& request, httplib::Response& response) {
