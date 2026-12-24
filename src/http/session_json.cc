@@ -148,7 +148,7 @@ json session_state_json(const std::string& chat_name, bool with_request_log) {
     out["security_mode_override"] =
         persisted_security == SecurityMode::Default ? json(nullptr) : json(security_mode_name(persisted_security));
     if (with_request_log)
-        out["llm_request_log"] = load_session_usage(chat_name).value("llm_request_log", json::array());
+        out["llm_request_log"] = session_request_log(chat_name);
     return out;
 }
 

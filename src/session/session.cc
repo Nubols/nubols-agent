@@ -1,9 +1,9 @@
-#include "session/history_file.hpp"
 #include "session/session.hpp"
 #include "runtime/execution/job_budget.hpp"
 #include "runtime/execution/run_context.hpp"
 #include "runtime/paths.hpp"
 #include "runtime/usage/usage.hpp"
+#include "session/history_file.hpp"
 #include "session/pending_input.hpp"
 #include "util/file_lock.hpp"
 #include "util/json_io.hpp"
@@ -20,6 +20,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 
@@ -723,7 +724,7 @@ bool delete_chat(const std::string& name) {
             ++index;
         }
     }
-    const json messages = load_chat(name);
+    const json messages = read_chat_unlocked(name);
     if (!std::filesystem::remove(chat_path(name)))
         return false;
     remove_command_logs(messages);
@@ -772,6 +773,7 @@ bool rename_chat(const std::string& from, const std::string& to) {
         }
         throw;
     }
+    nebula::runtime::rename_usage_session(from, to, load_session_doc_raw(to).value("usage_days", json::array()));
     return true;
 }
 
@@ -816,6 +818,11 @@ std::string fork_chat(const std::string& source, size_t through_message, const s
         const auto saved_title = settings.value("display_name", "");
         const std::string title = saved_title.empty() ? source : saved_title;
         settings["display_name"] = title + " fork" + (suffix == 1 ? "" : " " + std::to_string(suffix));
+        // What the source spent stays the source's.
+        for (const auto& entry : settings.value("llm_request_log", json::array()))
+            add_request_totals(settings["request_totals"], entry);
+        for (const auto* key : {"llm_request_log", "usage_log", "usage_days"})
+            settings.erase(key);
         settings.erase("opencode_session_id"); // Provider routing identity belongs to the new session.
         for (const auto* key : {"status", "terminal", "completion_id"})
             settings.erase(key);
@@ -1640,6 +1647,74 @@ static void apply_llm_request(json& s, const std::string& purpose, const std::st
         apply_usage(s, usage, update_context, message_count, context_tokens);
 }
 
+// Moves the chat's request records to the daily usage files and keeps their
+// totals. While a file cannot be written they stay here and are tried again.
+static void settle_request_log(const std::string& chat_name, json& s) {
+    const json log = s.value("llm_request_log", json::array());
+    std::vector<std::pair<std::string, json>> events;
+    std::size_t index = 0;
+    for (json entry : log) {
+        if (!entry.is_object())
+            continue;
+        if (!entry.contains("event_id"))
+            entry["event_id"] =
+                "legacy_" + chat_name + "_" + std::to_string(index) + "_" + std::to_string(entry.value("created_at", 0LL));
+        ++index;
+        if (const auto title = s.value("display_name", ""); !title.empty())
+            entry["display_name"] = title;
+        events.emplace_back(chat_name, std::move(entry));
+    }
+    if (!nebula::runtime::record_usage_events_batch(events))
+        return;
+    std::set<std::string> days;
+    for (const auto& day : s.value("usage_days", json::array()))
+        days.insert(day.get<std::string>());
+    for (const auto& [_, entry] : events) {
+        add_request_totals(s["request_totals"], entry);
+        if (const auto day = nebula::runtime::usage_day(entry); !day.empty())
+            days.insert(day);
+    }
+    s["usage_days"] = days;
+    s.erase("llm_request_log");
+}
+
+void add_request_totals(json& totals, const json& entry) {
+    if (!totals.is_object())
+        totals = {{"usage_breakdown", json::object()},
+                  {"ledger", {{"requests", 0LL}, {"success", 0LL}, {"error", 0LL}, {"cancelled", 0LL}, {"missing_usage", 0LL}}}};
+    if (!entry.is_object())
+        return;
+    if (entry.contains("usage") && entry["usage"].is_object()) {
+        const json& usage = entry["usage"];
+        const std::string purpose = entry.value("purpose", "");
+        auto& row = totals["usage_breakdown"][purpose == "title" || purpose == "compact" ? purpose : "chat"];
+        long long tokens = usage_token_value(usage, {"total_tokens"});
+        if (tokens <= 0)
+            tokens = std::max(0LL, nebula::runtime::usage_input_tokens(usage)) +
+                     std::max(0LL, usage_token_value(usage, {"completion_tokens", "output_tokens"}));
+        row = {{"requests", (row.is_object() ? row.value("requests", 0LL) : 0LL) + 1},
+               {"tokens", (row.is_object() ? row.value("tokens", 0LL) : 0LL) + tokens}};
+    }
+    auto& ledger = totals["ledger"];
+    ledger["requests"] = ledger.value("requests", 0LL) + 1;
+    const std::string status = entry.value("status", "");
+    std::string bucket;
+    if (status == "success" || status == "error" || status == "cancelled")
+        bucket = status;
+    else if (status == "missing_usage" || !entry.value("has_usage", false))
+        bucket = "missing_usage";
+    if (!bucket.empty())
+        ledger[bucket] = ledger.value(bucket, 0LL) + 1;
+}
+
+json session_request_log(const std::string& chat_name) {
+    const json usage = load_session_usage(chat_name);
+    json log = nebula::runtime::session_usage_events(chat_name, usage.value("usage_days", json::array()));
+    for (const auto& entry : usage.value("llm_request_log", json::array()))
+        log.push_back(entry);
+    return log;
+}
+
 void save_session_usage(const std::string& chat_name, const json& usage, size_t message_count) {
     record_session_usage(chat_name, usage, "chat", true, message_count);
 }
@@ -1669,13 +1744,13 @@ void record_llm_request(const std::string& chat_name, const std::string& purpose
         std::lock_guard<std::mutex> lock(transient_state_mutex());
         apply_llm_request(transient_usage_states()[chat_name], purpose, status, normalized_usage, update_context, message_count, error,
                           identity, reported, context_tokens);
-        (void)nebula::runtime::record_usage_event(chat_name, transient_usage_states()[chat_name]["llm_request_log"].back());
+        settle_request_log(chat_name, transient_usage_states()[chat_name]);
         return;
     }
     update_session_doc(chat_name, [&](json& s) {
         apply_llm_request(s, purpose, status, normalized_usage, update_context, message_count, error, identity, reported,
                           context_tokens);
-        (void)nebula::runtime::record_usage_event(chat_name, s["llm_request_log"].back());
+        settle_request_log(chat_name, s);
     });
 }
 
@@ -1697,9 +1772,11 @@ void transfer_session_usage(const std::string& from_chat, const std::string& to_
             s["cumulative_usage"] = it->second["cumulative_usage"];
         if (it->second.contains("usage_log"))
             s["usage_log"] = it->second["usage_log"];
-        if (it->second.contains("llm_request_log"))
-            s["llm_request_log"] = it->second["llm_request_log"];
+        for (const auto* key : {"llm_request_log", "request_totals", "usage_days"})
+            if (it->second.contains(key))
+                s[key] = it->second[key];
     });
+    nebula::runtime::rename_usage_session(from_chat, to_chat, it->second.value("usage_days", json::array()));
     states.erase(it);
 }
 
@@ -1715,8 +1792,9 @@ json load_session_usage(const std::string& chat_name) {
             out["cumulative_usage"] = it->second["cumulative_usage"];
         if (it->second.contains("usage_log") && it->second["usage_log"].is_array())
             out["usage_log"] = it->second["usage_log"];
-        if (it->second.contains("llm_request_log") && it->second["llm_request_log"].is_array())
-            out["llm_request_log"] = it->second["llm_request_log"];
+        for (const auto* key : {"llm_request_log", "request_totals", "usage_days"})
+            if (it->second.contains(key))
+                out[key] = it->second[key];
         return out;
     }
     const auto sp = load_session_doc(chat_name);
@@ -1726,8 +1804,9 @@ json load_session_usage(const std::string& chat_name) {
         out["cumulative_usage"] = s["cumulative_usage"];
     if (s.contains("usage_log") && s["usage_log"].is_array())
         out["usage_log"] = s["usage_log"];
-    if (s.contains("llm_request_log") && s["llm_request_log"].is_array())
-        out["llm_request_log"] = s["llm_request_log"];
+    for (const auto* key : {"llm_request_log", "request_totals", "usage_days"})
+        if (s.contains(key))
+            out[key] = s[key];
     return out;
 }
 

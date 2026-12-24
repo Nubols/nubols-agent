@@ -106,7 +106,8 @@ std::vector<std::string> take_back_steered(const std::string& chat) {
 InteractiveTurn start_interactive_turn(const std::string& chat, const json& message, const std::string& expected) {
     InteractiveTurn turn;
     turn.chat = chat;
-    auto snapshot = is_transient_chat(chat) ? load_chat_snapshot(chat) : ChatHistorySnapshot{json::array(), chat_history_revision(chat), nullptr};
+    auto snapshot =
+        is_transient_chat(chat) ? load_chat_snapshot(chat) : ChatHistorySnapshot{json::array(), chat_history_revision(chat), nullptr};
     std::string revision = snapshot.revision;
     if (is_transient_chat(chat)) {
         if (!message.is_null())

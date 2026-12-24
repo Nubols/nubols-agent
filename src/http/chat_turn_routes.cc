@@ -445,8 +445,7 @@ void nebula::http::setup_chat_turn_routes(httplib::Server& svr, const std::share
                 Session session = run.session();
 
                 // A command may look at the whole chat.
-                json messages =
-                    !publish && nebula::runtime::is_command_line(message) ? run.load_full_history() : run.load_history();
+                json messages = !publish && nebula::runtime::is_command_line(message) ? run.load_full_history() : run.load_history();
                 // Admission can race a turn holding the chat lock. Recheck
                 // before dispatching even a command with side effects.
                 if ((!expected_revision.empty() && run.history_revision() != expected_revision) ||

@@ -1,8 +1,8 @@
 #pragma once
 
 #include "security/security_mode.hpp"
-#include "util/file_lock.hpp"
 #include "session/history_file.hpp"
+#include "util/file_lock.hpp"
 #include "util/json.hpp"
 #include <chrono>
 #include <functional>
@@ -334,6 +334,10 @@ void record_llm_request(const std::string& chat_name, const std::string& purpose
 
 void transfer_session_usage(const std::string& from_chat, const std::string& to_chat);
 
+// Every model request of the chat, from the daily usage files.
+json session_request_log(const std::string& chat_name);
+// Counts one request record in the totals that /context shows.
+void add_request_totals(json& totals, const json& entry);
 json load_session_usage(const std::string& chat_name);
 
 // Compact state is a projection over the full chat transcript. chat.json keeps

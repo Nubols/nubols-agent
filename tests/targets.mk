@@ -258,7 +258,7 @@ history_file_test: $(OBJ_DIR)/tests/history_file_test.o $(OBJ_DIR)/session/histo
 	./$(OBJ_DIR)/history_file_test
 
 test: chat_file_test
-chat_file_test: $(OBJ_DIR)/tests/chat_file_test.o $(OBJ_DIR)/http/chat_file.o $(OBJ_DIR)/session/history_file.o $(OBJ_DIR)/util/allocator.o $(OBJ_DIR)/http/message_view.o $(OBJ_DIR)/util/tool_display.o $(OBJ_DIR)/util/crypto.o $(OBJ_DIR)/linenoise.o $(PLATFORM_OBJS)
+chat_file_test: $(OBJ_DIR)/tests/chat_file_test.o $(OBJ_DIR)/http/chat_file.o $(OBJ_DIR)/session/history_file.o $(OBJ_DIR)/util/json_io.o $(OBJ_DIR)/util/allocator.o $(OBJ_DIR)/http/message_view.o $(OBJ_DIR)/util/tool_display.o $(OBJ_DIR)/util/crypto.o $(OBJ_DIR)/linenoise.o $(PLATFORM_OBJS)
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/chat_file_test $^ $(LIBS)
 	./$(OBJ_DIR)/chat_file_test
 

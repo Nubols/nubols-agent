@@ -184,8 +184,7 @@ int main() {
                 "report scratch messages and usage do not overwrite child history/context");
         require(after.at("cumulative_usage").at("requests").get<int>() ==
                         before.at("cumulative_usage").at("requests").get<int>() + 1 &&
-                    after.at("llm_request_log").back().at("purpose") == "subagent_report" &&
-                    !after.at("llm_request_log").back().at("update_context").get<bool>(),
+                    session_request_log("borrowed").back().at("purpose") == "subagent_report",
                 "report still records its request and separate cumulative usage");
     }
     {

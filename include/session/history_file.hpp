@@ -36,7 +36,8 @@ struct Cursor {
     bool complete = false; // False when the file ends in a save that was cut short.
     bool backed_up = false;
     platform::FileStamp stamp;
-    std::vector<std::uint64_t> ends;   // Where each message ends.
+    std::vector<std::uint64_t> starts; // Where each message starts
+    std::vector<std::uint64_t> ends;   // and ends.
     std::vector<std::uint64_t> hashes; // Of each message's text.
     // Messages before this one are only replaced by swapping the whole file.
     std::size_t settled = 0;

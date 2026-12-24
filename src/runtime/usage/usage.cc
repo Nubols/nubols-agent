@@ -50,6 +50,7 @@ struct UsageRecords {
     UsageLedger ledger;
     json legacy = json::object();
     std::vector<const json*> list;
+    std::map<std::string, std::string> titles; // Of the chats there are now
 };
 std::shared_ptr<const UsageRecords> usage_records(int days = 0, long long now = 0) {
     // Release session locks before acquiring the usage lock. Writers use the
@@ -70,6 +71,7 @@ std::shared_ptr<const UsageRecords> usage_records(int days = 0, long long now = 
 
     for (const auto& chat : chat_registry_snapshot()) {
         const std::string display = chat.display_name.empty() ? chat.name : chat.display_name;
+        result->titles[chat.name] = display;
         std::error_code ec;
         const fs::path spath = chats_dir / (chat.name + ".session");
         const auto mtime = fs::last_write_time(spath, ec);
@@ -437,8 +439,9 @@ json usage_dashboard_snapshot(int days, long long now) {
         }
         if (!sessions.count(session)) {
             sessions[session] = empty_totals();
-            sessions[session].update(
-                {{"sessionId", session}, {"displayName", event.value("display_name", session)}, {"lastOccurredAt", 0LL}});
+            const auto current = records->titles.find(session);
+            const std::string title = current != records->titles.end() ? current->second : event.value("display_name", session);
+            sessions[session].update({{"sessionId", session}, {"displayName", title}, {"lastOccurredAt", 0LL}});
         }
         const std::string daily_key = day + "\n" + model_key;
         if (!model_timeline.count(daily_key)) {

@@ -1,12 +1,12 @@
 #include "session/history_file.hpp"
 
 #include "util/allocator.hpp"
+#include "util/json_io.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
-#include <iostream>
 #include <stdexcept>
 
 namespace nebula::history {
@@ -33,12 +33,10 @@ std::string text_of(const Json& message) {
     const std::string flat = message.dump(2, ' ', false, Json::error_handler_t::replace);
     std::string text;
     text.reserve(flat.size() + flat.size() / 16);
-    for (const char ch : flat) {
-        text += ch;
-        if (ch == '\n')
-            text += "  ";
-    }
-    return text;
+    std::size_t from = 0;
+    for (std::size_t line; (line = flat.find('\n', from)) != std::string::npos; from = line + 1)
+        text.append(flat, from, line + 1 - from).append("  ");
+    return text.append(flat, from, std::string::npos);
 }
 
 bool copy_start(const std::string& path, std::uint64_t size, const Sink& sink) {
@@ -55,8 +53,7 @@ bool copy_start(const std::string& path, std::uint64_t size, const Sink& sink) {
 
 } // namespace
 
-std::optional<std::uint64_t> each_message(std::istream& input,
-                                          const std::function<bool(std::uint64_t, const std::string&)>& message) {
+std::optional<std::uint64_t> each_message(std::istream& input, const std::function<bool(std::uint64_t, const std::string&)>& message) {
     enum class Expect { list, first, value, separator, end } expect = Expect::list;
     std::string buffer(256 * 1024, '\0');
     std::string text;
@@ -119,8 +116,8 @@ std::optional<std::uint64_t> each_message(std::istream& input,
 std::string revision(const platform::FileStamp& stamp) {
     static const char digits[] = "0123456789abcdef";
     std::string out;
-    for (const std::uint64_t part : {stamp.ino, stamp.size, static_cast<std::uint64_t>(stamp.mtime_sec),
-                                     static_cast<std::uint64_t>(stamp.mtime_nsec)}) {
+    for (const std::uint64_t part :
+         {stamp.ino, stamp.size, static_cast<std::uint64_t>(stamp.mtime_sec), static_cast<std::uint64_t>(stamp.mtime_nsec)}) {
         if (!out.empty())
             out += '-';
         for (int shift = 60; shift >= 0; shift -= 4)
@@ -142,6 +139,8 @@ Cursor scan(const std::string& path, const std::function<void(std::size_t, const
     Cursor cursor;
     if (!platform::stat_file_stamp(path, cursor.stamp))
         return cursor;
+    if (cursor.stamp.size >= 1024 * 1024)
+        nebula::note_heavy_load();
     std::ifstream input(path, std::ios::binary);
     if (!input)
         throw std::runtime_error("Cannot read chat history");
@@ -152,6 +151,7 @@ Cursor scan(const std::string& path, const std::function<void(std::size_t, const
             return true;
         if (message)
             message(cursor.ends.size(), text);
+        cursor.starts.push_back(start);
         cursor.ends.push_back(start + text.size());
         cursor.hashes.push_back(hash_of(text));
         return true;
@@ -171,6 +171,16 @@ void write(const std::string& path, const Json& messages, Cursor& cursor) {
         cursor = scan(path);
     const std::size_t saved = cursor.ends.size();
 
+    std::ifstream input;
+    const auto saved_text = [&](std::size_t position) {
+        if (!input.is_open())
+            input.open(path, std::ios::binary);
+        std::string text(static_cast<std::size_t>(cursor.ends[position] - cursor.starts[position]), '\0');
+        input.seekg(static_cast<std::streamoff>(cursor.starts[position]));
+        if (!input.read(text.data(), static_cast<std::streamsize>(text.size())))
+            throw std::runtime_error("Cannot read chat history");
+        return text;
+    };
     std::vector<const Json*> kept;
     std::size_t first = 0; // The first message that differs from the file.
     if (messages.is_array())
@@ -179,12 +189,20 @@ void write(const std::string& path, const Json& messages, Cursor& cursor) {
                 continue;
             const std::size_t position = kept.size();
             kept.push_back(&message);
+            if (is_omitted(message) && position >= saved)
+                throw std::runtime_error("Cannot save chat history: an earlier message is not in its file");
+            if (first != position || position >= saved)
+                continue;
             if (is_omitted(message)) {
-                if (first != position || position >= saved)
-                    throw std::runtime_error("Cannot save chat history: an earlier message is not in its file");
                 ++first;
-            } else if (first == position && position < saved && hash_of(text_of(message)) == cursor.hashes[position])
+                continue;
+            }
+            const auto hash = hash_of(text_of(message));
+            // Another program may lay out or escape the same message differently.
+            if (hash == cursor.hashes[position] || Json::parse(saved_text(position), nullptr, false) == message) {
+                cursor.hashes[position] = hash;
                 ++first;
+            }
         }
     if (exists && cursor.complete && first == saved && first == kept.size())
         return;
@@ -197,8 +215,13 @@ void write(const std::string& path, const Json& messages, Cursor& cursor) {
     const std::uint64_t start = first ? cursor.ends[first - 1] : 0;
     // Only a reply still being written is replaced where it stands: whatever
     // else changes, the old file stays until the new one is complete.
-    const bool in_place = first > 0 && (first == saved || first >= cursor.settled) && kept.size() >= first;
+    // What was left on disk after that point has to be read from it, too.
+    const bool in_place = first > 0 && first >= std::min(saved, cursor.settled) &&
+                          std::none_of(kept.begin() + static_cast<std::ptrdiff_t>(first), kept.end(), [](const Json* message) {
+                              return is_omitted(*message);
+                          });
     Cursor next = cursor;
+    next.starts.resize(first);
     next.ends.resize(first);
     next.hashes.resize(first);
     next.settled = std::min(next.settled, first);
@@ -211,8 +234,11 @@ void write(const std::string& path, const Json& messages, Cursor& cursor) {
         if (kept.empty())
             return put("[]\n");
         for (std::size_t position = first; position < kept.size(); ++position) {
-            const std::string text = text_of(*kept[position]);
-            if (!put(position ? ",\n  " : "[\n  ") || !put(text))
+            const std::string text = is_omitted(*kept[position]) ? saved_text(position) : text_of(*kept[position]);
+            if (!put(position ? ",\n  " : "[\n  "))
+                return false;
+            next.starts.push_back(offset);
+            if (!put(text))
                 return false;
             next.ends.push_back(offset);
             next.hashes.push_back(hash_of(text));
@@ -224,6 +250,7 @@ void write(const std::string& path, const Json& messages, Cursor& cursor) {
     cursor.known = false;
     bool written = false;
     if (in_place) {
+        input.close();
         written = platform::rewrite_file_end(path, start, write_rest);
         if (!written) // Most likely a full disk: close the list again.
             platform::rewrite_file_end(path, start, [](const Sink& sink) {
@@ -233,7 +260,9 @@ void write(const std::string& path, const Json& messages, Cursor& cursor) {
         written = platform::atomic_write_file(
             path,
             [&](const Sink& sink) {
-                return copy_start(path, start, sink) && write_rest(sink);
+                const bool copied = copy_start(path, start, sink) && write_rest(sink);
+                input.close(); // Windows does not replace a file that is being read.
+                return copied;
             },
             0600);
     if (!written || !platform::stat_file_stamp(path, next.stamp))
@@ -270,8 +299,8 @@ Json read(const std::string& path) {
         const bool use_copy = copy.is_array() && copy.size() > messages.size();
         if (use_copy)
             messages = std::move(copy);
-        std::cerr << "[state] damaged history in " << path << "; recovered " << messages.size() << " messages from "
-                  << (use_copy ? path + ".bak" : "it") << "\n";
+        nebula::json_io::report_damage("damaged history in " + path + "; recovered " + std::to_string(messages.size()) +
+                                       " messages from " + (use_copy ? path + ".bak" : "it"));
     }
     auto& items = messages.get_ref<Json::array_t&>();
     items.erase(std::remove_if(items.begin(), items.end(), is_thinking), items.end());
@@ -281,12 +310,10 @@ Json read(const std::string& path) {
 Json read_last(const std::string& path, std::size_t count) {
     std::vector<std::string> texts(count);
     std::size_t total = 0;
-    if (count > 0 && scan(path,
-                          [&](std::size_t position, const std::string& text) {
-                              texts[position % count] = text;
-                              total = position + 1;
-                          })
-                         .complete) {
+    if (count > 0 && scan(path, [&](std::size_t position, const std::string& text) {
+                         texts[position % count] = text;
+                         total = position + 1;
+                     }).complete) {
         Json messages = Json::array();
         for (std::size_t i = total > count ? total - count : 0; i < total; ++i)
             messages.push_back(Json::parse(texts[i % count]));

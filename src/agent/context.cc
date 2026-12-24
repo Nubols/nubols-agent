@@ -668,36 +668,10 @@ json context_snapshot(const std::string& chat_name, const json& messages) {
             ++tool_calls;
     const SessionExplanation runtime = explain_session(chat_name);
     const json compact = load_session_compaction(chat_name);
-    json breakdown = json::object();
-    for (const auto& entry : usage_state.value("llm_request_log", usage_state.value("usage_log", json::array()))) {
-        if (!entry.is_object() || !entry.contains("usage") || !entry["usage"].is_object())
-            continue;
-        const std::string purpose = entry.value("purpose", "");
-        const std::string name = purpose == "title" || purpose == "compact" ? purpose : "chat";
-        auto& totals = breakdown[name];
-        if (!totals.is_object())
-            totals = {{"requests", 0LL}, {"tokens", 0LL}};
-        long long total = context_total_value(entry["usage"]);
-        if (total < 0)
-            total = std::max(0LL, nebula::runtime::usage_input_tokens(entry["usage"])) +
-                    std::max(0LL, context_token_value(entry["usage"], {"completion_tokens", "output_tokens"}));
-        totals["requests"] = totals.value("requests", 0LL) + 1;
-        totals["tokens"] = totals.value("tokens", 0LL) + total;
-    }
-    json ledger = {{"requests", 0LL}, {"success", 0LL}, {"error", 0LL}, {"cancelled", 0LL}, {"missing_usage", 0LL}};
-    for (const auto& entry : usage_state.value("llm_request_log", json::array())) {
-        if (!entry.is_object())
-            continue;
-        ledger["requests"] = ledger["requests"].get<long long>() + 1;
-        const std::string status = entry.value("status", "");
-        std::string bucket;
-        if (status == "success" || status == "error" || status == "cancelled")
-            bucket = status;
-        else if (status == "missing_usage" || !entry.value("has_usage", false))
-            bucket = "missing_usage";
-        if (!bucket.empty())
-            ledger[bucket] = ledger[bucket].get<long long>() + 1;
-    }
+    json totals = usage_state.value("request_totals", json());
+    for (const auto& entry : usage_state.value("llm_request_log", usage_state.value("usage_log", json::array())))
+        add_request_totals(totals, entry);
+    add_request_totals(totals, json());
     return {{"used", used},
             {"limit", limits.display},
             {"limit_estimated", limits.limit_estimated},
@@ -726,8 +700,8 @@ json context_snapshot(const std::string& chat_name, const json& messages) {
               {"total", measured_total},
               {"cached", context_cached_value(usage)},
               {"messages", usage_state.value("message_count", 0LL)}}},
-            {"usage_breakdown", std::move(breakdown)},
-            {"ledger", std::move(ledger)},
+            {"usage_breakdown", totals["usage_breakdown"]},
+            {"ledger", totals["ledger"]},
             {"session_known", !chat_name.empty()},
             {"tools_available", runtime.tools_count},
             {"has_agent", runtime.has_agent},

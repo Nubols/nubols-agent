@@ -61,13 +61,14 @@ for fail in (False, True):
             data=json.loads((state/'chats'/f'{expected}.json').read_text())
             assert any(m.get('role')=='assistant' and 'ANSWER_READY' in m.get('content','') for m in data)
             assert len(list((state/'chats').glob('*.json')))==1
+            def records(chat):
+                return [x for day in (state/'usage').glob('????-??-??.json') for x in json.loads(day.read_text()).values()
+                        if x['session_id']==chat]
             def title_recorded():
-                doc=json.loads((state/'chats'/f'{expected}.session').read_text())
-                return any(x.get('purpose')=='title' for x in doc.get('llm_request_log',[]))
+                return any(x['purpose']=='title' for x in records(expected))
             wait(title_recorded)
-            doc=json.loads((state/'chats'/f'{expected}.session').read_text())
-            logs=[x for x in doc.get('llm_request_log',[]) if x.get('purpose')=='title']
-            assert len(logs)==1 and logs[0]['status']==('fallback' if fail else 'success'),doc
+            logs=[x for x in records(expected) if x['purpose']=='title']
+            assert len(logs)==1 and logs[0]['status']==('fallback' if fail else 'success'),logs
             assert len(requests)==2,requests
             assert b'Chat history changed in another writer' not in output, 'own checkpoints must advance the TUI revision'
             os.write(master,b'/exit\r'); proc.wait(timeout=5)

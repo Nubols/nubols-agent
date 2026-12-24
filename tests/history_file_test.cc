@@ -34,19 +34,24 @@ std::uint64_t inode(const std::string& path) {
     return stamp.ino;
 }
 Json message(const std::string& role, const std::string& content) {
-    return {{"role", role}, {"content", content}, {"nested", {{"list", Json::array({1, 2})}, {"none", Json::array()}, {"object", Json::object()}}}};
+    return {{"role", role},
+            {"content", content},
+            {"nested", {{"list", Json::array({1, 2})}, {"none", Json::array()}, {"object", Json::object()}}}};
 }
 Json chat() {
-    return Json::array({message("user", "first \"quoted\" ] } , [ {"), message("assistant", "línea\nnueva \\ \u2028"),
-                        {{"role", "tool_use"}, {"id", "a"}, {"args", {{"role", "user"}}}}, message("user", "second")});
+    return Json::array({message("user", "first \"quoted\" ] } , [ {"),
+                        message("assistant", "línea\nnueva \\ \u2028"),
+                        {{"role", "tool_use"}, {"id", "a"}, {"args", {{"role", "user"}}}},
+                        message("user", "second")});
 }
 } // namespace
 
 int main() {
-    const fs::path dir = fs::temp_directory_path() / ("history-file-test-" + std::to_string(std::rand()) + std::to_string(::time(nullptr)));
+    const fs::path dir =
+        fs::temp_directory_path() / ("history-file-test-" + std::to_string(std::rand()) + std::to_string(::time(nullptr)));
     fs::create_directories(dir);
     const std::string path = (dir / "chat.json").string(), whole = (dir / "whole.json").string();
-    const auto same_as_whole = [&](Json messages, const std::string& what) {
+    const auto same_as_whole = [&](const Json& messages, const std::string& what) {
         require(nebula::json_io::atomic_write_json(whole, messages), "reference");
         require(slurp(path) == slurp(whole), "same file as writing everything: " + what);
         require(history::read(path) == messages, "reads back: " + what);
@@ -60,7 +65,7 @@ int main() {
     auto stamp = cursor.stamp;
     history::write(path, messages, cursor);
     require(cursor.stamp == stamp, "an unchanged chat is not written");
-    const auto file = inode(path);
+    [[maybe_unused]] const auto file = inode(path);
     messages.push_back(message("assistant", "draft"));
     history::write(path, messages, cursor);
     same_as_whole(messages, "added");
@@ -85,9 +90,11 @@ int main() {
     same_as_whole(messages, "outdated cursor");
     // The user's own words are only replaced by swapping the file.
     messages[3]["request_id"] = "r";
-    const std::string old = slurp(path);
+    [[maybe_unused]] const std::string old = slurp(path);
     {
+#ifndef _WIN32 // Windows does not replace a file that is being read.
         std::ifstream reader(path, std::ios::binary);
+#endif
         history::write(path, messages, stale);
 #ifndef _WIN32
         require(inode(path) != file, "an edit swaps the file");
@@ -118,9 +125,8 @@ int main() {
     history::write(path, live, none);
     same_as_whole(messages, "edited after messages left on disk");
     const std::string before = slurp(path);
-    for (Json wrong : {Json::array({message("user", "changed"), history::omitted_message()}),
-                       Json::array({history::omitted_message(), history::omitted_message(), history::omitted_message(), history::omitted_message(),
-                                    history::omitted_message(), history::omitted_message()})}) {
+    for (const Json& wrong : {Json::array({history::omitted_message(), history::omitted_message(), history::omitted_message(),
+                                           history::omitted_message(), history::omitted_message(), history::omitted_message()})}) {
         bool refused = false;
         try {
             history::Cursor any;
@@ -130,6 +136,44 @@ int main() {
         }
         require(refused && slurp(path) == before, "never writes a stand-in");
     }
+
+    // A change before messages left on disk keeps those too.
+    live[0] = message("user", "changed");
+    messages[0] = live[0];
+    history::write(path, live, none);
+    same_as_whole(messages, "changed before messages left on disk");
+    // The same messages laid out or escaped by another program.
+    for (const std::string& text : {messages.dump(), messages.dump(4, ' ', true)}) {
+        put(path, text);
+        history::Cursor other;
+        live = messages;
+        live[1] = history::omitted_message();
+        live.push_back(message("assistant", "one more"));
+        history::write(path, live, other);
+        require(slurp(path).rfind(text.substr(0, text.find_last_of('}') + 1), 0) == 0, "what is there stays untouched");
+        Json expected = messages;
+        expected.push_back(live.back());
+        require(history::read(path) == expected, "adds after another layout");
+        live[2]["id"] = "c";
+        expected[2]["id"] = "c";
+        history::write(path, live, other);
+        require(history::read(path) == expected, "edits another layout");
+    }
+
+    // A long turn leaves its own replies on disk too, and may change one before.
+    fs::remove(path);
+    history::Cursor turn;
+    messages = Json::array({message("user", "go")});
+    history::write(path, messages, turn);
+    for (const char* text : {"one", "two", "three"})
+        messages.push_back(message("assistant", text));
+    history::write(path, messages, turn);
+    live = messages;
+    live[1] = message("assistant", "one, changed");
+    live[2] = history::omitted_message();
+    messages[1] = live[1];
+    history::write(path, live, turn);
+    same_as_whole(messages, "changed before a reply left on disk");
 
     // Thinking is not part of the history; other layouts are understood.
     Json thinking = messages;

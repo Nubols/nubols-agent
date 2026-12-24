@@ -867,7 +867,8 @@ bool SessionManager::release_unused_transient(const std::string& chat_name) {
     if (!is_transient_chat(chat_name))
         return false;
     const auto usage = load_session_usage(chat_name);
-    if (!usage.value("llm_request_log", json::array()).empty() || !usage.value("usage_log", json::array()).empty())
+    if (usage.contains("request_totals") || !usage.value("llm_request_log", json::array()).empty() ||
+        !usage.value("usage_log", json::array()).empty())
         return false;
     for (const auto& run : RunRegistry::instance().snapshot())
         if (run.chat_name == chat_name)
