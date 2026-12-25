@@ -62,6 +62,18 @@ int main() {
     require(trimmed["providers"]["anthropic"]["claude-y"]["cost"] ==
                 nebula::Json::parse(R"({"input":2,"output":4,"cache_write":2.5,"tiers":[{"above":100,"input":3,"output":6}]})"),
             "trimming keeps prices and context tiers");
+    // It is read as it arrives, so braces and quotes inside texts must not confuse it.
+    const auto tricky = nebula::Json::parse(trim_model_catalog(
+        R"({"openai":{"id":"openai","note":"a } \"models\": { \\","env":[{"models":{"fake":{"limit":{"context":1}}}}],
+             "models":{"a\/b":{"name":"{[\"","limit":{"context":7}},"skip":3}},"anthropic":null})",
+        "2099-01-01"));
+    require(tricky["providers"].size() == 1 && tricky["providers"]["openai"].size() == 1 &&
+                tricky["providers"]["openai"].begin().value()["context"] == 7,
+            "only the provider's own models are read");
+    for (const char* damaged :
+         {R"({"openai":{"models":{"m":{"limit":{"context":7}}}})", R"({"openai":{"models":{"m":{"limit":{"context":}}}}})",
+          R"([{"openai":{"models":{"m":{"limit":{"context":7}}}}}])", ""})
+        require(nebula::Json::parse(trim_model_catalog(damaged, "2099-01-01"))["providers"].empty(), "a damaged catalog is not used");
     { std::ofstream(cache + "/models.json") << trimmed.dump(); }
     configure_model_registry(cache);
     require(model_registry_source() == "downloaded 2099-01-01" && model_context_window("claude-agent", "claude-x") == 5000,

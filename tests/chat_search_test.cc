@@ -36,6 +36,14 @@ int main() {
           "matching snippet");
     save_chat("one", json::array({{{"role", "assistant"}, {"content", "PostgreSQL deployed."}}}));
     check(search_chats("6379")["total"] == 0 && search_chats("postgresql")["total"] == 1, "changed transcript refreshed");
+    // A save that was cut short is still searched up to the damage.
+    save_chat("cut", json::array({{{"role", "user"}, {"content", "cutneedle first"}}, {{"role", "assistant"}, {"content", "lost"}}}));
+    const auto cut = fs::path(dir) / ".nubols/chats/cut.json";
+    fs::resize_file(cut, fs::file_size(cut) - 12);
+    fs::remove(cut.string() + ".bak");
+    const auto found = search_chats("cutneedle");
+    check(found["total"] == 1 && found["chats"][0]["snippet"] == "cutneedle first", "damaged transcript searched");
+    check(delete_chat("cut"), "delete the damaged chat");
     meta.display_name = "New title";
     save_session_meta("two", meta);
     check(search_chats("rollout")["total"] == 0, "title metadata refreshed");

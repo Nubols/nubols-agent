@@ -288,6 +288,16 @@ json load_chat(const std::string& name) {
     return read_chat_unlocked(name);
 }
 
+bool each_saved_message(const std::string& name, const std::function<bool(const std::string&)>& message) {
+    if (is_transient_chat(name) || !chat_exists(name))
+        return false;
+    nebula::persistence::FileLock transaction(history_lock_target(name));
+    std::ifstream input(chat_path(name), std::ios::binary);
+    return input && nebula::history::each_message(input, [&](std::uint64_t, const std::string& text) {
+                        return message(text);
+                    }).has_value();
+}
+
 bool chat_history_empty(const std::string& name) {
     nebula::platform::FileStamp stamp;
     // Longer than an empty list with some space around it.

@@ -2,6 +2,7 @@
 #include "platform/process.hpp"
 #include "platform/tls.hpp"
 
+#include "util/allocator.hpp"
 #include "util/json.hpp"
 
 #include <curl/curl.h>
@@ -15,6 +16,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <mutex>
 #include <sstream>
 #include <thread>
@@ -187,14 +189,6 @@ Refresher& refresher() {
     return instance;
 }
 
-size_t collect(char* data, size_t size, size_t count, void* target) {
-    auto* body = static_cast<std::string*>(target);
-    if (body->size() + size * count > kMaximumCatalogBytes)
-        return 0;
-    body->append(data, size * count);
-    return size * count;
-}
-
 size_t collect_header(char* data, size_t size, size_t count, void* target) {
     std::string line(data, size * count);
     const std::string name = "etag:";
@@ -252,6 +246,156 @@ json trim_cost(const json& source) {
     return base;
 }
 
+// Walks one JSON object as its text arrives and hands over the members that are
+// objects, one at a time, without holding the rest.
+class ObjectMembers {
+public:
+    using Wanted = std::function<bool(const std::string& key)>;
+    using Member = std::function<void(const std::string& key, const std::string& text)>;
+    ObjectMembers(Wanted wanted, Member member)
+        : wanted_(std::move(wanted))
+        , member_(std::move(member)) {}
+
+    void feed(const char* data, size_t size) {
+        for (size_t i = 0; i < size && !broken_; ++i)
+            next(data[i]);
+    }
+    // The object was closed and nothing but space followed it.
+    bool complete() const {
+        return closed_ && !broken_;
+    }
+
+private:
+    void next(char ch) {
+        if (keep_)
+            text_ += ch;
+        if (quoted_) {
+            if (escaped_)
+                escaped_ = false;
+            else if (ch == '\\')
+                escaped_ = true;
+            else if (ch == '"')
+                quoted_ = false;
+            if (quoted_ && depth_ == 1 && !value_)
+                key_ += ch;
+            return;
+        }
+        if (ch == ' ' || ch == '\n' || ch == '\r' || ch == '\t')
+            return;
+        if (closed_ || (depth_ == 0 && ch != '{')) {
+            broken_ = true;
+        } else if (ch == '"') {
+            quoted_ = true;
+            if (depth_ == 1 && !value_)
+                key_.clear();
+        } else if (ch == '{' || ch == '[') {
+            if (depth_++ == 1 && value_ && ch == '{' && wanted_(key_)) {
+                keep_ = true;
+                text_ = ch;
+            }
+        } else if (ch == '}' || ch == ']') {
+            if (--depth_ == 0)
+                closed_ = true;
+            else if (depth_ == 1 && keep_) {
+                keep_ = false;
+                member_(key_, text_);
+            }
+        } else if (depth_ == 1 && (ch == ':' || ch == ',')) {
+            value_ = ch == ':';
+        }
+    }
+
+    Wanted wanted_;
+    Member member_;
+    std::string key_, text_;
+    size_t depth_ = 0;
+    bool quoted_ = false, escaped_ = false, value_ = false, keep_ = false, closed_ = false, broken_ = false;
+};
+
+json trim_model(const json& model) {
+    const auto limit = model.is_object() ? model.value("limit", json::object()) : json::object();
+    json kept = json::object();
+    if (!limit.is_object())
+        return kept;
+    for (const char* key : {"context", "input", "output"})
+        if (limit.contains(key) && limit[key].is_number() && limit[key].get<double>() > 0 && limit[key].get<double>() < INT32_MAX)
+            kept[key] = static_cast<int>(limit[key].get<double>());
+    if (!kept.contains("context"))
+        return json::object();
+    if (auto cost = trim_cost(model.value("cost", json())); !cost.is_null())
+        kept["cost"] = std::move(cost);
+    return kept;
+}
+
+// Keeps what Nubols uses of the models.dev catalog while it downloads. The
+// whole catalog is several MB of text and many times that as values.
+class CatalogTrimmer {
+public:
+    CatalogTrimmer()
+        : bundled_(json::parse(kModelRegistrySnapshot, nullptr, false))
+        , catalog_(
+              [this](const std::string& provider) {
+                  return valid_catalog(bundled_) && bundled_["providers"].contains(provider);
+              },
+              [this](const std::string& provider, const std::string& text) {
+                  add(provider, text);
+              }) {}
+
+    void feed(const char* data, size_t size) {
+        catalog_.feed(data, size);
+    }
+
+    std::string finish(const std::string& updated) {
+        if (!catalog_.complete() || damaged_)
+            providers_ = json::object();
+        return json{{"source", kDefaultSource}, {"updated", updated}, {"providers", std::move(providers_)}}.dump();
+    }
+
+private:
+    void add(const std::string& provider, const std::string& text) {
+        json models = json::object();
+        ObjectMembers each_model(
+            [](const std::string&) {
+                return true;
+            },
+            [&](const std::string& id, const std::string& model_text) {
+                const auto model = json::parse(model_text, nullptr, false);
+                damaged_ = damaged_ || model.is_discarded();
+                if (auto kept = trim_model(model); !kept.empty())
+                    models[id] = std::move(kept);
+            });
+        ObjectMembers members(
+            [](const std::string& key) {
+                return key == "models";
+            },
+            [&](const std::string&, const std::string& models_text) {
+                each_model.feed(models_text.data(), models_text.size());
+            });
+        members.feed(text.data(), text.size());
+        if (!models.empty())
+            providers_[provider] = std::move(models);
+    }
+
+    json bundled_;
+    json providers_ = json::object();
+    ObjectMembers catalog_;
+    bool damaged_ = false;
+};
+
+struct CatalogDownload {
+    CatalogTrimmer trimmer;
+    size_t size = 0;
+};
+
+size_t collect(char* data, size_t size, size_t count, void* target) {
+    auto* download = static_cast<CatalogDownload*>(target);
+    download->size += size * count;
+    if (download->size > kMaximumCatalogBytes)
+        return 0;
+    download->trimmer.feed(data, size * count);
+    return size * count;
+}
+
 // Downloads and installs the catalog when the cached copy is due. Returns
 // false on any failure; the previous data stays in use.
 bool refresh_now(const std::string& url, bool force, const std::atomic<bool>* stop, std::string* error) {
@@ -278,7 +422,8 @@ bool refresh_now(const std::string& url, bool force, const std::atomic<bool>* st
     nebula::platform::configure_curl_tls(curl);
     if (!curl)
         return false;
-    std::string body, etag;
+    CatalogDownload download;
+    std::string etag;
     curl_slist* headers = nullptr;
     const auto previous_etag = meta.value("etag", std::string());
     if (!previous_etag.empty() && fs::exists(fs::path(cache_directory) / "models.json"))
@@ -286,7 +431,7 @@ bool refresh_now(const std::string& url, bool force, const std::atomic<bool>* st
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, collect);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &download);
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, collect_header);
     curl_easy_setopt(curl, CURLOPT_HEADERDATA, &etag);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
@@ -314,7 +459,7 @@ bool refresh_now(const std::string& url, bool force, const std::atomic<bool>* st
         return false;
     }
     if (status == 200) {
-        const auto trimmed = trim_model_catalog(body, today());
+        const auto trimmed = download.trimmer.finish(today());
         const auto parsed = json::parse(trimmed, nullptr, false);
         if (!valid_catalog(parsed) || parsed["providers"].empty() ||
             !write_file_atomically(fs::path(cache_directory) / "models.json", trimmed)) {
@@ -527,6 +672,7 @@ void model_registry_activity() {
     worker.running = true;
     worker.worker = std::thread([url, &worker] {
         (void)refresh_now(url, false, &worker.stop, nullptr);
+        nebula::trim_process_memory();
         worker.running = false;
     });
 }
@@ -536,32 +682,7 @@ void stop_model_registry_refresh() {
 }
 
 std::string trim_model_catalog(const std::string& catalog_json, const std::string& updated) {
-    const auto catalog = json::parse(catalog_json, nullptr, false);
-    const auto bundled = json::parse(kModelRegistrySnapshot, nullptr, false);
-    json providers = json::object();
-    if (catalog.is_object() && valid_catalog(bundled))
-        for (const auto& [provider, ignored] : bundled["providers"].items()) {
-            const auto entry = catalog.find(provider);
-            if (entry == catalog.end() || !entry->is_object() || !entry->contains("models") || !(*entry)["models"].is_object())
-                continue;
-            json models = json::object();
-            for (const auto& [id, model] : (*entry)["models"].items()) {
-                const auto limit = model.is_object() ? model.value("limit", json::object()) : json::object();
-                if (!limit.is_object())
-                    continue;
-                json kept = json::object();
-                for (const char* key : {"context", "input", "output"})
-                    if (limit.contains(key) && limit[key].is_number() && limit[key].get<double>() > 0 &&
-                        limit[key].get<double>() < INT32_MAX)
-                        kept[key] = static_cast<int>(limit[key].get<double>());
-                if (!kept.contains("context"))
-                    continue;
-                if (auto cost = trim_cost(model.value("cost", json())); !cost.is_null())
-                    kept["cost"] = std::move(cost);
-                models[id] = std::move(kept);
-            }
-            if (!models.empty())
-                providers[provider] = std::move(models);
-        }
-    return json{{"source", kDefaultSource}, {"updated", updated}, {"providers", std::move(providers)}}.dump();
+    CatalogTrimmer trimmer;
+    trimmer.feed(catalog_json.data(), catalog_json.size());
+    return trimmer.finish(updated);
 }

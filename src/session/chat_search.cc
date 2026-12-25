@@ -6,6 +6,7 @@
 #include <cctype>
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <set>
@@ -64,17 +65,43 @@ bool contains_all(const std::string& text, const std::vector<std::string>& terms
         return text.find(term) != std::string::npos;
     });
 }
+// Calls `visit` for each user and assistant message, one at a time: a long chat
+// takes many times its size once it is all loaded. Starts over with `reset`
+// when the file is damaged and has to be recovered.
+void each_conversation_message(const std::string& name, const std::function<void()>& reset,
+                               const std::function<void(const json&)>& visit) {
+    const bool read = each_saved_message(name, [&](const std::string& text) {
+        // Tool results are most of a chat and never searched.
+        if (text.find("\"user\"") == std::string::npos && text.find("\"assistant\"") == std::string::npos)
+            return true;
+        const json message = json::parse(text, nullptr, false);
+        if (message.is_discarded())
+            return false;
+        visit(message);
+        return true;
+    });
+    if (read)
+        return;
+    reset();
+    for (const auto& message : load_chat(name))
+        if (message.is_object())
+            visit(message);
+}
+
 std::string load_lowered_chat_text(const std::string& name) {
     std::string out;
-    for (const auto& message : load_chat(name)) {
-        if (!message.is_object())
-            continue;
-        std::string text = message_text(message);
-        if (text.empty())
-            continue;
-        out += lower(std::move(text));
-        out += '\n';
-    }
+    each_conversation_message(
+        name,
+        [&] {
+            out.clear();
+        },
+        [&](const json& message) {
+            std::string text = message_text(message);
+            if (text.empty())
+                return;
+            out += lower(std::move(text));
+            out += '\n';
+        });
     return out;
 }
 
@@ -82,13 +109,19 @@ std::string snippet_for_chat(const std::string& name, const std::vector<std::str
     std::string text;
     size_t match = 0;
     bool matched = false;
-    for (const auto& message : load_chat(name)) {
-        if (!message.is_object())
-            continue;
-        std::string msg = message_text(message);
-        if (msg.empty())
-            continue;
-        if (!matched) {
+    each_conversation_message(
+        name,
+        [&] {
+            text.clear();
+            match = 0;
+            matched = false;
+        },
+        [&](const json& message) {
+            if (matched)
+                return;
+            std::string msg = message_text(message);
+            if (msg.empty())
+                return;
             const std::string normalized = lower(msg);
             for (const auto& term : terms) {
                 const auto pos = normalized.find(term);
@@ -100,8 +133,7 @@ std::string snippet_for_chat(const std::string& name, const std::vector<std::str
             }
             // The matching message, or else the latest one, is the snippet.
             text = std::move(msg);
-        }
-    }
+        });
     size_t start = match > 65 ? match - 65 : 0;
     while (start > 0 && (static_cast<unsigned char>(text[start]) & 0xc0) == 0x80)
         --start;

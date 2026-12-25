@@ -150,6 +150,10 @@ bool chat_namespace_exists(const std::string& name);
 // Removes transient provider-thinking records from a message history.
 json durable_chat_messages(const json& messages);
 json load_chat(const std::string& name);
+// Hands over the text of each saved message, one at a time. False when the
+// history is not a file, is damaged, or `message` returned false; use
+// load_chat() then, which recovers what it can.
+bool each_saved_message(const std::string& name, const std::function<bool(const std::string& text)>& message);
 // Whether no message was saved yet, without reading a long history.
 bool chat_history_empty(const std::string& name);
 // The last `count` messages.
