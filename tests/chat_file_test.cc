@@ -49,6 +49,16 @@ void compare(const std::string& path, const std::vector<size_t>& limits, size_t 
             if (page->dump() != expected.dump())
                 throw std::runtime_error("page of " + std::to_string(limit) + " before " + std::to_string(before) + " of " +
                                          std::to_string(raw.size()) + " messages differs");
+            // The same page from an index on: what a client asks for to read forwards.
+            const long long after = before < 0 ? static_cast<long long>(raw.size()) / 2 : before / 2;
+            const auto part = read_chat_page(path, *index, 1000, before, after);
+            const auto rows = page_of_api_messages(view, 1000, before, after);
+            require(part.has_value() && part->dump() == rows.dump(), "same page from an index on");
+            json wanted = json::array();
+            for (const auto& message : view)
+                if (const auto at = message.value("history_start_index", 0LL); at >= after && (before < 0 || at < before))
+                    wanted.push_back(message);
+            require(rows["messages"].dump() == wanted.dump(), "every message from the index on, and none before it");
         }
 }
 

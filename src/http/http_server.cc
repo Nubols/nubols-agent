@@ -1044,10 +1044,10 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     svr.Get(R"(/chat/([^/]+))", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
         std::string name = req.matches[1];
-        // ?limit=N[&before=<history index>] returns one page, newest first
-        // loaded; without limit, the whole history (older clients).
+        // ?limit=N[&before=<history index>][&after=<history index>] returns one
+        // page, newest first loaded; without limit, the whole history (older clients).
         size_t limit = 0;
-        long long before = -1;
+        long long before = -1, after = -1;
         try {
             if (req.has_param("limit")) {
                 const std::string text = req.get_param_value("limit");
@@ -1057,15 +1057,17 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
                 if (limit < 1 || limit > 1000)
                     throw std::out_of_range("limit");
             }
-            if (req.has_param("before")) {
-                const std::string text = req.get_param_value("before");
+            for (const auto& [param, value] : {std::pair{"before", &before}, std::pair{"after", &after}}) {
+                if (!req.has_param(param))
+                    continue;
+                const std::string text = req.get_param_value(param);
                 if (!limit || text.empty() || text.find_first_not_of("0123456789") != std::string::npos)
-                    throw std::invalid_argument("before");
-                before = std::stoll(text);
+                    throw std::invalid_argument(param);
+                *value = std::stoll(text);
             }
         } catch (const std::exception&) {
             res.status = 400;
-            res.set_content(json{{"error", "limit must be 1 to 1000; before needs limit and a history index"}}.dump(),
+            res.set_content(json{{"error", "limit must be 1 to 1000; before and after need limit and a history index"}}.dump(),
                             "application/json");
             return;
         }
@@ -1074,7 +1076,7 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         static nebula::http::ChatViewCache views;
         const std::string page_key = name + "\n" + std::to_string(hide_thinking) + "\npage\n" + std::to_string(limit);
         const std::string outline_key = name + "\n" + std::to_string(hide_thinking) + "\noutline";
-        const bool latest_page = view.empty() && limit && before < 0;
+        const bool latest_page = view.empty() && limit && before < 0 && after < 0;
         nebula::platform::FileStamp stamp;
         const bool stamped = (latest_page || view == "outline") && chat_history_stamp(name, stamp);
         if (stamped)
@@ -1107,7 +1109,7 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
                     indexes.put(file, index);
                 }
                 if (view.empty())
-                    if (auto found = nebula::http::read_chat_page(file, *index, limit, before))
+                    if (auto found = nebula::http::read_chat_page(file, *index, limit, before, after))
                         page = std::move(*found);
             });
             std::string text;
@@ -1132,8 +1134,8 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         }
         const auto snapshot = load_chat_snapshot(name);
         // Written while it was read: the stamp may be of the older history.
-        nebula::platform::FileStamp after;
-        const bool keep = stamped && chat_history_stamp(name, after) && after == stamp;
+        nebula::platform::FileStamp loaded_stamp;
+        const bool keep = stamped && chat_history_stamp(name, loaded_stamp) && loaded_stamp == stamp;
         if (view == "transcript") {
             if (limit) {
                 res.status = 400;
@@ -1163,7 +1165,7 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
             views.put(outline_key, stamp, outline());
         json body = {{"chat", name}, {"history_revision", snapshot.revision}};
         if (limit) {
-            json page = page_of_api_messages(messages, limit, before);
+            json page = page_of_api_messages(messages, limit, before, after);
             messages = std::move(page["messages"]);
             body["has_more"] = page["has_more"];
             body["first_index"] = page["first_index"];

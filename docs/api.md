@@ -346,15 +346,17 @@ omit either timestamp.
 would start mid-turn widens back to that turn's user message. Add
 `&before=<history index>` for the page before it. A paged response also has
 `has_more` (older messages exist) and `first_index` (the history index of the
-page's first message, the next page's `before`):
+page's first message, the next page's `before`). `&after=<history index>`
+leaves out everything before that index, to read forwards or one part of a chat:
 
 ```text
 GET /chat/main?limit=80                    → newest 80, has_more, first_index
 GET /chat/main?limit=80&before=412         → the 80 before history index 412
+GET /chat/main?limit=80&after=412&before=470  → from history index 412 up to 470
 ```
 
-Without `limit` the whole history is returned, as before. An invalid `limit` or
-`before`, or `before` without `limit`, returns 400.
+Without `limit` the whole history is returned, as before. An invalid `limit`,
+`before` or `after`, or either index without `limit`, returns 400.
 
 **Failed runs.** A run that stops on an error (a provider error such as a
 used-up quota, or a run budget) saves why, after its last message:
