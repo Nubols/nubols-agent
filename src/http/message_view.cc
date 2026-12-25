@@ -193,7 +193,7 @@ json outline_of_api_messages(const json& view) {
     return outline;
 }
 
-json page_of_api_messages(const json& view, size_t limit, long long before) {
+json page_of_api_messages(const json& view, size_t limit, long long before, long long after) {
     size_t end = view.size();
     if (before >= 0)
         while (end > 0 && view[end - 1].value("history_start_index", 0LL) >= before)
@@ -203,6 +203,8 @@ json page_of_api_messages(const json& view, size_t limit, long long before) {
     // A steered message joins the running turn instead of starting one.
     while (start > 0 && start < end && !(view[start].value("role", "") == "user" && !view[start].value("steered", false)))
         --start;
+    while (start < end && view[start].value("history_start_index", 0LL) < after)
+        ++start;
     json messages = json::array();
     for (size_t i = start; i < end; ++i)
         messages.push_back(view[i]);

@@ -22,4 +22,5 @@ json outline_of_api_messages(const json& view);
 // it never starts mid-turn. Returns {messages, has_more, first_index}, where
 // first_index is the history index of the page's first message (the next
 // page's `before`).
-json page_of_api_messages(const json& view, size_t limit, long long before = -1);
+// With `after`, nothing from before that index.
+json page_of_api_messages(const json& view, size_t limit, long long before = -1, long long after = -1);

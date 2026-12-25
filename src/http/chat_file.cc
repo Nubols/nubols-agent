@@ -115,7 +115,8 @@ std::optional<ChatFileIndex> index_chat_file(const std::string& path, Json* outl
     return index;
 }
 
-std::optional<Json> read_chat_page(const std::string& path, const ChatFileIndex& index, std::size_t limit, long long before) {
+std::optional<Json> read_chat_page(const std::string& path, const ChatFileIndex& index, std::size_t limit, long long before,
+                                   long long after) {
     std::ifstream input(path, std::ios::binary);
     if (!input || !unchanged(path, index.stamp))
         return std::nullopt;
@@ -128,7 +129,7 @@ std::optional<Json> read_chat_page(const std::string& path, const ChatFileIndex&
     std::size_t start = end, found = 0;
     std::vector<Json> parts;
     try {
-        while (start > 0 && found < limit) {
+        while (start > 0 && found < limit && (after < 0 || start > static_cast<unsigned long long>(after))) {
             const std::size_t from = next == index.turns.begin() ? 0 : *--next;
             std::string text(static_cast<std::size_t>(index.offsets[end] - index.offsets[from]) + 1, '[');
             input.seekg(static_cast<std::streamoff>(index.offsets[from]));
@@ -163,7 +164,7 @@ std::optional<Json> read_chat_page(const std::string& path, const ChatFileIndex&
     for (auto part = parts.rbegin(); part != parts.rend(); ++part)
         for (auto& message : *part)
             view.push_back(std::move(message));
-    Json page = page_of_api_messages(view, limit, before);
+    Json page = page_of_api_messages(view, limit, before, after);
     if (index.first_visible < start)
         page["has_more"] = true;
     return page;

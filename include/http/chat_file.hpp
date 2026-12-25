@@ -33,7 +33,8 @@ struct ChatFileIndex {
 std::optional<ChatFileIndex> index_chat_file(const std::string& path, nebula::Json* outline = nullptr);
 
 // The same page as page_of_api_messages gives for the whole chat.
-std::optional<nebula::Json> read_chat_page(const std::string& path, const ChatFileIndex& index, std::size_t limit, long long before);
+std::optional<nebula::Json> read_chat_page(const std::string& path, const ChatFileIndex& index, std::size_t limit, long long before,
+                                           long long after = -1);
 
 // The indexes of the chats opened last, each valid until its file changes.
 class ChatIndexCache {
