@@ -587,6 +587,9 @@ int main() {
     require(prompt.find("Ask the user to run /agent configurer") != std::string::npos &&
                 prompt.find("do not ask the user to switch again") != std::string::npos,
             "system prompt routes configuration to Configurer without recursive switching");
+    require(prompt.find("Current model: test-model.") != std::string::npos && prompt.find("{{") == std::string::npos &&
+                std::string(bundled_instructions()).find("{{date}}") == std::string::npos,
+            "the shipped instructions name the model and leave out the date, which would miss the cache every day");
     require(prompt.find("Prefer the most specific native tool available") != std::string::npos,
             "system prompt prefers purpose-built native tools");
     require(prompt.find("Do not use Bash or Python merely to re-inspect data") != std::string::npos,

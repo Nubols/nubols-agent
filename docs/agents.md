@@ -185,6 +185,8 @@ and agent keys in `config.json` are ignored and reported as leftovers.
 Everything after the closing `---` is the agent's instructions. They follow Nubols' own instructions (how to work, edit, communicate and use tools) and **replace** the rule files that would otherwise be loaded.
 
 Two variables are filled in: `{{date}}` (such as `2026-12-25`) and `{{model}}`. Any other braces stay as written.
+Nubols' own instructions leave the date out: when it changes, the provider's cache of the
+prompt no longer matches, so the next message of each chat is read again at full price.
 
 To use the body **in place of** Nubols' own instructions, set `base_instructions: false`:
 
