@@ -1036,6 +1036,12 @@ selects its working directory; otherwise the runtime workspace is used.
 This reads the writable target, not an inherited definition. An absent target
 returns empty content and revision `missing`, allowing an explicit new override.
 
+For `rules`, `?folder=/absolute/project` selects that project's own
+`.nubols/rules` instead, on this route and on `PUT`/`DELETE
+/capabilities/rules/{name}`. The folder must exist; saving creates its
+`.nubols/rules`. `GET /capabilities?folder=...` (repeatable) adds those
+projects' rules to the catalog, with `scope` `project` and their `folder`.
+
 `PUT` to the same URL accepts `{"content":"...", "expected_revision":"..."}`.
 Capture the revision when opening the editor and retain it with the draft.
 A save validates the definition, acquires a cross-process lock, rereads the

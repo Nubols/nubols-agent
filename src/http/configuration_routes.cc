@@ -33,6 +33,55 @@ static std::string capability_chat_cwd(const std::string& chat) {
         throw std::runtime_error("Session not found");
     return load_session_cwd(chat);
 }
+static std::string read_text_file(const fs::path& path);
+
+// `folder` picks the project a rule belongs to: its own `.nubols/rules`, not
+// the closest configured folder above it. Without it, the chat's folder counts.
+static std::string document_cwd(const httplib::Request& req, bool create = false) {
+    if (!req.has_param("folder"))
+        return capability_chat_cwd(req.get_param_value("chat"));
+    using nebula::runtime::DocumentError;
+    using nebula::runtime::DocumentFailure;
+    const fs::path folder = req.get_param_value("folder");
+    std::error_code ec;
+    if (req.matches[1] != "rules" || !folder.is_absolute() || !fs::is_directory(folder, ec))
+        throw DocumentError(DocumentFailure::Invalid, "Choose an existing project folder for this rule");
+    const auto rules = folder / ".nubols" / "rules";
+    if (create)
+        fs::create_directories(rules, ec);
+    if (!fs::is_directory(rules, ec))
+        throw DocumentError(create ? DocumentFailure::Io : DocumentFailure::Invalid,
+                            create ? "Cannot create the project's rules folder" : "This project has no rules");
+    return folder.string();
+}
+
+// The rules kept in the given projects, which the global catalog leaves out.
+static void append_project_rules(json& rules, const httplib::Request& req) {
+    for (size_t i = 0; i < req.get_param_value_count("folder"); ++i) {
+        const std::string folder = req.get_param_value("folder", i);
+        const auto dir = fs::path(folder) / ".nubols" / "rules";
+        std::error_code ec;
+        if (!fs::path(folder).is_absolute() || !fs::is_directory(dir, ec))
+            continue;
+        std::vector<fs::path> files;
+        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+            if (it->path().extension() == ".md" && it->is_regular_file(ec))
+                files.push_back(it->path());
+        std::sort(files.begin(), files.end());
+        for (const auto& file : files) {
+            const bool listed = std::any_of(rules.begin(), rules.end(), [&](const auto& rule) {
+                return rule.value("source", "") == file.string();
+            });
+            if (!listed)
+                rules.push_back({{"name", file.stem().string()},
+                                 {"content", read_text_file(file)},
+                                 {"scope", "project"},
+                                 {"source", file.string()},
+                                 {"folder", folder}});
+        }
+    }
+}
+
 static json mcp_catalog_json(const std::string& cwd = "") {
     json result = json::array();
     const auto stats_snapshot = mcp_stats(cwd);
@@ -225,8 +274,7 @@ void setup_configuration_routes(httplib::Server& svr) {
                                                                                                    httplib::Response& res) {
         set_cors(res);
         try {
-            const auto doc = nebula::runtime::read_configuration_document(req.matches[1], req.matches[2],
-                                                                          capability_chat_cwd(req.get_param_value("chat")));
+            const auto doc = nebula::runtime::read_configuration_document(req.matches[1], req.matches[2], document_cwd(req));
             json result = {{"content", doc.content}, {"revision", doc.revision}, {"exists", doc.exists}, {"source", doc.path}};
             const std::string kind = req.matches[1];
             if (doc.exists && kind == "agents") {
@@ -249,27 +297,29 @@ void setup_configuration_routes(httplib::Server& svr) {
             res.set_content(json{{"error", error.what()}}.dump(), "application/json");
         }
     });
-    svr.Put(R"(/configuration/documents/(agents|skills|rules|commands)/([^/]+))", [document_error](const httplib::Request& req,
-                                                                                                   httplib::Response& res) {
-        set_cors(res);
-        try {
-            const auto body = json::parse(req.body);
-            const auto doc = nebula::runtime::save_configuration_document(req.matches[1], req.matches[2], body.value("content", ""),
-                                                                          body.value("expected_revision", ""),
-                                                                          capability_chat_cwd(req.get_param_value("chat")));
-            res.set_content(json{{"ok", true}, {"revision", doc.revision}, {"source", doc.path}}.dump(), "application/json");
-        } catch (const nebula::runtime::DocumentError& error) {
-            document_error(res, error);
-        } catch (const std::exception& error) {
-            res.status = 400;
-            res.set_content(json{{"error", error.what()}}.dump(), "application/json");
-        }
-    });
+    svr.Put(R"(/configuration/documents/(agents|skills|rules|commands)/([^/]+))",
+            [document_error](const httplib::Request& req, httplib::Response& res) {
+                set_cors(res);
+                try {
+                    const auto body = json::parse(req.body);
+                    const auto doc =
+                        nebula::runtime::save_configuration_document(req.matches[1], req.matches[2], body.value("content", ""),
+                                                                     body.value("expected_revision", ""), document_cwd(req, true));
+                    res.set_content(json{{"ok", true}, {"revision", doc.revision}, {"source", doc.path}}.dump(), "application/json");
+                } catch (const nebula::runtime::DocumentError& error) {
+                    document_error(res, error);
+                } catch (const std::exception& error) {
+                    res.status = 400;
+                    res.set_content(json{{"error", error.what()}}.dump(), "application/json");
+                }
+            });
 
     svr.Get("/capabilities", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
         try {
-            res.set_content(capabilities_catalog_json(capability_chat_cwd(req.get_param_value("chat"))).dump(), "application/json");
+            json catalog = capabilities_catalog_json(capability_chat_cwd(req.get_param_value("chat")));
+            append_project_rules(catalog["rules"], req);
+            res.set_content(catalog.dump(), "application/json");
         } catch (const std::exception& error) {
             res.status = 404;
             res.set_content(json{{"error", error.what()}}.dump(), "application/json");
@@ -329,9 +379,9 @@ void setup_configuration_routes(httplib::Server& svr) {
         set_cors(res);
         try {
             const auto body = json::parse(req.body);
-            const auto doc = nebula::runtime::save_configuration_document(req.matches[1], req.matches[2], body.value("content", ""),
-                                                                          body.value("expected_revision", ""),
-                                                                          capability_chat_cwd(req.get_param_value("chat")));
+            const auto doc =
+                nebula::runtime::save_configuration_document(req.matches[1], req.matches[2], body.value("content", ""),
+                                                             body.value("expected_revision", ""), document_cwd(req, true));
             res.set_content(
                 json{{"ok", true}, {"name", std::string(req.matches[2])}, {"revision", doc.revision}, {"scope", "workspace"}}.dump(),
                 "application/json");
@@ -385,7 +435,7 @@ void setup_configuration_routes(httplib::Server& svr) {
                    set_cors(res);
                    try {
                        const std::string kind = req.matches[1], name = req.matches[2];
-                       const auto cwd = capability_chat_cwd(req.get_param_value("chat"));
+                       const auto cwd = document_cwd(req);
                        const auto expected = req.get_header_value("If-Match");
                        const bool removed = kind == "hooks" || kind == "mcps"
                                                 ? nebula::runtime::delete_configuration_entry(kind, name, expected, cwd)
