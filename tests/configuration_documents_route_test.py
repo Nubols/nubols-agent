@@ -140,6 +140,31 @@ with tempfile.TemporaryDirectory(prefix="nubols-document-http-") as directory:
             assert request("/mcps", {"name": "invalid", "transport": "stdio",
                 "command": [1], "expected_revision": "missing"}, method="POST")[0] == 400
             assert request("/capabilities/mcps/new-mcp", method="DELETE")[0] == 428
+            # A rule kept in a project's own folder, away from the runtime's.
+            from urllib.parse import quote
+            project = root / "project"
+            project.mkdir()
+            query = "?folder=" + quote(str(project))
+            rule = "/capabilities/rules/style" + query
+            document = "/configuration/documents/rules/style" + query
+            assert request(document)[0] == 400
+            assert not (project / ".nubols").exists(), "reading creates nothing"
+            assert request(rule, {"content": "Use tabs", "expected_revision": "missing"})[0] == 200
+            saved_file = project / ".nubols" / "rules" / "style.md"
+            assert saved_file.read_text() == "Use tabs"
+            assert not (state / "rules" / "style.md").exists()
+            assert request(rule, {"content": "Again", "expected_revision": "missing"})[0] == 409
+            status, loaded = request(document)
+            assert status == 200 and loaded["content"] == "Use tabs" and loaded["source"] == str(saved_file)
+            named = lambda path: [item for item in request(path)[1]["rules"] if item["name"] == "style"]
+            assert named("/capabilities") == []
+            listed = named("/capabilities" + query + "&folder=" + quote(str(project)) + "&folder=/missing")
+            assert len(listed) == 1 and listed[0]["folder"] == str(project) and listed[0]["scope"] == "project"
+            assert request(rule, method="DELETE", revision=loaded["revision"])[0] == 200 and not saved_file.exists()
+            new = {"content": "x", "expected_revision": "missing"}
+            for bad in ("/capabilities/rules/style?folder=relative", "/capabilities/rules/style?folder=/missing/folder",
+                        "/capabilities/skills/style" + query):
+                assert request(bad, new)[0] == 400, bad
             print("configuration document HTTP tests passed")
         finally:
             process.terminate()
