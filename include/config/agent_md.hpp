@@ -38,6 +38,7 @@ struct AgentDef {
     std::string name;            // stem of the .md file; empty if parsed inline
     std::string description;     // shown in GET /sessions
     std::string icon;            // icon name for the apps; empty for the usual one
+    std::string color;           // color name of that icon; empty for none
     std::string source_file;     // runtime provenance; empty for inline profiles
     std::string source_revision; // content fingerprint, never serialized
 };
