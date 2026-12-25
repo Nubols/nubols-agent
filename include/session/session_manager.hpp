@@ -25,6 +25,15 @@ struct PendingTitle;
 } // namespace nebula::runtime
 SecurityMode default_security_mode();
 
+// One piece of the system prompt. The prompt is every separator and text joined.
+struct SystemPromptPart {
+    std::string kind; // instructions, session, mcps, skills, or a rule's source kind (project, rules, agent)
+    std::string name;
+    std::string path; // the file it comes from, if any
+    std::string separator;
+    std::string text;
+};
+
 struct Session {
     std::string chat_name;
     // In-memory work follows this session and expires when the session is removed.
@@ -57,6 +66,8 @@ struct Session {
     std::string effective_model() const;
     std::string effective_reasoning_effort() const;
     std::string effective_system_prompt(std::vector<nebula::runtime::CapabilityRule>* resolved_rules = nullptr) const;
+    // The same prompt in the pieces it is made of, in order.
+    std::vector<SystemPromptPart> system_prompt_parts(std::vector<nebula::runtime::CapabilityRule>* resolved_rules = nullptr) const;
     json effective_tools_json() const;
 
     // Returns "allow", "deny", or "ask" for the given tool name.

@@ -104,6 +104,13 @@ int main() {
     const auto rendered = nebula::runtime::render_rules(rules);
     check(session.effective_system_prompt().find(rendered) != std::string::npos, "prompt uses the resolved inspection rules verbatim");
     {
+        std::string kinds;
+        for (const auto& part : session.system_prompt_parts())
+            if (part.kind != "skills" && part.kind != "mcps")
+                kinds += part.kind + " ";
+        check(kinds == "instructions session project project project rules agent ", "each rule is its own part of the prompt");
+    }
+    {
         const auto has = [&](const Session& value, const std::string& text) {
             return value.effective_system_prompt().find(text) != std::string::npos;
         };

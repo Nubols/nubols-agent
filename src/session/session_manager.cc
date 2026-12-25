@@ -151,11 +151,21 @@ std::string Session::effective_reasoning_effort() const {
 }
 
 std::string Session::effective_system_prompt(std::vector<nebula::runtime::CapabilityRule>* resolved_rules) const {
-    std::string hard =
-        build_hard_prompt(agent && !agent->base_instructions ? agent->prompt : bundled_instructions(), effective_model());
+    std::string prompt;
+    for (const auto& part : system_prompt_parts(resolved_rules))
+        prompt += part.separator + part.text;
+    return prompt;
+}
+
+std::vector<SystemPromptPart> Session::system_prompt_parts(std::vector<nebula::runtime::CapabilityRule>* resolved_rules) const {
+    const bool own_instructions = agent && !agent->base_instructions;
+    std::vector<SystemPromptPart> parts;
+    parts.push_back({"instructions", own_instructions ? agent->name : "Nubols", own_instructions ? agent->source_file : "", "",
+                     build_hard_prompt(own_instructions ? agent->prompt : bundled_instructions(), effective_model())});
     const auto working_directory = load_session_cwd(chat_name);
-    hard += "\n\n## Working directory\n\nThis session's current working directory is " + working_directory +
-            ". Resolve relative file paths and commands here. The application's storage directory is not the session project.";
+    std::string hard =
+        "## Working directory\n\nThis session's current working directory is " + working_directory +
+        ". Resolve relative file paths and commands here. The application's storage directory is not the session project.";
 
     if (security_mode == SecurityMode::Sandbox) {
         hard += "\n\n## Security mode\n\nSandbox mode is active. You may read files anywhere, "
@@ -169,11 +179,9 @@ std::string Session::effective_system_prompt(std::vector<nebula::runtime::Capabi
                 "permissions and command approvals apply; filesystem access is otherwise unrestricted.";
     }
 
-    auto rules = nebula::runtime::effective_rules(*this);
-    std::string soft = nebula::runtime::render_rules(rules);
-    if (resolved_rules)
-        *resolved_rules = std::move(rules);
+    parts.push_back({"session", "Session", "", "\n\n", std::move(hard)});
 
+    std::string skills_section, mcp_section;
     // Skills section rules:
     //   no agent (default session) → all skills
     //   agent, no skills filter    → no skills  (must opt in)
@@ -204,8 +212,7 @@ std::string Session::effective_system_prompt(std::vector<nebula::runtime::Capabi
             }
         }
 
-        if (!section.empty())
-            soft = soft.empty() ? section : section + "\n\n" + soft;
+        skills_section = std::move(section);
     }
 
     // MCP servers section (on-demand via load_mcp):
@@ -243,13 +250,25 @@ std::string Session::effective_system_prompt(std::vector<nebula::runtime::Capabi
             }
         }
 
-        if (!section.empty())
-            soft = soft.empty() ? section : section + "\n\n" + soft;
+        mcp_section = std::move(section);
     }
 
-    if (soft.empty())
-        return hard;
-    return hard + "\n---\n\n" + soft;
+    const auto fixed = parts.size();
+    const auto add = [&](std::string kind, std::string name, std::string path, const char* separator, std::string text) {
+        parts.push_back(
+            {std::move(kind), std::move(name), std::move(path), parts.size() == fixed ? "\n---\n\n" : separator, std::move(text)});
+    };
+    if (!mcp_section.empty())
+        add("mcps", "MCP servers", "", "\n\n", std::move(mcp_section));
+    if (!skills_section.empty())
+        add("skills", "Skills", "", "\n\n", std::move(skills_section));
+    auto rules = nebula::runtime::effective_rules(*this);
+    for (std::size_t i = 0; i < rules.size(); ++i)
+        add(rules[i].source.kind == "agents" ? "agent" : rules[i].source.kind, rules[i].source.name, rules[i].source.path,
+            i == 0 ? "\n\n" : "\n\n---\n\n", nebula::runtime::render_rules({rules[i]}));
+    if (resolved_rules)
+        *resolved_rules = std::move(rules);
+    return parts;
 }
 
 json Session::effective_tools_json() const {

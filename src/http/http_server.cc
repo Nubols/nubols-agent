@@ -901,10 +901,18 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         set_cors(res);
         const std::string chat_name = req.matches[1];
         Session session = SessionManager::instance().get_or_create(chat_name);
-        res.set_content(
-            json{{"chat", chat_name}, {"system_prompt", session.effective_system_prompt()}, {"tools", session.effective_tools_json()}}
-                .dump(),
-            "application/json");
+        std::string prompt;
+        json parts = json::array();
+        for (const auto& part : session.system_prompt_parts()) {
+            prompt += part.separator + part.text;
+            parts.push_back({{"kind", part.kind}, {"name", part.name}, {"path", part.path}, {"text", part.text}});
+        }
+        res.set_content(json{{"chat", chat_name},
+                             {"system_prompt", std::move(prompt)},
+                             {"parts", std::move(parts)},
+                             {"tools", session.effective_tools_json()}}
+                            .dump(),
+                        "application/json");
     });
 
     // ── List chats ────────────────────────────────────────────────────────────
