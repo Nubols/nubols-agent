@@ -16,6 +16,7 @@
 #include "tui/terminal_capture.hpp"
 #include "tui/transcript.hpp"
 #include "tui/turn_renderer.hpp"
+#include "util/allocator.hpp"
 #include "util/tool_display.hpp"
 
 #include "platform/terminal.hpp"
@@ -1484,6 +1485,8 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
 
 TurnEnd watch_turn(const json& info, const std::string& run_id, ChatEvents& events, ChatView& view, std::deque<QueuedInput>& queued) {
     const auto end = view_live_run(info, run_id, events, view, queued, false);
+    // The live view of a long answer takes several MB; hand them back.
+    nebula::trim_process_memory();
     if (open_chat() == info.at("chat"))
         forget_run(run_id);
     return end;
@@ -1493,6 +1496,8 @@ TurnEnd attach_to_run(const json& info, const std::string& run_id, ChatView& vie
     const std::string chat = info.at("chat");
     ChatEvents events(runtime().stream(route({"chat", chat, "events"}), {{"detail", "live"}}));
     const auto end = view_live_run(info, run_id, events, view, queued, true);
+    // The live view of a long answer takes several MB; hand them back.
+    nebula::trim_process_memory();
     if (open_chat() == chat)
         forget_run(run_id);
     return end;
