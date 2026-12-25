@@ -68,6 +68,8 @@ json agent_definition_json(const AgentDef& ag, bool include_agent_name) {
         out["description"] = ag.description;
     if (!ag.icon.empty())
         out["icon"] = ag.icon;
+    if (!ag.color.empty())
+        out["color"] = ag.color;
     if (ag.model)
         out["model"] = *ag.model;
     if (ag.temperature)
@@ -116,10 +118,11 @@ json agents_index_json() {
         entry.update(agent_definition_json(*maybe, false));
         entry["description"] = maybe->description;
         entry["icon"] = maybe->icon;
+        entry["color"] = maybe->color;
         entry["prompt"] = maybe->prompt;
         arr.push_back(entry);
     }
-    json default_entry = {{"name", "Default"}, {"icon", ""}};
+    json default_entry = {{"name", "Default"}, {"icon", ""}, {"color", ""}};
     default_entry.update(default_agent_definition_json());
     // What an editor shows for Default and goes back to.
     default_entry["instructions"] = bundled_instructions();

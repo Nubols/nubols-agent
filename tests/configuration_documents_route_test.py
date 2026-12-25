@@ -83,10 +83,11 @@ with tempfile.TemporaryDirectory(prefix="nubols-document-http-") as directory:
             assert request(agent_path, {"agent_md": "New", "expected_revision": agent["revision"]})[0] == 201
             assert request(agent_path, {"agent_md": "Stale", "expected_revision": agent["revision"]})[0] == 409
             listed = lambda: {item["name"]: item for item in request("/agents")[1]["agents"]}
-            assert listed()["Reviewer"]["icon"] == "" and request("/agents")[1]["default"]["icon"] == ""
+            assert listed()["Reviewer"]["icon"] == listed()["Reviewer"]["color"] == request("/agents")[1]["default"]["color"] == "" and request("/agents")[1]["default"]["icon"] == ""
             revision = request("/configuration/documents/agents/Reviewer")[1]["revision"]
-            assert request(agent_path, {"agent_md": "---\nicon: search\n---\nReview.", "expected_revision": revision})[0] == 201
-            assert listed()["Reviewer"]["icon"] == "search"
+            assert request(agent_path, {"agent_md": "---\nicon: search\ncolor: teal\n---\nReview.", "expected_revision": revision})[0] == 201
+            assert listed()["Reviewer"]["icon"] == "search" and listed()["Reviewer"]["color"] == "teal"
+            assert request("/configuration/documents/agents/Reviewer")[1]["agent"]["color"] == "teal"
             # Chats of a deleted agent change to Default; those of other agents stay.
             assert request("/agents/Other", {"agent_md": "Other.", "expected_revision": "missing"})[0] == 201
             chats = state / "chats"
@@ -111,11 +112,12 @@ with tempfile.TemporaryDirectory(prefix="nubols-document-http-") as directory:
             for name in ("configurer", "Default"):
                 document = f"/configuration/documents/agents/{name}"
                 revision = request(document)[1]["revision"]
-                assert request(f"/agents/{name}", {"agent_md": "---\nicon: star\n---\nMine.", "expected_revision": revision})[0] == 201
+                assert request(f"/agents/{name}", {"agent_md": "---\nicon: star\ncolor: pink\n---\nMine.", "expected_revision": revision})[0] == 201
                 revision = request(document)[1]["revision"]
                 assert request(f"/capabilities/agents/{name}", method="DELETE", revision=revision)[0] == 400
                 assert request(document)[1]["exists"]
             assert listed()["configurer"]["icon"] == "star" and request("/agents")[1]["default"]["icon"] == "star"
+            assert listed()["configurer"]["color"] == request("/agents")[1]["default"]["color"] == "pink"
 
             entry_path = "/configuration/entries/hooks/http-hook"
             initial_hook = request(entry_path)[1]

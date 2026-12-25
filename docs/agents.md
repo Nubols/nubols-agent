@@ -91,6 +91,7 @@ All fields are optional. When absent a named agent inherits the [Default agent](
 | `security_mode` | string | `default`, `sandbox`, or `full`. A session override takes precedence. |
 | `description` | string | Human-readable description (shown in `GET /sessions`) |
 | `icon` | string | Icon the apps show for the agent (for example `search`, `code`, `rocket`); chosen by clicking the icon on its card. Unknown names show the usual robot. |
+| `color` | string | Color of that icon: `blue`, `teal`, `green`, `yellow`, `orange`, `pink` or `purple`; chosen with the icon. Without one, or with an unknown name, it has the color of the text around it. |
 
 ### tools
 
