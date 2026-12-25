@@ -5,5 +5,5 @@ AgentDef bundled_configurer();
 AgentDef bundled_default();
 const char* bundled_default_markdown();
 
-/// What Nubols tells every agent that does not replace it, with {{date}} and {{model}} to fill in.
+/// What Nubols tells every agent that does not replace it, with {{model}} to fill in.
 const char* bundled_instructions();
