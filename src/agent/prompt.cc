@@ -1,4 +1,5 @@
 #include "agent/prompt.hpp"
+#include "config/builtin_agents.hpp"
 #include "platform/process.hpp"
 #include "runtime/runtime_info.hpp"
 
@@ -39,9 +40,9 @@ std::string render_instructions(const std::string& text, const std::string& mode
     }
 }
 
-std::string build_hard_prompt(const std::string& instructions, const std::string& model) {
+std::string build_hard_prompt(const std::optional<std::string>& own_instructions, const std::string& model) {
     // Tools reach every provider natively, with their schemas; the prompt does not list them.
-    std::string p = render_instructions(instructions, model);
+    std::string p = render_instructions(own_instructions ? *own_instructions : bundled_instructions(), model);
     const std::string external_context = nebula::runtime::external_system_context();
     if (!external_context.empty()) {
         p += "\n\n## External Runtime Context\n\n";
