@@ -1,7 +1,6 @@
 #include "session/session_manager.hpp"
 #include "agent/prompt.hpp"
 #include "agent/subagent.hpp"
-#include "config/builtin_agents.hpp"
 #include "config/config.hpp"
 #include "config/mcp.hpp"
 #include "config/rules.hpp"
@@ -160,8 +159,9 @@ std::string Session::effective_system_prompt(std::vector<nebula::runtime::Capabi
 std::vector<SystemPromptPart> Session::system_prompt_parts(std::vector<nebula::runtime::CapabilityRule>* resolved_rules) const {
     const bool own_instructions = agent && !agent->base_instructions;
     std::vector<SystemPromptPart> parts;
-    parts.push_back({"instructions", own_instructions ? agent->name : "Nubols", own_instructions ? agent->source_file : "", "",
-                     build_hard_prompt(own_instructions ? agent->prompt : bundled_instructions(), effective_model())});
+    parts.push_back(
+        {"instructions", own_instructions ? agent->name : "Nubols", own_instructions ? agent->source_file : "", "",
+         build_hard_prompt(own_instructions ? std::optional<std::string>{agent->prompt} : std::nullopt, effective_model())});
     const auto working_directory = load_session_cwd(chat_name);
     std::string hard =
         "## Working directory\n\nThis session's current working directory is " + working_directory +

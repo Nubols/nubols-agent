@@ -1,7 +1,6 @@
 [
   "include/config/mcp.hpp: layer include tools/registry.hpp",
   "include/session/session_manager.hpp: layer include config/agent_md.hpp",
-  "src/agent/prompt.cc: layer include runtime/configuration/tool_catalog.hpp",
   "src/agent/runner.cc: layer include runtime/configuration/capabilities.hpp",
   "src/agent/subagent.cc: layer include runtime/configuration/configuration.hpp",
   "src/agent/tool_executor.cc: layer include runtime/configuration/capabilities.hpp",
