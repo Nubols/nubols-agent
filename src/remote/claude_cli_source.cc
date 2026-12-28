@@ -468,6 +468,8 @@ struct ClaudeSession {
     bool in_turn = false;
     int next_request = 1;
     long long pending_output = 0; // output tokens of steps that made no request of their own
+    bool refused = false;         // the model declined; the next message is another model's
+    std::string fallback_model;   // the model that took over the chat after a refusal
     std::chrono::steady_clock::time_point used = std::chrono::steady_clock::now();
 
     ~ClaudeSession() {
@@ -611,13 +613,13 @@ class ClaudeCliSource final : public EventSource {
             {"ENABLE_TOOL_SEARCH", "false"}, // would hide every Nubols tool until searched for
             {"CLAUDE_CODE_DISABLE_ADVISOR_TOOL", "1"},
             {"CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK", "1"},
-            {"CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK", "1"},
             {"MAX_MCP_OUTPUT_TOKENS", "200000"},      // Nubols already shortens tool output
             {"CLAUDE_CODE_POLISHED_DEWDROP", "drop"}, // thinking from an older prompt or tool list is dropped
         };
         // A login-skipping mode, an effort override and a tool-call time cap
         // (held calls can wait on approvals and long commands).
-        const std::vector<std::string> unset = {"CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_EFFORT_LEVEL", "MCP_TOOL_TIMEOUT"};
+        const std::vector<std::string> unset = {"CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_EFFORT_LEVEL", "MCP_TOOL_TIMEOUT",
+                                                "CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK"};
         // Positional arguments preserve arbitrary directory/executable names.
         // Never change the multithreaded Agent's process-wide working directory.
         args.insert(args.begin(), {"/bin/sh", "-c", "cd -- \"$1\" && shift && exec \"$@\"", "nubols-claude-cwd", directory});
@@ -750,8 +752,20 @@ class ClaudeCliSource final : public EventSource {
                 usage["_nebula_claude_billing"] = status.billing;
                 if (!answered_by.empty())
                     usage["_nebula_claude_model"] = answered_by;
+                if (!session.fallback_model.empty())
+                    usage["_nebula_claude_fallback"] = session.fallback_model;
                 push(Event::usage_event(usage));
             }
+        };
+        // Claude Code retries a refused request on another model, which then
+        // keeps the chat. The user is told, once, which model it is.
+        auto switched_to = [&](const std::string& declined, const std::string& name) {
+            session.refused = false;
+            if (name.empty() || name == session.fallback_model || name == declined)
+                return;
+            session.fallback_model = name;
+            push(Event::text_event("\n\n*" + (declined.empty() ? std::string("The model") : declined) + " declined this request. " +
+                                   name + " continues this chat.*\n\n"));
         };
         while (true) {
             if (stop_flag && stop_flag->load()) {
@@ -802,8 +816,11 @@ class ClaudeCliSource final : public EventSource {
                 const std::string kind = event.value("type", "");
                 if (kind == "message_start" && event.contains("message") && event["message"].is_object()) {
                     requested = true;
+                    const auto previous = answered_by;
                     if (const auto name = event["message"].value("model", json{}); name.is_string())
                         answered_by = name.get<std::string>();
+                    if (session.refused)
+                        switched_to(previous, answered_by);
                     // Output tokens are counted once, from message_delta's final figure.
                     auto start = event["message"].value("usage", json::object());
                     if (start.is_object())
@@ -817,9 +834,15 @@ class ClaudeCliSource final : public EventSource {
                             if (value.is_number_integer())
                                 usage.erase(key);
                     add_usage(usage, start);
-                } else if (kind == "message_delta")
+                } else if (kind == "message_delta") {
                     add_usage(usage, json{{"output_tokens", event.value("usage", json::object()).value("output_tokens", 0LL)}});
-                else if (kind == "content_block_start") {
+                    const auto delta = event.value("delta", json::object());
+                    if (delta.is_object() && delta.value("stop_reason", json{}) == "refusal") {
+                        // The refused message is withdrawn: its tool calls must never run.
+                        session.refused = true;
+                        calls.clear();
+                    }
+                } else if (kind == "content_block_start") {
                     const auto block = event.value("content_block", json::object());
                     const std::string name = block.value("name", "");
                     if (block.value("type", "") == "tool_use" && name.rfind(kToolPrefix, 0) == 0) {
@@ -833,7 +856,19 @@ class ClaudeCliSource final : public EventSource {
                     else if (delta.value("type", "") == "thinking_delta" && delta.value("thinking", json{}).is_string())
                         push(Event::thinking_event(delta["thinking"].get<std::string>()));
                 }
+            } else if (type == "system" && line->value("subtype", "") == "model_refusal_fallback") {
+                const auto original = line->value("original_model", json{}), fallback = line->value("fallback_model", json{});
+                if (line->value("scope", json{}) != "local" && original.is_string() && fallback.is_string())
+                    switched_to(original.get<std::string>(), fallback.get<std::string>());
             } else if (type == "assistant") {
+                // A message can replace earlier ones; their calls are withdrawn.
+                if (const auto replaced = line->value("supersedes", json{}); replaced.is_array())
+                    calls.erase(std::remove_if(calls.begin(), calls.end(),
+                                               [&](const json& call) {
+                                                   return call.contains("message") && std::find(replaced.begin(), replaced.end(),
+                                                                                                call["message"]) != replaced.end();
+                                               }),
+                                calls.end());
                 const auto content = line->value("message", json::object()).value("content", json::array());
                 for (const auto& block : content) {
                     if (!block.is_object() || block.value("type", "") != "tool_use")
@@ -845,6 +880,8 @@ class ClaudeCliSource final : public EventSource {
                         }))
                         continue;
                     calls.push_back({{"id", id}, {"name", name}, {"input", block.value("input", json::object())}});
+                    if (const auto uuid = line->value("uuid", json{}); uuid.is_string())
+                        calls.back()["message"] = uuid;
                 }
             } else if (type == "result") {
                 // Claude Code reports each model's real context window; prefer it

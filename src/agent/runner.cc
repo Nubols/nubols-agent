@@ -598,7 +598,7 @@ TurnResult run_turn(TurnRequest turn) {
                                                           {"message_count", request_messages.size()},
                                                           {"tool_count", live_tools.size()},
                                                           {"purpose", usage_purpose}});
-        const auto usage_identity = nebula::runtime::request_usage_identity(provider, request_model, url);
+        auto usage_identity = nebula::runtime::request_usage_identity(provider, request_model, url);
         if (turn.source_factory && turn.job_budget && !turn.job_budget->reserve_request())
             return fail("job_budget", "Batch job budget reached.");
         ++requests;
@@ -822,6 +822,9 @@ TurnResult run_turn(TurnRequest turn) {
                                 {"completed_at_ms", message_timestamp_ms()},
                                 {"stopped", true}});
         }
+        // After a refusal Claude Code continues on another model: count it as that one.
+        if (latest_usage.is_object() && latest_usage.value("_nebula_claude_fallback", json{}).is_string())
+            usage_identity["model"] = latest_usage["_nebula_claude_fallback"];
         // Claude Code hands over a response's tool calls one at a time, so one
         // model request can span several steps; the provider marks the later
         // ones. They add no request, usage record or status line.

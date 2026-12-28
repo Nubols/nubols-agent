@@ -7,6 +7,7 @@ requests on stdout, answers on stdin), as Claude Code does.
 
 Environment: CLAUDE_AUTH_FIXTURE (sign-in method), CLAUDE_TOOL_FIXTURE (call
 read_file before answering), CLAUDE_EXPIRED_FIXTURE (rejected credentials),
+CLAUDE_REFUSAL_FIXTURE (the first model declines and another takes over),
 CLAUDE_SESSION_LOG (a file where each process notes the turns it served).
 """
 import json
@@ -199,6 +200,31 @@ while True:
         assert not queued, "A session notice incorrectly became a second Claude user turn"
         reply("notice-ok", cached)
         result("notice-ok", cached)
+        continue
+    if os.environ.get("CLAUDE_REFUSAL_FIXTURE"):
+        assert "CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK" not in os.environ
+        # The refused message already asked for a tool: Nubols must not run it.
+        refused = {"type": "tool_use", "id": "toolu_refused", "name": "mcp__nubols__bash",
+                   "input": {"cmd": "touch refused-call-ran"}}
+        stream("message_start", message={"model": "claude-first", "usage": cached})
+        out({"type": "assistant", "uuid": "refused-1", "message": {"role": "assistant", "content": [refused]}})
+        if os.environ["CLAUDE_REFUSAL_FIXTURE"] == "client":
+            stream("message_delta", delta={"stop_reason": "refusal"}, usage={"output_tokens": 1})
+            stream("message_stop")
+            stream("message_start", message={"model": "claude-second", "usage": cached})
+        call = {"type": "tool_use", "id": "toolu_kept", "name": "mcp__nubols__read_file", "input": {"path": "probe.txt"}}
+        out({"type": "assistant", "uuid": "kept-1", "supersedes": ["refused-1"],
+             "message": {"role": "assistant", "content": [call]}})
+        answer = mcp("tools/call", {"name": "read_file", "arguments": call["input"],
+                                    "_meta": {"claudecode/toolUseId": call["id"]}}, rpc_id=30)["result"]
+        assert "PROBE_CONTENT" in answer["content"][0]["text"], answer
+        out({"type": "system", "subtype": "model_refusal_fallback", "trigger": "refusal", "direction": "retry",
+             "scope": "session", "original_model": "claude-first", "fallback_model": "claude-second",
+             "retracted_message_uuids": ["refused-1"], "content": ""})
+        stream("message_start", message={"model": "claude-second", "usage": cached})
+        stream("content_block_delta", index=0, delta={"type": "text_delta", "text": "fallback-ok"})
+        stream("message_delta", delta={"stop_reason": "end_turn"}, usage={"output_tokens": 1})
+        result("fallback-ok", cached)
         continue
     if os.environ.get("CLAUDE_TOOL_FIXTURE"):
         # The call is answered in this same process, never by a restart.

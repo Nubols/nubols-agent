@@ -193,7 +193,10 @@ reasoning_effort: medium
 ```
 
 Nubols keeps Claude Code and the Messages API as separate routes. A failed or
-refused request leaves the route selected for the session. For direct Messages
+refused request leaves the route selected for the session. When a Claude model
+declines a request on the Claude Code route, Claude Code retries it on another
+Claude model, which continues the chat. Nubols says so in the reply and records
+the usage under the model that answered. For direct Messages
 API calls, Nubols uses provider-reported token usage and models.dev list prices
 for USD estimates. A higher-context tier, such as Haiku 5.5's above 100,000
 tokens, is selected when total prompt input, including cache reads and writes,

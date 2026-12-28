@@ -158,6 +158,20 @@ def main():
             assert tooled["text"].strip().startswith("Reading it.") and "<tool_call>" not in tooled["text"], tooled["text"]
             assert not tooled["tool_errors"], tooled["tool_errors"]
 
+            # Another model takes over after a refusal, told by the retried
+            # request ("client") or only by Claude Code's notice ("server").
+            for lane in ("client", "server"):
+                name = "claude-refused-" + lane
+                refused = batch("claude-agent", "sonnet", name, credentials={
+                    "NUBOLS_CLAUDE_CODE": str(cli), "CLAUDE_REFUSAL_FIXTURE": lane,
+                })
+                assert refused["status"] == "completed" and refused["text"].strip().endswith("fallback-ok"), refused
+                notice = "claude-first declined this request. claude-second continues this chat."
+                assert refused["text"].count(notice) == 1, refused["text"]
+                assert not (root / name / "refused-call-ran").exists(), "a withdrawn tool call ran"
+                recorded = "".join(path.read_text(errors="replace") for path in (root / f"{name}-state").rglob("*") if path.is_file())
+                assert '"claude-second"' in recorded, "usage was not recorded under the model that answered"
+
             key = batch("claude-agent", "sonnet", "claude-key", credentials={
                 "NUBOLS_CLAUDE_CODE": str(cli), "CLAUDE_AUTH_FIXTURE": "api-key",
             })
