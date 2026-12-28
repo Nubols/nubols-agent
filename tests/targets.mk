@@ -319,6 +319,11 @@ test: phone_access_test
 phone_access_test: nubols
 	python3 tests/phone_access_test.py ./nubols
 
+.PHONY: phone_limits_test
+test: phone_limits_test
+phone_limits_test: nubols
+	python3 tests/phone_limits_test.py ./nubols
+
 .PHONY: architecture-test
 test: architecture-test
 architecture-test:

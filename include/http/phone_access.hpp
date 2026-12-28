@@ -1,5 +1,6 @@
 #pragma once
 
+#include "http/phone_rules.hpp"
 #include "httplib.h"
 #include "util/json.hpp"
 
@@ -22,8 +23,10 @@ using json = nebula::Json;
 // loopback port, so the runtime itself never listens beyond this computer.
 //
 // Each phone gets its own token, once, in exchange for a short-lived code the
-// owner shows as a QR code. Only the token's hash is kept here. While it is
-// off there is no thread, no program runs and no phone token is accepted.
+// owner shows as a QR code, and it works only after the owner accepts the phone
+// here. Only the token's hash is kept. What a phone may do is in phone_rules. A
+// phone unused for ten days is removed. While it is off there is no thread, no
+// program runs and no phone token is accepted.
 class PhoneAccess {
 public:
     explicit PhoneAccess(std::filesystem::path file);
@@ -43,11 +46,16 @@ public:
     }
     // The page the phone app runs from, while this is on.
     bool origin_allowed(const std::string& origin) const;
-    // The phone `token` belongs to, or "".
-    std::string phone_of(const std::string& token);
-    bool knows(const std::string& id) const;
-    // Pairing, and what other computers this one connects to, are the owner's.
-    static bool may_use(const std::string& path);
+    struct Visitor {
+        std::string id;
+        PhoneGrant grant;
+    };
+    // The phone that sent this request, if it is one.
+    std::optional<Visitor> visitor(const httplib::Request& request);
+    // What a phone may do now, or nothing once it is removed.
+    std::optional<PhoneGrant> grant_of(const std::string& id) const;
+    // It came through the Tailscale address, not from this computer.
+    static bool from_network(const httplib::Request& request);
 
 private:
     struct Phone {
@@ -56,11 +64,20 @@ private:
         std::string hash;
         std::time_t added = 0;
         std::time_t seen = 0;
+        PhoneGrant grant;
+        std::string login; // the Tailscale account it paired with
+    };
+    // A phone that used the code and waits for the owner's answer.
+    struct Request {
+        Phone phone;
+        std::string number; // shown on both screens
+        std::chrono::steady_clock::time_point ends;
     };
 
     void load();
+    void remove_unused();
     bool save() const;
-    json status() const;
+    json status();
     void turn(bool on);
     void finish_publishing();
     void publish();
@@ -77,6 +94,7 @@ private:
     mutable std::mutex mutex_;
     std::condition_variable wake_;
     std::vector<Phone> phones_;
+    std::optional<Request> request_;
     std::string host_; // "pc.example.ts.net:7443" once published
     bool served_ = false;
     json problem_ = nullptr;

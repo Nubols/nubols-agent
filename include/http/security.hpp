@@ -37,3 +37,7 @@ std::optional<std::string> http_security_error(const HttpSecurityConfig& config)
 // GET / and GET /health remain public liveness probes; all other requests need
 // Authorization: Bearer <token>.
 void install_http_security(httplib::Server& server, const HttpSecurityConfig& config);
+
+// What a phone may send, checked once a request's body is read. The server keeps
+// one handler for that moment: pass this to install_admission.
+httplib::Server::HandlerWithResponse http_message_policy(const HttpSecurityConfig& config);

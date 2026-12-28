@@ -95,6 +95,7 @@ CORE_SRCS = \
     $(SRC_DIR)/config/builtin_agents.cc \
     $(SRC_DIR)/config/frontmatter.cc \
     $(SRC_DIR)/session/session_manager.cc \
+    $(SRC_DIR)/session/ask_first.cc \
     $(SRC_DIR)/session/session_explain.cc \
     $(SRC_DIR)/session/chat_registry.cc \
     $(SRC_DIR)/session/chat_search.cc \
@@ -229,6 +230,7 @@ HTTP_SHARED_SRCS = \
     $(SRC_DIR)/httplib.cc \
     $(SRC_DIR)/http/security.cc \
     $(SRC_DIR)/http/phone_access.cc \
+    $(SRC_DIR)/http/phone_rules.cc \
     $(SRC_DIR)/http/webhook_source.cc \
     $(SRC_DIR)/http/hook_sources.cc
 

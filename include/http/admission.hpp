@@ -113,16 +113,17 @@ private:
 };
 
 inline void install_admission(httplib::Server& server, size_t base = CPPHTTPLIB_THREAD_POOL_COUNT,
-                              size_t maximum = CPPHTTPLIB_THREAD_POOL_MAX_COUNT, size_t capacity = 256,
-                              size_t overflow_capacity = 32) {
+                              size_t maximum = CPPHTTPLIB_THREAD_POOL_MAX_COUNT, size_t capacity = 256, size_t overflow_capacity = 32,
+                              httplib::Server::HandlerWithResponse admitted = {}) {
     server.new_task_queue = [=] {
         return new AdmissionQueue(base, maximum, capacity, overflow_capacity);
     };
     // httplib invokes this after reading the request body. This avoids closing
     // a socket with unread POST data (which can turn a response into TCP RST).
-    server.set_pre_request_handler([](const httplib::Request&, httplib::Response& res) {
+    // It keeps one such handler, so `admitted` is the caller's.
+    server.set_pre_request_handler([admitted = std::move(admitted)](const httplib::Request& req, httplib::Response& res) {
         if (!rejecting_request)
-            return httplib::Server::HandlerResponse::Unhandled;
+            return admitted ? admitted(req, res) : httplib::Server::HandlerResponse::Unhandled;
         overload_response(res);
         return httplib::Server::HandlerResponse::Handled;
     });

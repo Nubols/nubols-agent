@@ -26,14 +26,20 @@ Only the shared local runtime (the desktop app's and terminal's) has these route
 
 | Route | Purpose |
 | --- | --- |
-| `GET /phone-access` | `on`, `ready` (a phone can connect), `problem` (`code`, `message`, `url`) and the `phones` |
+| `GET /phone-access` | `on`, `ready` (a phone can connect), `problem` (`code`, `message`, `url`), the `phones`, and a `request` (`name`, `number`) that waits for an answer |
 | `PUT /phone-access` | `{"on": true}` publishes the runtime on the user's Tailscale network, `false` withdraws it |
 | `POST /phone-access/code` | A link with a new one-time code; it replaces the last one |
-| `POST /phone-access/claim` | `{"code", "name"}` returns the phone's own `token`. Takes no bearer token |
+| `POST /phone-access/claim` | `{"code", "name"}` returns the phone's own `token` and the `number` both screens show; `{"token"}` then returns `accepted`. Takes no bearer token |
+| `POST /phone-access/answer` | `{"number", "accept"}` accepts or refuses the waiting phone, with an optional `level` and `sessions` |
+| `PUT /phone-access/phones/:id` | `level` (`view`, `ask`, `full`) and `sessions` (names, or `null` for all) |
 | `DELETE /phone-access/phones/:id` | Removes a phone and ends its open streams |
 
-A phone's token works on every other route except `/connections`, and only while phone
-access is on. `NUBOLS_PHONE_APP` sets another origin for the phone page, and `NUBOLS_TAILSCALE`
+With a phone's token, `GET /phone-access/self` returns its `level` and whether it sees
+`every_session`, and `DELETE /phone-access/self` removes it. Beyond that a phone only gets the
+routes listed in `src/http/phone_rules.cc`: a new route is closed to phones until it is added
+there. A phone's token works only while phone access is on and from the Tailscale account that
+connected it. The runtime's own token is refused through Tailscale.
+`NUBOLS_PHONE_APP` sets another origin for the phone page, and `NUBOLS_TAILSCALE`
 another `tailscale` program.
 
 ---

@@ -2,6 +2,7 @@
 #include "runtime/execution/process_state.hpp"
 #include "runtime/execution/session_notices.hpp"
 #include "runtime/execution/task_supervisor.hpp"
+#include "session/ask_first.hpp"
 #include "session/chat_title.hpp"
 #include "session/session_manager.hpp"
 #include "tools/terminals.hpp"
@@ -67,6 +68,7 @@ std::optional<std::string> apply_filename_title(const std::string& chat, const s
         return chat;
     sessions.rename(chat, title.name);
     terminals::rename_chat(chat, title.name);
+    nebula::session::move_ask_first(chat, title.name);
     rename_session_notices(chat, title.name);
     transfer_session_usage(chat, title.name);
     transfer_session_compaction(chat, title.name);

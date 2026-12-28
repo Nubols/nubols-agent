@@ -2,14 +2,19 @@
 
 #include "config/config.hpp"
 #include "config/env.hpp"
+#include "hooks/hooks_runner.hpp"
 #include "http/phone_access.hpp"
+#include "http/phone_rules.hpp"
 #include "http/response.hpp"
+#include "runtime/execution/run_registry.hpp"
+#include "session/ask_first.hpp"
 #include "session/session.hpp"
 #include "util/debug_log.hpp"
 
 #include "platform/fs.hpp"
 #include "util/crypto.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdlib>
 #include <filesystem>
@@ -132,9 +137,67 @@ std::string bearer(const httplib::Request& request) {
     return value.substr(prefix.size());
 }
 
-bool authorized(const httplib::Request& request, const HttpSecurityConfig& config) {
-    const std::string token = bearer(request);
-    return constant_time_equal(token, config.bearer_token) || (config.phones && !config.phones->phone_of(token).empty());
+// The owner's token works only from this computer: one read out of a file by an
+// agent must not open more over the network than the phone already may.
+bool is_owner(const httplib::Request& request, const HttpSecurityConfig& config) {
+    return constant_time_equal(bearer(request), config.bearer_token) &&
+           !(config.phones && nebula::http::PhoneAccess::from_network(request));
+}
+
+bool chat_is_busy(const std::string& chat) {
+    const auto runs = RunRegistry::instance().snapshot();
+    return !queued_work(chat).empty() || std::any_of(runs.begin(), runs.end(), [&](const auto& run) {
+        return run.chat_name == chat;
+    });
+}
+
+// A turn the owner starts, from the app or a terminal.
+std::string owner_message_chat(const httplib::Request& request) {
+    if (nebula::http::phone_path_writes(request.method, request.path))
+        return nebula::http::phone_path_chat(request.path);
+    static const std::string prefix = "/frontend/chats/", suffix = "/turns";
+    const auto& path = request.path;
+    if (request.method == "POST" && path.size() > prefix.size() + suffix.size() && path.rfind(prefix, 0) == 0 &&
+        path.compare(path.size() - suffix.size(), suffix.size(), suffix) == 0)
+        return path.substr(prefix.size(), path.size() - prefix.size() - suffix.size());
+    return "";
+}
+
+httplib::Server::HandlerResponse refuse(httplib::Response& response, const std::string& reason) {
+    // Not 401: a phone reads that as having been removed.
+    response.status = 403;
+    response.set_content(json{{"error", reason}}.dump(), "application/json");
+    return httplib::Server::HandlerResponse::Handled;
+}
+
+// Ends a stream once its phone is removed or may no longer see the session, and
+// keeps events about sessions it may not see from it.
+httplib::ContentProvider for_phone(std::shared_ptr<nebula::http::PhoneAccess> phones, std::string id, std::string chat,
+                                   bool every_chat, httplib::ContentProvider next) {
+    return [phones = std::move(phones), id = std::move(id), chat = std::move(chat), every_chat,
+            next = std::move(next)](size_t offset, size_t length, httplib::DataSink& sink) {
+        const auto grant = phones->grant_of(id);
+        if (!grant || (!chat.empty() && !grant->may_see(chat)))
+            return false;
+        if (!every_chat || !grant->chats)
+            return next(offset, length, sink);
+        httplib::DataSink filtered;
+        filtered.is_writable = sink.is_writable;
+        filtered.done = sink.done;
+        filtered.done_with_trailer = sink.done_with_trailer;
+        // Each write is one whole event, or a comment that keeps the line open.
+        filtered.write = [&](const char* data, size_t size) {
+            const std::string event(data, size);
+            if (event.rfind(':', 0) == 0)
+                return sink.write(data, size);
+            json body = event.rfind("data: ", 0) == 0 ? json::parse(event.substr(6), nullptr, false) : json();
+            if (!nebula::http::filter_phone_chats(*grant, body))
+                return true;
+            const std::string kept = "data: " + body.dump() + "\n\n";
+            return sink.write(kept.data(), kept.size());
+        };
+        return next(offset, length, filtered);
+    };
 }
 
 } // namespace
@@ -221,14 +284,24 @@ void install_http_security(httplib::Server& server, const HttpSecurityConfig& co
                                                                request.path == "/health/live" || request.path == "/health/ready");
         // A phone has no token yet: its one-time code is what it shows.
         const bool pairing = config.phones && config.phones->on() && request.method == "POST" && request.path == "/phone-access/claim";
-        if (public_health || pairing || authorized(request, config)) {
-            if (pairing || !config.phones || nebula::http::PhoneAccess::may_use(request.path) ||
-                constant_time_equal(bearer(request), config.bearer_token))
-                return httplib::Server::HandlerResponse::Unhandled;
-            // Not 401: a phone reads that as having been removed.
-            response.status = 403;
-            response.set_content(R"({"error":"Only on the computer itself."})", "application/json");
-            return httplib::Server::HandlerResponse::Handled;
+        if (public_health || pairing)
+            return httplib::Server::HandlerResponse::Unhandled;
+        if (is_owner(request, config)) {
+            // The owner is back in this session: it follows its own mode again,
+            // unless a phone's message still waits there.
+            if (const auto chat = owner_message_chat(request);
+                config.phones && !chat.empty() && nebula::session::asks_first(chat) && !chat_is_busy(chat))
+                nebula::session::set_ask_first(chat, false);
+            return httplib::Server::HandlerResponse::Unhandled;
+        }
+        if (const auto phone = config.phones ? config.phones->visitor(request) : std::nullopt) {
+            const std::string reason =
+                nebula::http::phone_refusal(phone->grant, request.method, request.path, request.get_param_value("chat"));
+            // Its list is trimmed after the route has answered (see below), when
+            // a compressed one could no longer be read.
+            if (phone->grant.chats && nebula::http::lists_chats(request.path))
+                const_cast<httplib::Request&>(request).headers.erase("Accept-Encoding");
+            return reason.empty() ? httplib::Server::HandlerResponse::Unhandled : refuse(response, reason);
         }
 
         response.status = 401;
@@ -240,13 +313,40 @@ void install_http_security(httplib::Server& server, const HttpSecurityConfig& co
     server.set_post_routing_handler([config](const httplib::Request& request, httplib::Response& response) {
         if (!response.has_header("Access-Control-Allow-Origin"))
             apply_cors(request, response, config);
-        // Removing a phone also ends what it is still reading.
-        if (!config.phones || !response.content_provider_)
+        if (!config.phones || is_owner(request, config))
             return;
-        if (const std::string phone = config.phones->phone_of(bearer(request)); !phone.empty())
-            response.content_provider_ = [phones = config.phones, phone, next = std::move(response.content_provider_)](
-                                             size_t offset, size_t length, httplib::DataSink& sink) {
-                return phones->knows(phone) && next(offset, length, sink);
-            };
+        const auto phone = config.phones->visitor(request);
+        if (!phone)
+            return;
+        const std::string chat = nebula::http::phone_path_chat(request.path);
+        if (response.content_provider_)
+            response.content_provider_ =
+                for_phone(config.phones, phone->id, chat, request.path == "/runs/events", std::move(response.content_provider_));
+        else if (phone->grant.chats && nebula::http::lists_chats(request.path) && response.status < 300) {
+            json body = json::parse(response.body, nullptr, false);
+            if (!nebula::http::filter_phone_chats(phone->grant, body))
+                body = json::object();
+            response.set_content(body.dump(), "application/json");
+            response.headers.erase("Content-Length");
+            response.set_header("Content-Length", std::to_string(response.body.size()));
+        }
     });
+}
+
+httplib::Server::HandlerWithResponse http_message_policy(const HttpSecurityConfig& config) {
+    if (!config.phones)
+        return {};
+    return [config](const httplib::Request& request, httplib::Response& response) {
+        if (is_owner(request, config))
+            return httplib::Server::HandlerResponse::Unhandled;
+        const auto phone = config.phones->visitor(request);
+        if (!phone)
+            return httplib::Server::HandlerResponse::Unhandled; // pairing or a health check
+        if (const auto reason = nebula::http::phone_body_refusal(phone->grant, request.method, request.path, request.body);
+            !reason.empty())
+            return refuse(response, reason);
+        if (phone->grant.level == nebula::http::PhoneLevel::Ask && nebula::http::phone_path_writes(request.method, request.path))
+            nebula::session::set_ask_first(nebula::http::phone_path_chat(request.path), true);
+        return httplib::Server::HandlerResponse::Unhandled;
+    };
 }

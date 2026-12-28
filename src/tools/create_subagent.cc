@@ -2,6 +2,7 @@
 #include "config/agent_md.hpp"
 #include "remote/model_catalog.hpp"
 #include "runtime/execution/run_service.hpp"
+#include "session/ask_first.hpp"
 #include "session/session.hpp"
 #include "session/session_manager.hpp"
 #include "tools/registry.hpp"
@@ -61,6 +62,8 @@ static json run(const json& args, const ToolContext& context) {
     const auto settings = subagent_initial_settings(parent, meta, agent, !explicit_agent, runtime_override);
     const auto child = create_subagent_chat("sub-" + subagent_slugify(name, "task"), messages, settings);
     SessionManager::instance().get_or_create(child);
+    if (nebula::session::asks_first(parent))
+        nebula::session::set_ask_first(child, true);
 
     bool auto_start = args.value("start", true);
     if (auto_start)

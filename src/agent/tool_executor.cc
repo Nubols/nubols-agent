@@ -4,10 +4,12 @@
 
 #include "runtime/execution/approval.hpp"
 #include "runtime/execution/run_registry.hpp"
+#include "session/ask_first.hpp"
 #include "session/session.hpp"
 #include "session/session_manager.hpp"
 #include "util/debug_log.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <iostream>
@@ -123,6 +125,38 @@ bool ask_for_tool_permission(const PendingToolCall& call, const RunCallbacks& cb
         RunRegistry::instance().clear_input(run_id);
     RunRegistry::instance().set_status(run_id, tool_status(call.name));
     return accept_turn_approval(choice, context ? context->auto_accept : nullptr);
+}
+
+// What may run unasked where the owner approves everything else: searching the
+// web, and reading the project's own files but not hidden ones, which hold keys.
+bool only_looks_around(const PendingToolCall& call, const RunContext& context) {
+    if (call.name == "web_search" || call.name == "list_subagents" || call.name == "update_subagent" || call.name == "load_skill")
+        return true;
+    if (call.name != "read_file" && call.name != "list_files" && call.name != "search_files")
+        return false;
+    if (!call.args.is_object() || context.working_directory.empty() ||
+        (call.args.contains("include_hidden") && call.args["include_hidden"] != false))
+        return false;
+    const auto path = call.args.find("path");
+    if (path != call.args.end() && !path->is_string())
+        return false;
+    ToolContext where;
+    where.working_directory = context.working_directory;
+    std::error_code error;
+    const auto root = std::filesystem::canonical(context.working_directory, error);
+    if (error)
+        return false;
+    const auto target =
+        std::filesystem::weakly_canonical(resolve_tool_path(where, path == call.args.end() ? "." : path->get<std::string>()), error);
+    if (error)
+        return false;
+    const auto inside = target.lexically_relative(root);
+    if (inside.empty() || *inside.begin() == "..")
+        return false;
+    // In the whole path: the project itself may be a hidden folder.
+    return std::none_of(target.begin(), target.end(), [](const auto& part) {
+        return part.string().front() == '.';
+    });
 }
 
 } // namespace
@@ -244,7 +278,9 @@ ToolExecutionResult execute_tool_call(const PendingToolCall& call, json& message
         }
     }
 
-    if (permission == ToolPermissionDecision::Ask && !ask_for_tool_permission(call, cbs, run_id, stop_flag)) {
+    // Read at each call: a phone may have written here since the turn began.
+    const bool ask_first = nebula::session::asks_first(session_name) && !only_looks_around(call, run_context.context());
+    if ((ask_first || permission == ToolPermissionDecision::Ask) && !ask_for_tool_permission(call, cbs, run_id, stop_flag)) {
         json result = declined_result();
         append_tool_result(messages, call, result);
         emit_tool_result(cbs, call, result);
@@ -275,7 +311,8 @@ ToolExecutionResult execute_tool_call(const PendingToolCall& call, json& message
         tool_context.security_mode = run_context.context().security_mode;
         tool_context.stop_flag = stop_flag;
         tool_context.input_fn = run_context.context().input_fn;
-        tool_context.auto_accept = run_context.context().auto_accept;
+        // Approved just now: the tool need not ask again about the same call.
+        tool_context.auto_accept = ask_first ? std::make_shared<std::atomic<bool>>(true) : run_context.context().auto_accept;
         if (cbs.on_tool_output)
             tool_context.output_fn = [&](const std::string& text) {
                 cbs.on_tool_output(call.name, call.id, text);

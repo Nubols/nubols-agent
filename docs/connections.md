@@ -68,13 +68,26 @@ Use the Nubols on your computer from your phone, through [Tailscale](https://tai
 
 1. Install Tailscale on the computer and the phone, and sign in with the same account.
 2. In the desktop app, open **Settings → Phone** and turn on **Use from your phone**. The first time, Tailscale asks you to allow HTTPS for your network.
-3. Choose **Show code**, scan it with the phone's camera and confirm.
+3. Choose **Show code** and scan it with the phone's camera.
+4. Both screens show the same number. Accept the phone on the computer.
 
 The computer must be on. While this is on, Nubols keeps running in the background after you close the app; after a restart of the computer, open Nubols once.
 
 - The phone talks to the computer over your own Tailscale network. `my.nubols.com` only serves the page: your chats and keys never go through it.
 - Every phone gets its own token, in exchange for a code that works once, for five minutes. The token is kept in the phone's browser; the computer keeps only its hash, in `~/.nubols/phone-access.json`.
-- A connected phone can do what you can do in the app, which includes running commands on the computer. Remove a lost phone in **Settings → Phone**: it loses access at once.
+- A connected phone sees every session by default. For each phone you choose the sessions it
+  sees and what it may do:
+
+  | Access | What it can do |
+  | --- | --- |
+  | View only | Reads sessions |
+  | Ask first (default) | Also sends messages. Commands, file changes and reads outside the project or of hidden files wait for approval on the computer, whatever the agent or session allows |
+  | Full access | Also approves, and runs anything as you do at the computer |
+
+- No phone can read or change providers, keys, settings, connections or other phones, or open a
+  terminal.
+- A phone that is not used for 10 days is removed. You can remove one at any time, or turn the
+  switch off to disconnect all of them at once; open pages stop immediately.
 - Nubols itself still listens only on `127.0.0.1`. Tailscale Serve forwards port 7443, which Tailscale Funnel cannot open to the internet.
 
 ## Working with Multiple Runtimes in the TUI

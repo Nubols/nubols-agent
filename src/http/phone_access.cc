@@ -22,6 +22,8 @@ using namespace std::chrono_literals;
 constexpr const char* kHttpsPort = "7443";
 constexpr auto kCodeLasts = 5min;
 constexpr std::size_t kMaxPhones = 20;
+constexpr std::time_t kUnusedLasts = 10 * 24 * 3600;
+constexpr std::size_t kMaxChosen = 1000;
 
 std::string app_origin() {
     // For development and self-hosted copies of the phone app.
@@ -89,8 +91,59 @@ void reply(httplib::Response& res, int status, const json& body) {
     res.set_content(body.dump(), "application/json");
 }
 
+// Two digits by two: easy to compare at a glance.
+std::string random_number() {
+    unsigned char bytes[2];
+    if (!nebula::util::random_bytes(bytes, sizeof(bytes)))
+        return "";
+    const std::string digits = std::to_string(10000 + ((bytes[0] << 8 | bytes[1]) % 10000));
+    return digits.substr(1, 2) + " " + digits.substr(3);
+}
+
 std::string text(const json& body, const char* key) {
     return body.is_object() && body.contains(key) && body[key].is_string() ? body[key].get<std::string>() : "";
+}
+
+std::string bearer_of(const httplib::Request& request) {
+    const std::string value = request.get_header_value("Authorization");
+    return value.rfind("Bearer ", 0) == 0 ? value.substr(7) : "";
+}
+
+// Set by Tailscale itself, which drops one the visitor sends.
+std::string login_of(const httplib::Request& request) {
+    return request.get_header_value("Tailscale-User-Login");
+}
+
+// Reads what the owner chose into `grant`. False when it makes no sense.
+bool read_grant(const json& body, PhoneGrant& grant) {
+    if (!body.is_object())
+        return false;
+    if (body.contains("level")) {
+        const auto level = parse_phone_level(text(body, "level"));
+        if (!level)
+            return false;
+        grant.level = *level;
+    }
+    if (!body.contains("sessions"))
+        return true;
+    if (body["sessions"].is_null()) {
+        grant.chats.reset();
+        return true;
+    }
+    if (!body["sessions"].is_array() || body["sessions"].size() > kMaxChosen)
+        return false;
+    std::vector<std::string> chosen;
+    for (const auto& chat : body["sessions"]) {
+        if (!chat.is_string())
+            return false;
+        chosen.push_back(chat.get<std::string>());
+    }
+    grant.chats = std::move(chosen);
+    return true;
+}
+
+json grant_json(const PhoneGrant& grant) {
+    return {{"level", phone_level_name(grant.level)}, {"sessions", grant.chats ? json(*grant.chats) : json(nullptr)}};
 }
 } // namespace
 
@@ -113,22 +166,35 @@ void PhoneAccess::load() {
         return;
     if (saved.contains("phones") && saved["phones"].is_array())
         for (const auto& entry : saved["phones"])
-            if (!text(entry, "id").empty() && text(entry, "hash").size() == 64)
-                phones_.push_back({text(entry, "id"), text(entry, "name"), text(entry, "hash"),
-                                   static_cast<std::time_t>(entry.value("added", 0LL)),
-                                   static_cast<std::time_t>(entry.value("seen", 0LL))});
+            if (!text(entry, "id").empty() && text(entry, "hash").size() == 64) {
+                Phone phone{text(entry, "id"),
+                            text(entry, "name"),
+                            text(entry, "hash"),
+                            static_cast<std::time_t>(entry.value("added", 0LL)),
+                            static_cast<std::time_t>(entry.value("seen", 0LL)),
+                            {},
+                            text(entry, "login")};
+                // Damaged choices must not open anything.
+                if (!read_grant(entry, phone.grant))
+                    phone.grant = {PhoneLevel::View, std::vector<std::string>{}};
+                phones_.push_back(std::move(phone));
+            }
     on_ = saved.value("on", false);
 }
 
 // With mutex_ held.
 bool PhoneAccess::save() const {
     json phones = json::array();
-    for (const auto& phone : phones_)
-        phones.push_back({{"id", phone.id},
-                          {"name", phone.name},
-                          {"hash", phone.hash},
-                          {"added", static_cast<long long>(phone.added)},
-                          {"seen", static_cast<long long>(phone.seen)}});
+    for (const auto& phone : phones_) {
+        json entry = grant_json(phone.grant);
+        entry["id"] = phone.id;
+        entry["name"] = phone.name;
+        entry["hash"] = phone.hash;
+        entry["login"] = phone.login;
+        entry["added"] = static_cast<long long>(phone.added);
+        entry["seen"] = static_cast<long long>(phone.seen);
+        phones.push_back(std::move(entry));
+    }
     const std::string bytes = json{{"on", on_.load()}, {"phones", phones}}.dump() + "\n";
     return nebula::platform::atomic_write_file(
         file_.string(),
@@ -138,15 +204,36 @@ bool PhoneAccess::save() const {
         0600);
 }
 
-json PhoneAccess::status() const {
+// With mutex_ held.
+void PhoneAccess::remove_unused() {
+    const auto now = std::time(nullptr);
+    const auto unused = std::remove_if(phones_.begin(), phones_.end(), [&](const Phone& phone) {
+        return now - phone.seen >= kUnusedLasts;
+    });
+    if (unused != phones_.end()) {
+        phones_.erase(unused, phones_.end());
+        save();
+    }
+    if (request_ && std::chrono::steady_clock::now() >= request_->ends)
+        request_.reset();
+}
+
+json PhoneAccess::status() {
     std::lock_guard<std::mutex> lock(mutex_);
+    remove_unused();
     json phones = json::array();
-    for (const auto& phone : phones_)
-        phones.push_back({{"id", phone.id},
-                          {"name", phone.name},
-                          {"added", static_cast<long long>(phone.added)},
-                          {"seen", static_cast<long long>(phone.seen)}});
-    return {{"on", on_.load()}, {"ready", !host_.empty()}, {"problem", problem_}, {"phones", phones}};
+    for (const auto& phone : phones_) {
+        json entry = grant_json(phone.grant);
+        entry["id"] = phone.id;
+        entry["name"] = phone.name;
+        entry["added"] = static_cast<long long>(phone.added);
+        entry["seen"] = static_cast<long long>(phone.seen);
+        phones.push_back(std::move(entry));
+    }
+    json out = {{"on", on_.load()}, {"ready", !host_.empty()}, {"problem", problem_}, {"phones", phones}, {"request", nullptr}};
+    if (request_)
+        out["request"] = {{"name", request_->phone.name}, {"number", request_->number}};
+    return out;
 }
 
 void PhoneAccess::problem(const std::string& code, const std::string& message, const std::string& url) {
@@ -240,6 +327,7 @@ void PhoneAccess::withdraw() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         code_.clear();
+        request_.reset();
         problem_ = nullptr;
         host_.clear();
         if (!std::exchange(served_, false))
@@ -292,33 +380,39 @@ bool PhoneAccess::origin_allowed(const std::string& origin) const {
     return on_ && origin == origin_;
 }
 
-std::string PhoneAccess::phone_of(const std::string& token) {
+bool PhoneAccess::from_network(const httplib::Request& request) {
+    return request.has_header("X-Forwarded-For") || request.has_header("X-Forwarded-Host") ||
+           request.has_header("Tailscale-User-Login");
+}
+
+std::optional<PhoneAccess::Visitor> PhoneAccess::visitor(const httplib::Request& request) {
+    const std::string token = bearer_of(request);
     if (!on_ || token.empty())
-        return "";
+        return std::nullopt;
     const std::string hash = hash_of(token);
     std::lock_guard<std::mutex> lock(mutex_);
+    remove_unused();
     for (auto& phone : phones_) {
-        if (!same(phone.hash, hash))
+        // A copied token is of no use from another Tailscale account.
+        if (!same(phone.hash, hash) || (!phone.login.empty() && phone.login != login_of(request)))
             continue;
         const auto now = std::time(nullptr);
         const bool stale = now - phone.seen >= 3600;
         phone.seen = now;
         if (stale)
             save();
-        return phone.id;
+        return Visitor{phone.id, phone.grant};
     }
-    return "";
+    return std::nullopt;
 }
 
-bool PhoneAccess::knows(const std::string& id) const {
+std::optional<PhoneGrant> PhoneAccess::grant_of(const std::string& id) const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return on_ && std::any_of(phones_.begin(), phones_.end(), [&](const Phone& phone) {
-               return phone.id == id;
-           });
-}
-
-bool PhoneAccess::may_use(const std::string& path) {
-    return path.rfind("/phone-access", 0) != 0 && path.rfind("/connections", 0) != 0;
+    if (on_)
+        for (const auto& phone : phones_)
+            if (phone.id == id)
+                return phone.grant;
+    return std::nullopt;
 }
 
 void PhoneAccess::setup_routes(httplib::Server& server) {
@@ -350,32 +444,122 @@ void PhoneAccess::setup_routes(httplib::Server& server) {
         reply(res, 200, {{"link", link}, {"seconds", std::chrono::duration_cast<std::chrono::seconds>(kCodeLasts).count()}});
     });
 
-    // The only route that takes no token (see install_http_security).
+    // The only route that takes no token (see install_http_security). The code
+    // gets a phone its token and a number; asking again with that token says
+    // whether the owner accepted it.
     server.Post("/phone-access/claim", [this](const httplib::Request& req, httplib::Response& res) {
         const auto body = json::parse(req.body, nullptr, false);
+        if (const std::string asked = hash_of(text(body, "token")); !text(body, "token").empty()) {
+            std::unique_lock<std::mutex> lock(mutex_);
+            remove_unused();
+            const bool waiting = request_ && same(request_->phone.hash, asked);
+            const bool accepted = std::any_of(phones_.begin(), phones_.end(), [&](const Phone& phone) {
+                return same(phone.hash, asked);
+            });
+            lock.unlock();
+            if (!waiting && !accepted)
+                return reply(res, 403, {{"error", "Your computer did not accept this device. Show a new code to try again."}});
+            return reply(res, 200, {{"accepted", accepted}});
+        }
         const std::string token = random_http_token();
         const std::string id = random_http_token().substr(0, 12);
         const std::string hash = hash_of(token);
+        const std::string number = random_number();
         std::unique_lock<std::mutex> lock(mutex_);
         if (!on_ || !same(code_, text(body, "code")) || std::chrono::steady_clock::now() >= code_ends_) {
             lock.unlock();
             return reply(res, 403, {{"error", "This code was used or has expired. Show a new one on your computer."}});
         }
-        if (phones_.size() >= kMaxPhones || token.empty() || id.empty() || hash.empty()) {
+        if (phones_.size() >= kMaxPhones || token.empty() || id.empty() || hash.empty() || number.empty()) {
             lock.unlock();
             return reply(res, 409, {{"error", "Remove a phone on your computer first."}});
         }
         code_.clear();
         const auto now = std::time(nullptr);
-        phones_.push_back({id, clean_name(text(body, "name")), hash, now, now});
-        if (!save()) {
-            phones_.pop_back();
+        request_ = Request{{id, clean_name(text(body, "name")), hash, now, now, {}, login_of(req)},
+                           number,
+                           std::chrono::steady_clock::now() + kCodeLasts};
+        lock.unlock();
+        nebula::debug::write("phone.asked", {{"phone", id}});
+        reply(res, 200, {{"token", token}, {"number", number}});
+    });
+
+    // The owner's answer to the phone that is waiting.
+    server.Post("/phone-access/answer", [this](const httplib::Request& req, httplib::Response& res) {
+        const auto body = json::parse(req.body, nullptr, false);
+        PhoneGrant grant;
+        if (!body.is_object() || !body.contains("accept") || !body["accept"].is_boolean() || !read_grant(body, grant))
+            return reply(res, 400, {{"error", "accept must be true or false."}});
+        std::unique_lock<std::mutex> lock(mutex_);
+        remove_unused();
+        // By its number, so a late click never accepts another one.
+        if (!request_ || request_->number != text(body, "number")) {
             lock.unlock();
-            return reply(res, 500, {{"error", "Your computer could not save this phone."}});
+            return reply(res, 409, {{"error", "This phone is no longer waiting. Show a new code."}});
+        }
+        Phone phone = std::move(request_->phone);
+        request_.reset();
+        if (body["accept"].get<bool>()) {
+            phone.grant = grant;
+            phones_.push_back(phone);
+            if (!save()) {
+                phones_.pop_back();
+                lock.unlock();
+                return reply(res, 500, {{"error", "Could not save this phone."}});
+            }
         }
         lock.unlock();
-        nebula::debug::write("phone.paired", {{"phone", id}});
-        reply(res, 200, {{"token", token}});
+        nebula::debug::write("phone.answered", {{"phone", phone.id}, {"accepted", body["accept"]}});
+        reply(res, 200, status());
+    });
+
+    // {"level": "view"|"ask"|"full", "sessions": null | [names]}
+    server.Put(R"(/phone-access/phones/([0-9a-f]+))", [this](const httplib::Request& req, httplib::Response& res) {
+        const auto body = json::parse(req.body, nullptr, false);
+        std::unique_lock<std::mutex> lock(mutex_);
+        const auto found = std::find_if(phones_.begin(), phones_.end(), [&](const Phone& phone) {
+            return phone.id == req.matches[1].str();
+        });
+        if (found == phones_.end()) {
+            lock.unlock();
+            return reply(res, 404, {{"error", "No such phone."}});
+        }
+        const PhoneGrant before = found->grant;
+        PhoneGrant after = before;
+        if (!read_grant(body, after)) {
+            lock.unlock();
+            return reply(res, 400, {{"error", "Invalid level or sessions."}});
+        }
+        found->grant = after;
+        if (!save()) {
+            found->grant = before;
+            lock.unlock();
+            return reply(res, 500, {{"error", "Could not save the change."}});
+        }
+        lock.unlock();
+        reply(res, 200, status());
+    });
+
+    // A phone's own: what it may do, and leaving.
+    server.Get("/phone-access/self", [this](const httplib::Request& req, httplib::Response& res) {
+        const auto phone = visitor(req);
+        if (!phone)
+            return reply(res, 404, {{"error", "Not a phone."}});
+        reply(res, 200, {{"level", phone_level_name(phone->grant.level)}, {"every_session", !phone->grant.chats}});
+    });
+    server.Delete("/phone-access/self", [this](const httplib::Request& req, httplib::Response& res) {
+        const auto phone = visitor(req);
+        if (!phone)
+            return reply(res, 404, {{"error", "Not a phone."}});
+        std::unique_lock<std::mutex> lock(mutex_);
+        phones_.erase(std::remove_if(phones_.begin(), phones_.end(),
+                                     [&](const Phone& entry) {
+                                         return entry.id == phone->id;
+                                     }),
+                      phones_.end());
+        const bool saved = save();
+        lock.unlock();
+        reply(res, saved ? 200 : 500, {{"ok", saved}});
     });
 
     server.Delete(R"(/phone-access/phones/([0-9a-f]+))", [this](const httplib::Request& req, httplib::Response& res) {

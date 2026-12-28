@@ -11,6 +11,7 @@
 #include "runtime/execution/steering.hpp"
 #include "runtime/harness_messages.hpp"
 #include "runtime/usage/usage.hpp"
+#include "session/ask_first.hpp"
 #include "session/session.hpp"
 #include "session/session_manager.hpp"
 #include "tools/registry.hpp"
@@ -256,6 +257,8 @@ TurnResult run_turn(TurnRequest turn) {
         if (auto session = SessionManager::instance().get(session_name)) {
             const std::string resolved_cwd = load_session_cwd(session_name);
             context.security_mode = session->security_mode;
+            if (context.security_mode == SecurityMode::Full && nebula::session::asks_first(session_name))
+                context.security_mode = SecurityMode::Default;
             context.working_directory = resolved_cwd;
             context.workspace_root = resolved_cwd.empty() ? session->workspace_root : resolved_cwd;
             std::error_code path_error;

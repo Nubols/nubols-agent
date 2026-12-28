@@ -141,7 +141,7 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     // connection for 5s: several apps switching chats need far more threads
     // than cores, all of them waiting.
     constexpr size_t chat_streams = 80, status_streams = 24, requests = 24;
-    nebula::http::install_admission(svr, 4, chat_streams + status_streams + requests);
+    nebula::http::install_admission(svr, 4, chat_streams + status_streams + requests, 256, 32, http_message_policy(security));
     auto stream_slots = std::make_shared<nebula::http::StreamSlots>(chat_streams);
     // Each app's status stream says whether the runtime is reachable, so the
     // streams of its chats must not be able to take its place.

@@ -12,6 +12,7 @@
 #include "runtime/documentation.hpp"
 #include "runtime/execution/session_notices.hpp"
 #include "runtime/runtime_info.hpp"
+#include "session/ask_first.hpp"
 #include "session/session.hpp"
 #include "session/session_manager.hpp"
 #include "tools/terminals.hpp"
@@ -407,6 +408,7 @@ std::string publish_transient_session(const std::string& from, const std::string
     const auto revision = create_chat_snapshot(to, messages, initial_session_settings(session), from);
     sessions.rename(from, to);
     terminals::rename_chat(from, to);
+    nebula::session::move_ask_first(from, to);
     rename_session_notices(from, to);
     discard_transient_session_state(from);
     return revision;

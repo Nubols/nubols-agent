@@ -93,7 +93,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-phone-") as temp:
 
     # Off: nothing runs, nothing is written, and no origin or pairing is let in.
     frontend, runtime = attach()
-    check(status() == {"on": False, "ready": False, "problem": None, "phones": []}, "off by default: %r" % status())
+    check(status() == {"on": False, "ready": False, "problem": None, "phones": [], "request": None}, "off by default: %r" % status())
     check(not saved.exists() and (fake / "calls").read_text() == "", "off touches neither the disk nor Tailscale")
     check(owner("POST", "/phone-access/code")[0] == 409, "no code while off")
     check(ask("POST", "/phone-access/claim", {"code": ""})[0] == 401, "no pairing while off")
@@ -124,13 +124,23 @@ with tempfile.TemporaryDirectory(prefix="nubols-phone-") as temp:
     for wrong in ("", None, 5, newer[:-1], newer + "0", "0" * 32):
         check(ask("POST", "/phone-access/claim", {"code": wrong})[0] == 403, "a wrong code is refused: %r" % (wrong,))
     answer, body, headers = ask("POST", "/phone-access/claim", {"code": newer, "name": "José's\n" + "é" * 80}, origin=APP)
-    check(answer == 200 and headers["Access-Control-Allow-Origin"] == APP, "a phone pairs: %r" % body)
+    check(answer == 200 and headers["Access-Control-Allow-Origin"] == APP, "a phone asks: %r" % body)
     phone = body["token"]
+    # It waits for the owner, who sees the same number.
+    check(ask("GET", "/chats", token=phone)[0] == 401, "its token is worthless until accepted")
+    check(ask("POST", "/phone-access/claim", {"token": phone})[1] == {"accepted": False}, "it is told to wait")
+    check(status()["request"]["number"] == body["number"] and len(body["number"]) == 5, "both show one number: %r" % status())
+    check(ask("POST", "/phone-access/answer", {"accept": True, "number": body["number"]}, token=phone)[0] == 401, "it cannot accept itself")
+    check(owner("POST", "/phone-access/answer", {"accept": True, "number": "x"})[0] == 409, "accepting names the number")
+    check(owner("POST", "/phone-access/answer", {"accept": True, "number": body["number"], "level": "all"})[0] == 400, "an unknown level is refused")
+    check(owner("POST", "/phone-access/answer", {"accept": True, "number": body["number"]})[0] == 200, "the owner accepts")
+    check(ask("POST", "/phone-access/claim", {"token": phone})[1] == {"accepted": True}, "and it is told so")
     check(len(phone) == 64 and phone != runtime["token"], "it gets a token of its own")
     check(ask("POST", "/phone-access/claim", {"code": newer})[0] == 403, "a code works once")
     listed = status()["phones"]
     check(len(listed) == 1 and listed[0]["name"].startswith("José's") and len(listed[0]["name"].encode()) <= 61, "it is listed: %r" % listed)
-    check(set(listed[0]) == {"id", "name", "added", "seen"}, "the list holds no secret")
+    check(set(listed[0]) == {"id", "name", "added", "seen", "level", "sessions"}, "the list holds no secret")
+    check(listed[0]["level"] == "ask" and listed[0]["sessions"] is None, "every session, asking first, unless told otherwise")
     check(stat.S_IMODE(saved.stat().st_mode) == 0o600 and phone not in saved.read_text(), "only a hash is kept, owner-only")
 
     # What a phone may do.
@@ -144,12 +154,19 @@ with tempfile.TemporaryDirectory(prefix="nubols-phone-") as temp:
     check(ask("GET", "/chats", token=phone[:-1])[0] == 401, "part of a token is refused")
 
     # Removing one phone ends what it reads and leaves the others alone.
-    other = ask("POST", "/phone-access/claim", {"code": owner("POST", "/phone-access/code")[1]["link"][len(prefix):], "name": "iPad"})[1]["token"]
+    def pair(name, accept=True, **grant):
+        made = ask("POST", "/phone-access/claim", {"code": owner("POST", "/phone-access/code")[1]["link"][len(prefix):], "name": name})[1]
+        check(owner("POST", "/phone-access/answer", {"accept": accept, "number": made["number"], **grant})[0] == 200, "answering " + name)
+        return made["token"]
+
+    refused = pair("Stranger", accept=False)
+    check(ask("GET", "/chats", token=refused)[0] == 401 and ask("POST", "/phone-access/claim", {"token": refused})[0] == 403, "a refused phone stays out")
+    other = pair("iPad")
     ended = threading.Event()
 
     def follow():
         connection = http.client.HTTPConnection("127.0.0.1", runtime["port"], timeout=60)
-        connection.request("GET", "/runtime/attach", headers={"Authorization": "Bearer " + phone})
+        connection.request("GET", "/runs/events", headers={"Authorization": "Bearer " + phone})
         response = connection.getresponse()
         following.set()
         try:
@@ -186,6 +203,23 @@ with tempfile.TemporaryDirectory(prefix="nubols-phone-") as temp:
     check([entry["name"] for entry in status()["phones"]] == ["iPad"], "phones are remembered")
     detach(frontend)
     until(lambda: not (state / "runtime.json").exists(), "it ends when idle again")
+
+    # Ten days unused removes a phone; nine does not.
+    kept = json.loads(saved.read_text())
+    kept["on"] = True
+    kept["phones"].append(dict(kept["phones"][0], id="abc", name="Old", hash="0" * 64))
+    kept["phones"][0]["seen"] = int(time.time()) - 9 * 86400
+    kept["phones"][1]["seen"] = int(time.time()) - 10 * 86400
+    saved.write_text(json.dumps(kept))
+    frontend, runtime = attach()
+    check([entry["name"] for entry in status()["phones"]] == ["iPad"], "an unused phone is removed: %r" % status()["phones"])
+    check(ask("GET", "/chats", token=other)[0] == 200, "one used nine days ago is not")
+    # Leaving is the phone's to do as well.
+    check(ask("DELETE", "/phone-access/self", token=other)[0] == 200 and ask("GET", "/chats", token=other)[0] == 401, "a phone can leave")
+    check(status()["phones"] == [], "and is gone from the list")
+    owner("PUT", "/phone-access", {"on": False})
+    detach(frontend)
+    until(lambda: not (state / "runtime.json").exists(), "it ends again")
 
     # A damaged file means off, not a runtime that cannot start.
     saved.write_text('{"on": tr')
