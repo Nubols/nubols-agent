@@ -62,6 +62,21 @@ nubols connect https://runtime.example.com --name devbox
 
 You will be prompted for the runtime token (masked, never written to command history).
 
+### Your phone
+
+Use the Nubols on your computer from your phone, through [Tailscale](https://tailscale.com):
+
+1. Install Tailscale on the computer and the phone, and sign in with the same account.
+2. In the desktop app, open **Settings → Phone** and turn on **Use from your phone**. The first time, Tailscale asks you to allow HTTPS for your network.
+3. Choose **Show code**, scan it with the phone's camera and confirm.
+
+The computer must be on. While this is on, Nubols keeps running in the background after you close the app; after a restart of the computer, open Nubols once.
+
+- The phone talks to the computer over your own Tailscale network. `my.nubols.com` only serves the page: your chats and keys never go through it.
+- Every phone gets its own token, in exchange for a code that works once, for five minutes. The token is kept in the phone's browser; the computer keeps only its hash, in `~/.nubols/phone-access.json`.
+- A connected phone can do what you can do in the app, which includes running commands on the computer. Remove a lost phone in **Settings → Phone**: it loses access at once.
+- Nubols itself still listens only on `127.0.0.1`. Tailscale Serve forwards port 7443, which Tailscale Funnel cannot open to the internet.
+
 ## Working with Multiple Runtimes in the TUI
 
 - **`/connect`**: Manage connections without leaving your current chat.

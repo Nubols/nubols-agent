@@ -2,14 +2,21 @@
 
 #include "httplib.h"
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
+
+namespace nebula::http {
+class PhoneAccess;
+}
 
 struct HttpSecurityConfig {
     std::string bind_address = "127.0.0.1";
     std::string bearer_token;
     std::vector<std::string> allowed_origins;
+    // Only the shared local runtime has it: the user's phones, with their own tokens.
+    std::shared_ptr<nebula::http::PhoneAccess> phones;
 };
 
 // Loads HTTP security settings. When no token is configured, a random token is

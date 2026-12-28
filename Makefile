@@ -228,6 +228,7 @@ HOOK_SRCS = \
 HTTP_SHARED_SRCS = \
     $(SRC_DIR)/httplib.cc \
     $(SRC_DIR)/http/security.cc \
+    $(SRC_DIR)/http/phone_access.cc \
     $(SRC_DIR)/http/webhook_source.cc \
     $(SRC_DIR)/http/hook_sources.cc
 

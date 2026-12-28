@@ -19,6 +19,25 @@ export NUBOLS_HTTP_TOKEN="$(cat ~/.nubols/http-token)"
 
 ---
 
+## Phones
+
+Only the shared local runtime (the desktop app's and terminal's) has these routes. See
+[Your phone](connections.md#your-phone).
+
+| Route | Purpose |
+| --- | --- |
+| `GET /phone-access` | `on`, `ready` (a phone can connect), `problem` (`code`, `message`, `url`) and the `phones` |
+| `PUT /phone-access` | `{"on": true}` publishes the runtime on the user's Tailscale network, `false` withdraws it |
+| `POST /phone-access/code` | A link with a new one-time code; it replaces the last one |
+| `POST /phone-access/claim` | `{"code", "name"}` returns the phone's own `token`. Takes no bearer token |
+| `DELETE /phone-access/phones/:id` | Removes a phone and ends its open streams |
+
+A phone's token works on every other route except `/connections`, and only while phone
+access is on. `NUBOLS_PHONE_APP` sets another origin for the phone page, and `NUBOLS_TAILSCALE`
+another `tailscale` program.
+
+---
+
 ## Provider sign-in
 
 All provider endpoints require the runtime bearer token. Cloud supplies its

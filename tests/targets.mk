@@ -314,6 +314,11 @@ test: shared_runtime_test
 shared_runtime_test: nubols
 	python3 tests/shared_runtime_test.py ./nubols
 
+.PHONY: phone_access_test
+test: phone_access_test
+phone_access_test: nubols
+	python3 tests/phone_access_test.py ./nubols
+
 .PHONY: architecture-test
 test: architecture-test
 architecture-test:

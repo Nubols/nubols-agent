@@ -11,6 +11,7 @@
 #include "http/frontend_view.hpp"
 #include "http/hook_sources.hpp"
 #include "http/http_server.hpp"
+#include "http/phone_access.hpp"
 #include "http/private_listener.hpp"
 #include "http/response.hpp"
 #include "http/security.hpp"
@@ -384,8 +385,11 @@ int run_shared_runtime(const CliOptions& cli) {
         security.allowed_origins = shared_origins();
         if (security.bearer_token.empty())
             throw std::runtime_error("Cannot create the runtime token");
+        const auto phones = std::make_shared<nebula::http::PhoneAccess>(root / "phone-access.json");
+        security.phones = phones;
         httplib::Server server;
         setup_http_api(server, security);
+        phones->setup_routes(server);
         nebula::http::setup_connections_routes(server);
         serve_leases(server);
         set_serve_mode(true);
@@ -423,6 +427,10 @@ int run_shared_runtime(const CliOptions& cli) {
             if (!published)
                 throw std::runtime_error("Cannot write " + endpoint_file.string());
             nebula::debug::write("runtime.ready", {{"mode", "shared"}, {"port", port}});
+            phones->start(port);
+            const std::string executable = nebula::platform::executable_path();
+            nebula::platform::FileStamp installed;
+            nebula::platform::stat_file_stamp(executable, installed);
 
             // Ends once nobody holds a lease and nothing runs, for a while.
             const auto limit = shared_idle_limit();
@@ -433,6 +441,12 @@ int run_shared_runtime(const CliOptions& cli) {
                 if (g_leases.load() > 0 || !RunRegistry::instance().snapshot().empty())
                     idle_since = now;
                 else if (now - idle_since >= limit) {
+                    // A phone may come at any time: stay for it, unless an update waits.
+                    nebula::platform::FileStamp current;
+                    if (phones->on() && nebula::platform::stat_file_stamp(executable, current) && current == installed) {
+                        idle_since = now;
+                        continue;
+                    }
                     nebula::debug::write("runtime.idle_exit", {{"seconds", limit.count()}});
                     break;
                 }
@@ -440,11 +454,13 @@ int run_shared_runtime(const CliOptions& cli) {
         } catch (...) {
             if (published)
                 fs::remove(endpoint_file, ec);
+            phones->stop();
             shutdown_runtime(&server, threads);
             throw;
         }
         // Gone before it stops answering: a frontend then starts a new one.
         fs::remove(endpoint_file, ec);
+        phones->stop();
         shutdown_runtime(&server, threads);
     });
 }

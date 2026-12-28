@@ -2,6 +2,7 @@
 
 #include "config/config.hpp"
 #include "config/env.hpp"
+#include "http/phone_access.hpp"
 #include "http/response.hpp"
 #include "session/session.hpp"
 #include "util/debug_log.hpp"
@@ -107,7 +108,7 @@ bool origin_allowed(const httplib::Request& request, const HttpSecurityConfig& c
     for (const auto& allowed : config.allowed_origins)
         if (constant_time_equal(origin, allowed))
             return true;
-    return false;
+    return config.phones && config.phones->origin_allowed(origin);
 }
 
 void apply_cors(const httplib::Request& request, httplib::Response& response, const HttpSecurityConfig& config) {
@@ -116,16 +117,24 @@ void apply_cors(const httplib::Request& request, httplib::Response& response, co
     response.set_header("Access-Control-Allow-Origin", request.get_header_value("Origin"));
     nebula::http::set_cors(response);
     response.set_header("Vary", "Origin");
+    // A phone is far away: ask it for permission once, not before every request.
+    if (config.phones && config.phones->origin_allowed(request.get_header_value("Origin")))
+        response.set_header("Access-Control-Max-Age", "600");
 }
 
-bool authorized(const httplib::Request& request, const HttpSecurityConfig& config) {
+std::string bearer(const httplib::Request& request) {
     if (!request.has_header("Authorization"))
-        return false;
+        return "";
     const std::string value = request.get_header_value("Authorization");
     static constexpr std::string_view prefix = "Bearer ";
     if (value.size() < prefix.size() || value.compare(0, prefix.size(), prefix) != 0)
-        return false;
-    return constant_time_equal(std::string_view(value).substr(prefix.size()), config.bearer_token);
+        return "";
+    return value.substr(prefix.size());
+}
+
+bool authorized(const httplib::Request& request, const HttpSecurityConfig& config) {
+    const std::string token = bearer(request);
+    return constant_time_equal(token, config.bearer_token) || (config.phones && !config.phones->phone_of(token).empty());
 }
 
 } // namespace
@@ -210,8 +219,17 @@ void install_http_security(httplib::Server& server, const HttpSecurityConfig& co
         }
         const bool public_health = request.method == "GET" && (request.path == "/" || request.path == "/health" ||
                                                                request.path == "/health/live" || request.path == "/health/ready");
-        if (public_health || authorized(request, config))
-            return httplib::Server::HandlerResponse::Unhandled;
+        // A phone has no token yet: its one-time code is what it shows.
+        const bool pairing = config.phones && config.phones->on() && request.method == "POST" && request.path == "/phone-access/claim";
+        if (public_health || pairing || authorized(request, config)) {
+            if (pairing || !config.phones || nebula::http::PhoneAccess::may_use(request.path) ||
+                constant_time_equal(bearer(request), config.bearer_token))
+                return httplib::Server::HandlerResponse::Unhandled;
+            // Not 401: a phone reads that as having been removed.
+            response.status = 403;
+            response.set_content(R"({"error":"Only on the computer itself."})", "application/json");
+            return httplib::Server::HandlerResponse::Handled;
+        }
 
         response.status = 401;
         response.set_header("WWW-Authenticate", "Bearer");
@@ -222,5 +240,13 @@ void install_http_security(httplib::Server& server, const HttpSecurityConfig& co
     server.set_post_routing_handler([config](const httplib::Request& request, httplib::Response& response) {
         if (!response.has_header("Access-Control-Allow-Origin"))
             apply_cors(request, response, config);
+        // Removing a phone also ends what it is still reading.
+        if (!config.phones || !response.content_provider_)
+            return;
+        if (const std::string phone = config.phones->phone_of(bearer(request)); !phone.empty())
+            response.content_provider_ = [phones = config.phones, phone, next = std::move(response.content_provider_)](
+                                             size_t offset, size_t length, httplib::DataSink& sink) {
+                return phones->knows(phone) && next(offset, length, sink);
+            };
     });
 }
