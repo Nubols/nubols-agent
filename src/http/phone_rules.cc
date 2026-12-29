@@ -9,7 +9,7 @@ namespace {
 using json = nebula::Json;
 
 constexpr const char* kOnComputer = "Only on the computer itself.";
-constexpr const char* kLevel = "This phone may not do that. Change it on your computer, in Settings, Phone.";
+constexpr const char* kLevel = "This device may not do that. Change it on your computer, in Settings, Remote access.";
 constexpr const char* kHidden = "This phone cannot see that session.";
 
 struct Rule {
