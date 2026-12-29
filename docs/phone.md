@@ -6,9 +6,26 @@ chats never pass through Nubols Cloud.
 
 This needs Nubols Desktop newer than 0.4.0, and Tailscale on both devices.
 
+## Machines and remote controls
+
+Everything here comes down to two things, each with its own page in Settings:
+
+- A **machine** is where Nubols runs: your computer, or your Nubols Cloud workspace. Sessions and
+  files stay on their machine.
+- A **remote control** is a device you use a machine from: your phone, a browser, or the desktop app
+  on another computer.
+
+| Settings page | What it answers |
+| --- | --- |
+| **Machines** | Which machines do I see on this device? Add, open or remove one |
+| **Remote controls** | Who can control this machine? Allow or remove a device |
+
+One device can be both. Your computer is a machine your phone controls, and its desktop app is a
+remote control of Nubols Cloud.
+
 ## Set it up
 
-1. **Turn it on.** In the desktop app, open **Settings → Remote access** and turn it on. If
+1. **Turn it on.** In the desktop app, open **Settings → Remote controls** and turn it on. If
    Tailscale is missing or signed out, that page says so and links to what you need. On Windows,
    install the Windows version of [Tailscale](https://tailscale.com/download), even though Nubols
    uses WSL. The first time, Tailscale asks you to allow HTTPS for your network.
@@ -16,7 +33,7 @@ This needs Nubols Desktop newer than 0.4.0, and Tailscale on both devices.
    turn it on.
 3. **Open `nubols.com/app` on the phone.** To keep it as an app, add it to the home screen first
    and open it from there: on an iPhone, the app and Safari do not share their connections.
-4. **Scan the code.** Choose **Connect to an existing device**, then **Scan code**. On the
+4. **Scan the code.** Choose **My computer**, then **Scan code**. On the
    computer, choose **Show code**. The code works once, for five minutes.
 5. **Accept it.** Both screens show the same number. Accept the phone on the computer only if
    the numbers match, then choose what it can do.
@@ -27,13 +44,19 @@ rename the computer in Tailscale first if its name is private.
 
 ## Together with Nubols Cloud
 
-One list shows your computers and your Cloud workspace, whichever you had first. **Add runtime**,
-below the sessions, adds the other one.
+One list shows your computers and your Cloud workspace, whichever you had first. The **+** below the
+sessions, or **Settings → Machines → Add machine**, adds the other one.
 
-- **Cloud on the desktop app:** log in during the welcome setup, or in **Settings → Runtimes**.
-- **Your computer on any device logged in to Cloud:** while the desktop app is logged in and
-  Remote access is on, your account lists the computer. Choose **Connect** beside its name, with
-  Tailscale on, and accept the device on the computer. There is no code to scan.
+**You have Cloud and want to add your computer:**
+
+1. On the computer, install Nubols, then log into Nubols Cloud in **Settings → Machines**.
+2. Turn on **Settings → Remote controls** there.
+3. On each device you want to use it from, install Tailscale with the same account. The computer
+   appears in Nubols by itself. Choose **Connect** beside its name, and accept the device on the
+   computer. There is no code to scan.
+
+**You have the desktop app and want to add Cloud:** log in during the welcome setup, or in
+**Settings → Machines → Nubols Cloud**.
 
 A green dot beside a name means it is online, a red one that it cannot be reached. Your account
 keeps only the computer's name and Tailscale address. Logging in is not enough to connect: you
@@ -44,12 +67,12 @@ from your account; those you scanned stay.
 
 Open `nubols.com/app` on the phone, with Tailscale on. The computer must be on and awake.
 
-Nubols keeps running in the background after you close the app, for as long as Remote access is
+Nubols keeps running in the background after you close the app, for as long as Remote controls is
 on. After the computer restarts, open Nubols once.
 
 ## Choose what a phone can do
 
-Each phone has its own settings in **Settings → Remote access**:
+Each phone has its own settings in **Settings → Remote controls**:
 
 | Access | What it can do |
 | --- | --- |
@@ -63,17 +86,22 @@ start new ones.
 No phone can read or change providers, keys, settings, connections or other phones, or open a
 terminal.
 
-## Name your devices
+## Name your machines
 
-Name the computer in **Settings → General → Device name**, or in the welcome setup. Your other
+Name the computer in **Settings → General → Machine name**, or in the welcome setup. Your other
 devices show that name; without one they show its Tailscale name. Name each phone in
-**Settings → Remote access**.
+**Settings → Remote controls**.
 
-## Disconnect a phone
+## Remove a phone or a machine
 
-- **One phone:** remove it in **Settings → Remote access**, or choose **Disconnect** in the
-  phone's own menu.
-- **All of them:** turn off Remote access. They connect again when you turn it back on.
+You can remove either one from the other. Nothing on the computer is deleted.
+
+- **On the computer:** remove the phone in **Settings → Remote controls**.
+- **On the phone:** remove the computer in **Settings → Machines**. If your Cloud account lists the
+  computer, it leaves the account on every device, and the desktop app there is logged out of Cloud.
+- **All phones:** turn off Remote controls. They connect again when you turn it back on.
+- **Cloud on the desktop app:** choose **Log out** in **Settings → Machines → Nubols Cloud**. The
+  computer leaves your account too. If the app could not reach Cloud, remove the computer in Cloud.
 - **Unused phones:** a phone you do not use for 10 days is removed.
 
 Access ends at once, also in pages that are already open. If you lose a phone, remove it in

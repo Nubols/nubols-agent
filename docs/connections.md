@@ -1,6 +1,6 @@
 # Runtimes and Connections
 
-Nubols separates the **terminal frontend** (the TUI you type in) from the **runtime** (the process that owns files, tools, chats, and provider connections). One TUI session can stay connected to your local machine, Nubols Cloud, SSH servers, and HTTPS runtimes at the same time.
+Nubols separates the **terminal frontend** (the TUI you type in) from the **runtime** (the process that owns files, tools, chats, and provider connections). The apps call a runtime a **machine**, and a device that uses one a **remote control**; see [Machines and remote controls](phone.md#machines-and-remote-controls). The terminal says runtime for the same thing. One TUI session can stay connected to your local machine, Nubols Cloud, SSH servers, and HTTPS runtimes at the same time.
 
 ## Launch Modes
 
@@ -40,7 +40,7 @@ their own for now.
 nubols connect cloud
 ```
 
-Or open `/connect` inside the TUI and choose **Nubols Cloud** (or **+ Add connection → Nubols Cloud**). Approve the device code in your browser once; Nubols saves the device token in `~/.config/nubols/cloud.json` (mode `0600`) and reconnects automatically on future launches until you disconnect it.
+Or open `/connect` inside the TUI and choose **Nubols Cloud** (or **+ Add connection → Nubols Cloud**). Approve the device code in your browser once; Nubols saves the device token in `~/.config/nubols/cloud.json` (mode `0600`) and reconnects automatically on future launches until you disconnect it. Cloud lists the terminal in **Settings → Remote controls**, where you can remove it.
 
 ### SSH
 
