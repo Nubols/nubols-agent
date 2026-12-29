@@ -50,9 +50,10 @@ remote control of Nubols Cloud.
 3. **Open `nubols.com/app` on the phone.** To keep it as an app, add it to the home screen: once
    you are in, the page says how. On an iPhone it is quicker to do that first, as the app and
    Safari do not share their connections.
-4. **Scan the code.** Choose **My computer**, then **Scan code**. On the
-   computer, choose **Show code**. The code works once, for five minutes. To connect from another
-   computer, choose **Copy code** there and paste it instead.
+4. **Scan the code.** Choose **My computer**, then **I have it, continue**. On the computer, choose
+   **Show code** in **Settings → Remote controls**, then scan it with **Scan code**. The code works
+   once, for five minutes. To connect from another computer, choose **Copy code** and paste it: it
+   connects by itself.
 5. **Accept it.** Both screens show the same number. Accept the phone on the computer only if
    the numbers match, then choose what it can do. **Settings** says **A device is waiting** beside
    **Remote controls**, also while the app is using another machine.
