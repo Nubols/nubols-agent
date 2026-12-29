@@ -29,7 +29,8 @@ Only the shared local runtime (the desktop app's and terminal's) has these route
 | `GET /phone-access` | `on`, `ready` (a phone can connect), `problem` (`code`, `message`, `url`), the `phones`, a `request` (`name`, `number`) that waits for an answer, `account`, the computer's `name`, and the `host` a phone reaches it at |
 | `PUT /phone-access` | `{"on": true}` publishes the runtime on the user's Tailscale network, `false` withdraws it. `{"account": true}` lets the Nubols Cloud page ask to connect without a code, from the owner's own Tailscale account. `{"name"}` names this computer on the other devices |
 | `POST /phone-access/code` | A link with a new one-time code; it replaces the last one |
-| `POST /phone-access/claim` | `{"code", "name"}` returns the phone's own `token` and the `number` both screens show; `{"token"}` then returns `accepted`. The Cloud page leaves out `code` while `account` is on. Takes no bearer token |
+| `POST /phone-access/claim` | `{"code", "name", "key"}` returns the device's `id` and the `number` both screens show. `key` is its P-256 public key, uncompressed, in base64. The Cloud page leaves out `code` while `account` is on. Takes no bearer token |
+| `POST /phone-access/session` | `{"id"}` returns `accepted`, and a `nonce` once it is. `{"id", "nonce", "signature"}` returns a `token` that lasts `seconds`. The signature is ECDSA with SHA-256 over `nubols remote access`, the `host` and the `nonce`, one per line, as base64 of r and s. Takes no bearer token |
 | `POST /phone-access/answer` | `{"number", "accept"}` accepts or refuses the waiting phone, with an optional `level` and `sessions` |
 | `PUT /phone-access/phones/:id` | `level` (`view`, `ask`, `full`), `sessions` (names, or `null` for all) and `name` |
 | `DELETE /phone-access/phones/:id` | Removes a phone and ends its open streams |
@@ -39,8 +40,8 @@ With a phone's token, `GET /phone-access/self` returns its `level`, the `compute
 routes listed in `src/http/phone_rules.cc`: a new route is closed to phones until it is added
 there. A phone's token works only while phone access is on and from the Tailscale account that
 connected it. The runtime's own token is refused through Tailscale.
-`NUBOLS_PHONE_APP` sets another origin for the phone page, and `NUBOLS_TAILSCALE`
-another `tailscale` program.
+Only the page at `https://nubols.com` may call it, or at `NUBOLS_CLOUD_URL` when that is set.
+`NUBOLS_TAILSCALE` sets another `tailscale` program.
 
 ---
 
