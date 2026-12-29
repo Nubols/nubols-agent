@@ -20,6 +20,10 @@ Everything here comes down to two things, each with its own page in Settings:
 | **Machines** | Which machines do I see on this device? Add, open or remove one |
 | **Remote controls** | Who can control this machine? Allow or remove a device |
 
+The other pages under **Settings** (General, Providers, Models) and **Remote controls** belong to one
+machine. With two or more machines, its name is beside the page's title: choose it there to see
+another machine's settings. Your chat stays where it is.
+
 One device can be both. Your computer is a machine your phone controls, and its desktop app is a
 remote control of Nubols Cloud.
 
@@ -36,7 +40,8 @@ remote control of Nubols Cloud.
 4. **Scan the code.** Choose **My computer**, then **Scan code**. On the
    computer, choose **Show code**. The code works once, for five minutes.
 5. **Accept it.** Both screens show the same number. Accept the phone on the computer only if
-   the numbers match, then choose what it can do.
+   the numbers match, then choose what it can do. **Settings** says **A device is waiting** beside
+   **Remote controls**, also while the app is using another machine.
 
 You do not need a Nubols account or any DNS changes. Allowing HTTPS lists the names of your
 computer and your Tailscale network in a public certificate log. The names give nobody access, but
@@ -89,7 +94,7 @@ Each phone has its own settings in **Settings → Remote controls**:
 A phone sees every session by default. Choose **Chosen sessions** to pick them; it then cannot
 start new ones.
 
-On the phone, **Settings → Remote controls** shows only its own access. The other devices are listed
+On the phone, **Settings → Remote controls** shows only its own access to that computer. The other devices are listed
 and changed at the computer, so a lost phone cannot let anyone in.
 
 No phone can read or change providers, keys, settings, connections or other phones, or open a
