@@ -30,7 +30,7 @@ With a Nubols Cloud account, your computer can appear beside your Cloud sessions
 `nubols.com/app`, on any of your devices. There is no code to scan:
 
 1. In the desktop app, sign in to **Nubols Cloud** in **Settings → Connections**.
-2. In **Phone**, below it, turn on **Use from your phone** and **Show in Nubols Cloud**.
+2. In **Phone**, in the same list, turn on **Use from your phone** and **Show in Nubols Cloud**.
 3. On the other device, with Tailscale on, open `nubols.com/app` and choose **Connect** beside
    the computer's name.
 4. Accept the device on the computer, in **Phone**, if both screens show the same number.
