@@ -20,7 +20,7 @@ Everything here comes down to two things, each with its own page in Settings:
 | **Machines** | Which machines do I see on this device? Add, open or remove one |
 | **Remote controls** | Who can control this machine? Allow or remove a device |
 
-The other pages under **Settings** (General, Providers, Models) and **Remote controls** belong to one
+The other pages under **Settings** (General, Providers, Sessions) and **Remote controls** belong to one
 machine. With two or more machines, its name is beside the page's title: choose it there to see
 another machine's settings. Your chat stays where it is.
 
