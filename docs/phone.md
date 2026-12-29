@@ -47,8 +47,9 @@ remote control of Nubols Cloud.
    uses WSL. The first time, Tailscale asks you to allow HTTPS for your network.
 2. **Install Tailscale on the phone**, from its app store. Sign in with the same account and
    turn it on.
-3. **Open `nubols.com/app` on the phone.** To keep it as an app, add it to the home screen first
-   and open it from there: on an iPhone, the app and Safari do not share their connections.
+3. **Open `nubols.com/app` on the phone.** The page says how to add it to your home screen as
+   an app. On an iPhone do that first and open it from there: the app and Safari do not share
+   their connections.
 4. **Scan the code.** Choose **My computer**, then **Scan code**. On the
    computer, choose **Show code**. The code works once, for five minutes.
 5. **Accept it.** Both screens show the same number. Accept the phone on the computer only if
