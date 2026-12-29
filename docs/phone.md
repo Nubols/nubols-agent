@@ -74,6 +74,7 @@ Nubols and in Tailscale's list of devices.
 | Tailscale gave this computer no name | Turn on **MagicDNS** on [Tailscale's DNS page](https://login.tailscale.com/admin/dns) |
 | Allow HTTPS for your Tailscale network | Choose **Open the page** and allow it. Nubols continues by itself |
 | The phone cannot reach the computer | Check that the computer is awake, and that Tailscale is on in both with the same account |
+| `my.nubols.com` shows another page, or an old one | Reload the page |
 | The code was used or is too old | Choose **Show code** again |
 | Your computer no longer accepts this device | It was removed. Connect it again with a new code |
 

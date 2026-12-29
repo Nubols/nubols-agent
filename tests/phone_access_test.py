@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The user's phones on the shared runtime: off by default, pairing with a
 one-time code, one token per phone, and what a phone may not do."""
+import re
 import http.client, json, os, stat, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 from nubols_home import write_config
@@ -116,10 +117,12 @@ with tempfile.TemporaryDirectory(prefix="nubols-phone-") as temp:
 
     # Pairing: the code works once, and only its token is of any use.
     link = owner("POST", "/phone-access/code")[1]["link"]
-    prefix = APP + "/#pair=pc.tail1234.ts.net:7443/"
-    check(link.startswith(prefix) and len(link) == len(prefix) + 32, "the link: " + link)
-    code = link[len(prefix):]
-    newer = owner("POST", "/phone-access/code")[1]["link"][len(prefix):]
+    parts = re.fullmatch(re.escape(APP) + r"/\?c=(\d+)#pair=pc\.tail1234\.ts\.net:7443/([0-9a-f]{32})", link)
+    check(parts and parts[1] not in parts[2], "the link keeps the code after the #: " + link)
+    code = parts[2]
+    time.sleep(.01)
+    check(owner("POST", "/phone-access/code")[1]["link"].split("#")[0] != link.split("#")[0], "each link is a new address, so no old copy of the page opens")
+    newer = owner("POST", "/phone-access/code")[1]["link"][-32:]
     check(ask("POST", "/phone-access/claim", {"code": code}, origin=APP)[0] == 403, "a newer code replaces the last one")
     for wrong in ("", None, 5, newer[:-1], newer + "0", "0" * 32):
         check(ask("POST", "/phone-access/claim", {"code": wrong})[0] == 403, "a wrong code is refused: %r" % (wrong,))
@@ -155,7 +158,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-phone-") as temp:
 
     # Removing one phone ends what it reads and leaves the others alone.
     def pair(name, accept=True, **grant):
-        made = ask("POST", "/phone-access/claim", {"code": owner("POST", "/phone-access/code")[1]["link"][len(prefix):], "name": name})[1]
+        made = ask("POST", "/phone-access/claim", {"code": owner("POST", "/phone-access/code")[1]["link"][-32:], "name": name})[1]
         check(owner("POST", "/phone-access/answer", {"accept": accept, "number": made["number"], **grant})[0] == 200, "answering " + name)
         return made["token"]
 

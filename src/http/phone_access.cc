@@ -438,8 +438,11 @@ void PhoneAccess::setup_routes(httplib::Server& server) {
         }
         code_ = code;
         code_ends_ = std::chrono::steady_clock::now() + kCodeLasts;
-        // After the #, so the browser never sends it to the site.
-        const std::string link = origin_ + "/#pair=" + host_ + "/" + code;
+        // After the #, so the browser never sends it to the site. The part before
+        // it is new each time: a browser with that address already open, or an
+        // old copy of it, would otherwise show that instead of loading the page.
+        const auto fresh = std::chrono::system_clock::now().time_since_epoch() / std::chrono::milliseconds(1);
+        const std::string link = origin_ + "/?c=" + std::to_string(fresh) + "#pair=" + host_ + "/" + code;
         lock.unlock();
         reply(res, 200, {{"link", link}, {"seconds", std::chrono::duration_cast<std::chrono::seconds>(kCodeLasts).count()}});
     });
