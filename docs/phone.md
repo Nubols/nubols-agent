@@ -69,8 +69,9 @@ sessions, or **Settings → Machines → Add machine**, adds the other one.
 1. On the computer, install Nubols, then log into Nubols Cloud in **Settings → Machines**.
 2. Turn on **Settings → Remote controls** there.
 3. On each device you want to use it from, install Tailscale with the same account. The computer
-   appears in Nubols by itself. Choose **Connect** beside its name, and accept the device on the
-   computer. There is no code to scan.
+   appears by itself, in the sidebar and under **Add machine**. Choose **Connect**, and accept the
+   device on the computer. There is no code to scan. For a computer that is not in your account,
+   choose **Use a code instead**.
 
 **You have the desktop app and want to add Cloud:** log in during the welcome setup, or in
 **Settings → Machines → Nubols Cloud**.
