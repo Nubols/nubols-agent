@@ -22,12 +22,16 @@ std::optional<PhoneLevel> parse_phone_level(const std::string& name);
 struct PhoneGrant {
     PhoneLevel level = PhoneLevel::Ask;
     std::optional<std::vector<std::string>> chats; // every session when unset
+    // Opens shells, which run anything whatever the level and sessions say.
+    bool terminal = false;
 
     bool may_see(const std::string& chat) const;
 };
 
 // The session a path is about, or "".
 std::string phone_path_chat(const std::string& path);
+// A shell or its output, which only a phone with a terminal may use.
+bool phone_path_terminal(const std::string& method, const std::string& path);
 // A message to a session: what it starts may act.
 bool phone_path_writes(const std::string& method, const std::string& path);
 // Why a phone may not, or "". `chat` is the request's ?chat=.

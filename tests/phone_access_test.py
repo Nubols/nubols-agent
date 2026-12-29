@@ -196,7 +196,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-phone-") as temp:
     renamed = owner("PUT", "/phone-access/phones/" + listed[0]["id"], {"name": "My iPhone"})[1]["phones"][0]
     check(renamed["name"] == "My iPhone" and renamed["level"] == listed[0]["level"], "a phone can be renamed: %r" % renamed)
     check(owner("PUT", "/phone-access/phones/" + listed[0]["id"], {"name": " "})[1]["phones"][0]["name"] == "My iPhone", "but not to nothing")
-    check(set(listed[0]) == {"id", "name", "added", "seen", "level", "sessions"}, "the list holds no secret")
+    check(set(listed[0]) == {"id", "name", "added", "seen", "level", "sessions", "terminal"}, "the list holds no secret")
     check(listed[0]["level"] == "ask" and listed[0]["sessions"] is None, "every session, asking first, unless told otherwise")
     check(stat.S_IMODE(saved.stat().st_mode) == 0o600 and phone not in saved.read_text() and first_device.key.public in saved.read_text(), "only the public key is kept, owner-only")
 

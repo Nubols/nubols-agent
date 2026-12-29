@@ -173,11 +173,11 @@ httplib::Server::HandlerResponse refuse(httplib::Response& response, const std::
 // Ends a stream once its phone is removed or may no longer see the session, and
 // keeps events about sessions it may not see from it.
 httplib::ContentProvider for_phone(std::shared_ptr<nebula::http::PhoneAccess> phones, std::string id, std::string chat,
-                                   bool every_chat, httplib::ContentProvider next) {
-    return [phones = std::move(phones), id = std::move(id), chat = std::move(chat), every_chat,
+                                   bool every_chat, bool terminal, httplib::ContentProvider next) {
+    return [phones = std::move(phones), id = std::move(id), chat = std::move(chat), every_chat, terminal,
             next = std::move(next)](size_t offset, size_t length, httplib::DataSink& sink) {
         const auto grant = phones->grant_of(id);
-        if (!grant || (!chat.empty() && !grant->may_see(chat)))
+        if (!grant || (terminal ? !grant->terminal : !chat.empty() && !grant->may_see(chat)))
             return false;
         if (!every_chat || !grant->chats)
             return next(offset, length, sink);
@@ -322,7 +322,8 @@ void install_http_security(httplib::Server& server, const HttpSecurityConfig& co
         const std::string chat = nebula::http::phone_path_chat(request.path);
         if (response.content_provider_)
             response.content_provider_ =
-                for_phone(config.phones, phone->id, chat, request.path == "/runs/events", std::move(response.content_provider_));
+                for_phone(config.phones, phone->id, chat, request.path == "/runs/events",
+                          nebula::http::phone_path_terminal(request.method, request.path), std::move(response.content_provider_));
         else if (phone->grant.chats && nebula::http::lists_chats(request.path) && response.status < 300) {
             json body = json::parse(response.body, nullptr, false);
             if (!nebula::http::filter_phone_chats(phone->grant, body))

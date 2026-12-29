@@ -10,6 +10,7 @@ using json = nebula::Json;
 
 constexpr const char* kOnComputer = "Only on the computer itself.";
 constexpr const char* kLevel = "This device may not do that. Change it on your computer, in Settings, Remote controls.";
+constexpr const char* kTerminal = "This device may not use the terminal. Allow it on your computer, in Settings, Remote controls.";
 constexpr const char* kHidden = "This phone cannot see that session.";
 
 struct Rule {
@@ -82,12 +83,23 @@ std::string phone_path_chat(const std::string& path) {
     return path.substr(prefix.size(), path.find('/', prefix.size()) - prefix.size());
 }
 
+bool phone_path_terminal(const std::string& method, const std::string& path) {
+    static const std::regex opens("/chat/[^/]+/terminals(/[^/]+/(input|size|stop))?", std::regex::optimize);
+    static const std::regex shows("/chat/[^/]+/terminals/[^/]+/stream", std::regex::optimize);
+    return (method == "POST" && std::regex_match(path, opens)) || (method == "GET" && std::regex_match(path, shows));
+}
+
 bool phone_path_writes(const std::string& method, const std::string& path) {
     const std::string chat = phone_path_chat(path);
     return method == "POST" && !chat.empty() && (path == "/chat/" + chat || path == "/chat/" + chat + "/queue");
 }
 
 std::string phone_refusal(const PhoneGrant& grant, const std::string& method, const std::string& path, const std::string& chat) {
+    if (phone_path_terminal(method, path))
+        return grant.terminal ? "" : kTerminal;
+    // The empty session its shells live in.
+    if (grant.terminal && method == "POST" && path == "/chats/transient")
+        return "";
     const auto rule = std::find_if(rules().begin(), rules().end(), [&](const Rule& candidate) {
         return method == candidate.method && std::regex_match(path, candidate.path);
     });

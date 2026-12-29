@@ -146,6 +146,11 @@ bool read_grant(const json& body, PhoneGrant& grant) {
             return false;
         grant.level = *level;
     }
+    if (body.contains("terminal")) {
+        if (!body["terminal"].is_boolean())
+            return false;
+        grant.terminal = body["terminal"].get<bool>();
+    }
     if (!body.contains("sessions"))
         return true;
     if (body["sessions"].is_null()) {
@@ -165,7 +170,9 @@ bool read_grant(const json& body, PhoneGrant& grant) {
 }
 
 json grant_json(const PhoneGrant& grant) {
-    return {{"level", phone_level_name(grant.level)}, {"sessions", grant.chats ? json(*grant.chats) : json(nullptr)}};
+    return {{"level", phone_level_name(grant.level)},
+            {"sessions", grant.chats ? json(*grant.chats) : json(nullptr)},
+            {"terminal", grant.terminal}};
 }
 } // namespace
 
@@ -659,7 +666,7 @@ void PhoneAccess::setup_routes(httplib::Server& server) {
         reply(res, 200, status());
     });
 
-    // {"level": "view"|"ask"|"full", "sessions": null | [names], "name": text}
+    // {"level": "view"|"ask"|"full", "sessions": null | [names], "terminal": bool, "name": text}
     server.Put(R"(/phone-access/phones/([0-9a-f]+))", [this](const httplib::Request& req, httplib::Response& res) {
         const auto body = json::parse(req.body, nullptr, false);
         std::unique_lock<std::mutex> lock(mutex_);
@@ -675,7 +682,7 @@ void PhoneAccess::setup_routes(httplib::Server& server) {
         PhoneGrant after = before;
         if (!read_grant(body, after)) {
             lock.unlock();
-            return reply(res, 400, {{"error", "Invalid level or sessions."}});
+            return reply(res, 400, {{"error", "Invalid level, sessions or terminal."}});
         }
         found->grant = after;
         found->name = clean_name(text(body, "name"), named.c_str());
@@ -700,6 +707,7 @@ void PhoneAccess::setup_routes(httplib::Server& server) {
         reply(res, 200,
               {{"level", phone_level_name(phone->grant.level)},
                {"every_session", !phone->grant.chats},
+               {"terminal", phone->grant.terminal},
                {"computer", computer},
                {"icon", icon},
                {"color", color}});

@@ -107,11 +107,20 @@ Each phone has its own settings in **Settings → Remote controls**:
 A phone sees every session by default. Choose **Chosen sessions** to pick them; it then cannot
 start new ones.
 
+**Terminal** is off by default. Set it to **Allowed** to open a terminal on the computer from that
+phone, in the panel on the right of a session. Nothing asks first there, and its access and chosen
+sessions do not limit it. A shell ends when the phone closes the page or loses the connection, and
+when you turn this off; a program it left running in the background may go on.
+
+A red **!** marks each device with full access or the terminal: anyone in your Tailscale network who
+gets into your account on it could run any command on the computer. Allow them only on a device you
+keep locked.
+
 On the phone, **Settings → Remote controls** shows only its own access to that computer. The other devices are listed
 and changed at the computer, so a lost phone cannot let anyone in.
 
-No phone can read or change providers, keys, settings, connections or other phones, or open a
-terminal.
+No phone can read or change providers, keys, settings, connections or other phones in the app. One
+that can run any command could reach them that way.
 
 ## Name your machines
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What a connected phone can and cannot reach: its level, its sessions, and
 approval on the computer for everything an "ask first" phone sets off."""
-import http.client, http.server, json, os, re, subprocess, sys, tempfile, threading, time, urllib.parse
+import base64, http.client, http.server, json, os, re, subprocess, sys, tempfile, threading, time, urllib.parse
 from pathlib import Path
 from nubols_home import write_config
 from remote_device import Device
@@ -221,6 +221,49 @@ with tempfile.TemporaryDirectory(prefix="nubols-limits-") as temp:
     check((project / "made-7").exists(), "the owner is not asked")
     finish(send(phones["full"], "work", bash % (project, "made-8")), "work")
     check((project / "made-8").exists(), "nor is a phone with full access")
+
+    # The terminal is a permission of its own, off until the owner allows it.
+    entries = {entry["level"]: entry for entry in json.loads(owner("GET", "/phone-access")[1])["phones"]}
+    check(all(entry["terminal"] is False for entry in entries.values()), "no phone starts with a terminal")
+    shell = {"name": "shell-1", "command": "", "user_shell": True, "rows": 24, "columns": 80}
+    for level, phone in phones.items():
+        answer = phone("POST", "/chat/work/terminals", shell)
+        check(answer[0] == 403 and "terminal" in answer[1], "%s opens no shell: %r" % (level, answer))
+    check(owner("PUT", "/phone-access/phones/" + entries["view"]["id"], {"terminal": "yes"})[0] == 400, "it is on or off")
+    check(phones["view"]("PUT", "/phone-access/phones/" + entries["view"]["id"], {"terminal": True})[0] == 403, "no phone allows itself")
+    # Allowed, even to a phone that only reads chosen sessions, it opens its own shell.
+    check(owner("PUT", "/phone-access/phones/" + entries["view"]["id"], {"terminal": True, "sessions": ["work"]})[0] == 200, "allowing the terminal")
+    phone = phones["view"]
+    check(json.loads(phone("GET", "/phone-access/self")[1])["terminal"] is True, "the phone knows")
+    check(json.loads(phones["ask"]("GET", "/phone-access/self")[1])["terminal"] is False, "and only that one")
+    place = json.loads(phone("POST", "/chats/transient")[1])["chat"]
+    check(phone("POST", "/chat/%s/terminals" % place, shell)[0] == 201, "it opens a shell")
+    printed = []
+    def show():
+        connection = http.client.HTTPConnection("127.0.0.1", runtime["port"], timeout=30)
+        connection.request("GET", "/chat/%s/terminals/shell-1/stream?offset=0" % place, headers={"Authorization": "Bearer " + tokens["view"], **VIA})
+        response = connection.getresponse()
+        try:
+            while line := response.readline():
+                if line.startswith(b'data: {'):
+                    printed.append(base64.b64decode(json.loads(line[6:]).get("data", "")).decode(errors="replace"))
+        except (OSError, http.client.HTTPException):
+            pass
+        printed.append("END")
+    threading.Thread(target=show, daemon=True).start()
+    until(lambda: printed, "it follows the shell")
+    typed = lambda text: phone("POST", "/chat/%s/terminals/shell-1/input" % place, {"data": base64.b64encode(text.encode()).decode()})[0]
+    check(typed("echo typed-$((40+2))\n") == 200, "it types")
+    until(lambda: "typed-42" in "".join(printed), "the command runs: %r" % printed)
+    check(phones["full"]("GET", "/chat/%s/terminals/shell-1/stream" % place)[0] == 403, "another phone does not see it")
+    # It is the terminal and nothing more.
+    for method, path in (("POST", "/chat/work"), ("POST", "/chat/%s" % place), ("GET", "/chat/private"), ("POST", "/chat/work/shell"), ("GET", "/connections"), ("PUT", "/chat/work/security-mode"), ("DELETE", "/chat/work/terminals")):
+        check(phone(method, path, {"message": "x", "command": "id", "mode": "full"})[0] == 403, "still no %s %s" % (method, path))
+    # Withdrawn, the open shell ends at once.
+    check(owner("PUT", "/phone-access/phones/" + entries["view"]["id"], {"terminal": False, "sessions": None})[0] == 200, "withdrawing it")
+    until(lambda: printed[-1] == "END", "its screen closes")
+    check(typed("id\n") == 403, "it types no more")
+    until(lambda: not [item for item in json.loads(owner("GET", "/chat/%s/terminals" % place)[1])["items"] if item.get("running")], "and the shell is stopped")
 
     # Chosen sessions: the others do not exist for it.
     listed = json.loads(owner("GET", "/phone-access")[1])["phones"]
