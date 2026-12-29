@@ -99,7 +99,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-phone-") as temp:
 
     # Off: nothing runs, nothing is written, and no origin or pairing is let in.
     frontend, runtime = attach()
-    check(status() == {"on": False, "ready": False, "problem": None, "phones": [], "request": None, "account": False, "host": "", "name": ""}, "off by default: %r" % status())
+    check(status() == {"on": False, "ready": False, "problem": None, "phones": [], "request": None, "account": False, "host": "", "name": "", "icon": "", "color": ""}, "off by default: %r" % status())
     check(not saved.exists() and (fake / "calls").read_text() == "", "off touches neither the disk nor Tailscale")
     check(owner("POST", "/phone-access/code")[0] == 409, "no code while off")
     check(ask("POST", "/phone-access/claim", {"code": ""})[0] == 401 and ask("POST", "/phone-access/session", {"id": "a"})[0] == 401, "no pairing while off")
