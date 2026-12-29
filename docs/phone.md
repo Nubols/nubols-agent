@@ -24,6 +24,18 @@ The other pages under **Settings** (General, Providers, Models) and **Remote con
 machine. With two or more machines, its name is beside the page's title: choose it there to see
 another machine's settings. Your chat stays where it is.
 
+The sidebar's pages work the same way when you have two or more machines:
+
+| Page | What it shows |
+|---|---|
+| **Agents**, **Capabilities** | One machine's, starting with the one in use. Choose another beside the title |
+| **Search** | The sessions of all your machines. Opening one takes you to its machine |
+| **Dashboard → Usage** | The usage of all your machines added up, then each one's share and its plan limits |
+
+**Search** and **Usage** can also show a single machine. They name any machine that is off, as its
+sessions and usage are not included. A computer's agents and capabilities can be read from a remote
+control, and changed on the computer itself.
+
 One device can be both. Your computer is a machine your phone controls, and its desktop app is a
 remote control of Nubols Cloud.
 
