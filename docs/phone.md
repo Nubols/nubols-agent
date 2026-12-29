@@ -103,7 +103,13 @@ terminal.
 ## Name your machines
 
 Name the computer in **Settings → General → Machine name**, or in the welcome setup. Your other
-devices show that name; without one they show its Tailscale name. Name each phone in
+devices show that name; without one they show its Tailscale name. **Machine icon**, below it, picks
+the icon and color shown beside the name. The icon you pick for Nubols Cloud stays on the device
+where you pick it.
+
+The bottom of the sidebar names what the app itself is, whichever machine you are using: your
+computer's name in its desktop app, **Nubols Cloud** on the website, and **iPhone (Remote control)** on
+a phone. Name each phone in
 **Settings → Remote controls**.
 
 ## Remove a phone or a machine

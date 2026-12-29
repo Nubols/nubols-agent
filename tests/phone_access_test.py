@@ -161,6 +161,9 @@ with tempfile.TemporaryDirectory(prefix="nubols-phone-") as temp:
     check(owner("PUT", "/phone-access", {"name": 5})[0] == 400, "a name is a text")
     check(owner("PUT", "/phone-access", {"name": "Home\n PC"})[1]["name"] == "Home PC" and json.loads(saved.read_text())["name"] == "Home PC", "the computer has a name")
     check(owner("PUT", "/phone-access", {"name": "  "})[1]["name"] == "" and owner("PUT", "/phone-access", {"name": "Home PC"})[0] == 200, "and can lose it")
+    look = owner("PUT", "/phone-access", {"icon": "rocket", "color": "teal"})[1]
+    check(look["icon"] == "rocket" and look["color"] == "teal" and look["name"] == "Home PC" and json.loads(saved.read_text())["icon"] == "rocket", "and an icon")
+    check(owner("PUT", "/phone-access", {"icon": "<svg>"})[0] == 400 and owner("PUT", "/phone-access", {"color": 5})[0] == 400, "which is only a name")
     # It waits for the owner, who sees the same number.
     check(first_device.state()[1] == {"accepted": False} and first_device.ask("/phone-access/session", first_device.proof("0" * 64))[1] == {"accepted": False}, "it is told to wait")
     check(status()["request"]["number"] == number and len(number) == 5, "both show one number: %r" % status())
@@ -188,6 +191,8 @@ with tempfile.TemporaryDirectory(prefix="nubols-phone-") as temp:
     listed = status()["phones"]
     check(len(listed) == 1 and listed[0]["name"].startswith("José's") and len(listed[0]["name"].encode()) <= 61, "it is listed: %r" % listed)
     check(ask("GET", "/phone-access/self", token=phone)[1]["computer"] == "Home PC", "a phone learns the computer's name")
+    check(ask("GET", "/phone-access/self", token=phone)[1]["icon"] == "rocket", "and its icon")
+    check(ask("PUT", "/phone-access", {"icon": "bug"}, token=phone)[0] == 403, "which it cannot change")
     renamed = owner("PUT", "/phone-access/phones/" + listed[0]["id"], {"name": "My iPhone"})[1]["phones"][0]
     check(renamed["name"] == "My iPhone" and renamed["level"] == listed[0]["level"], "a phone can be renamed: %r" % renamed)
     check(owner("PUT", "/phone-access/phones/" + listed[0]["id"], {"name": " "})[1]["phones"][0]["name"] == "My iPhone", "but not to nothing")

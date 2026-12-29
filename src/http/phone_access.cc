@@ -82,6 +82,13 @@ std::string clean_name(const std::string& name, const char* otherwise = "Phone")
     return out.find_first_not_of(' ') == std::string::npos ? otherwise : out;
 }
 
+// An icon or color, by the name the interface knows it by; empty for its own choice.
+bool is_look(const std::string& name) {
+    return name.size() <= 24 && std::all_of(name.begin(), name.end(), [](char c) {
+               return c >= 'a' && c <= 'z';
+           });
+}
+
 std::string tailscale_program() {
     if (const char* chosen = std::getenv("NUBOLS_TAILSCALE"); chosen && *chosen)
         return chosen;
@@ -197,6 +204,9 @@ void PhoneAccess::load() {
     on_ = saved.value("on", false);
     account_ = saved.value("account", false);
     name_ = clean_name(text(saved, "name"), "");
+    for (const auto& [key, value] : {std::pair{"icon", &icon_}, std::pair{"color", &color_}})
+        if (const std::string kept = text(saved, key); is_look(kept))
+            *value = kept;
 }
 
 // With mutex_ held.
@@ -213,7 +223,9 @@ bool PhoneAccess::save() const {
         phones.push_back(std::move(entry));
     }
     const std::string bytes =
-        json{{"on", on_.load()}, {"account", account_.load()}, {"name", name_}, {"phones", phones}}.dump() + "\n";
+        json{{"on", on_.load()}, {"account", account_.load()}, {"name", name_}, {"icon", icon_}, {"color", color_}, {"phones", phones}}
+            .dump() +
+        "\n";
     return nebula::platform::atomic_write_file(
         file_.string(),
         [&](const std::function<bool(const char*, std::size_t)>& sink) {
@@ -248,8 +260,9 @@ json PhoneAccess::status() {
         entry["seen"] = static_cast<long long>(phone.seen);
         phones.push_back(std::move(entry));
     }
-    json out = {{"on", on_.load()},   {"ready", !host_.empty()},    {"problem", problem_}, {"phones", phones},
-                {"request", nullptr}, {"account", account_.load()}, {"host", host_},       {"name", name_}};
+    json out = {
+        {"on", on_.load()},           {"ready", !host_.empty()}, {"problem", problem_}, {"phones", phones}, {"request", nullptr},
+        {"account", account_.load()}, {"host", host_},           {"name", name_},       {"icon", icon_},    {"color", color_}};
     if (request_)
         out["request"] = {{"name", request_->phone.name}, {"number", request_->number}};
     return out;
@@ -469,20 +482,30 @@ void PhoneAccess::setup_routes(httplib::Server& server) {
         const auto given = [&](const char* key) {
             return body.is_object() && body.contains(key);
         };
-        if ((!given("on") && !given("account") && !given("name")) || (given("name") && !body["name"].is_string()) ||
+        const bool look = given("icon") || given("color");
+        for (const char* key : {"icon", "color"})
+            if (given(key) && (!body[key].is_string() || !is_look(text(body, key))))
+                return reply(res, 400, {{"error", "icon and color must be names in lowercase letters."}});
+        if ((!given("on") && !given("account") && !given("name") && !look) || (given("name") && !body["name"].is_string()) ||
             (given("on") && !body["on"].is_boolean()) || (given("account") && !body["account"].is_boolean()))
             return reply(res, 400, {{"error", "on and account must be true or false, and name a text."}});
-        if (given("account") || given("name")) {
+        if (given("account") || given("name") || look) {
             std::unique_lock<std::mutex> lock(mutex_);
             const bool before = account_;
-            const std::string named = name_;
+            const std::string named = name_, icon = icon_, color = color_;
             if (given("account"))
                 account_ = body["account"].get<bool>();
             if (given("name"))
                 name_ = clean_name(text(body, "name"), "");
+            if (given("icon"))
+                icon_ = text(body, "icon");
+            if (given("color"))
+                color_ = text(body, "color");
             if (!save()) {
                 account_ = before;
                 name_ = named;
+                icon_ = icon;
+                color_ = color;
                 lock.unlock();
                 return reply(res, 500, {{"error", "Could not save the change."}});
             }
@@ -672,10 +695,14 @@ void PhoneAccess::setup_routes(httplib::Server& server) {
         if (!phone)
             return reply(res, 404, {{"error", "Not a phone."}});
         std::unique_lock<std::mutex> lock(mutex_);
-        const std::string computer = name_;
+        const std::string computer = name_, icon = icon_, color = color_;
         lock.unlock();
         reply(res, 200,
-              {{"level", phone_level_name(phone->grant.level)}, {"every_session", !phone->grant.chats}, {"computer", computer}});
+              {{"level", phone_level_name(phone->grant.level)},
+               {"every_session", !phone->grant.chats},
+               {"computer", computer},
+               {"icon", icon},
+               {"color", color}});
     });
     server.Delete("/phone-access/self", [this](const httplib::Request& req, httplib::Response& res) {
         const auto phone = visitor(req);

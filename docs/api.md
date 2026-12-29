@@ -27,7 +27,7 @@ Only the shared local runtime (the desktop app's and terminal's) has these route
 | Route | Purpose |
 | --- | --- |
 | `GET /phone-access` | `on`, `ready` (a phone can connect), `problem` (`code`, `message`, `url`), the `phones`, a `request` (`name`, `number`) that waits for an answer, `account`, the computer's `name`, and the `host` a phone reaches it at |
-| `PUT /phone-access` | `{"on": true}` publishes the runtime on the user's Tailscale network, `false` withdraws it. `{"account": true}` lets the Nubols Cloud page ask to connect without a code, from the owner's own Tailscale account. `{"name"}` names this computer on the other devices |
+| `PUT /phone-access` | `{"on": true}` publishes the runtime on the user's Tailscale network, `false` withdraws it. `{"account": true}` lets the Nubols Cloud page ask to connect without a code, from the owner's own Tailscale account. `{"name"}` names this computer on the other devices `icon` and `color` (lowercase names, or empty) are how the interface shows the computer |
 | `POST /phone-access/code` | A link with a new one-time code; it replaces the last one |
 | `POST /phone-access/claim` | `{"code", "name", "key"}` returns the device's `id` and the `number` both screens show. `key` is its P-256 public key, uncompressed, in base64. The Cloud page leaves out `code` while `account` is on. Takes no bearer token |
 | `POST /phone-access/session` | `{"id"}` returns `accepted`, and a `nonce` once it is. `{"id", "nonce", "signature"}` returns a `token` that lasts `seconds`. The signature is ECDSA with SHA-256 over `nubols remote access`, the `host` and the `nonce`, one per line, as base64 of r and s. Takes no bearer token |
@@ -35,7 +35,7 @@ Only the shared local runtime (the desktop app's and terminal's) has these route
 | `PUT /phone-access/phones/:id` | `level` (`view`, `ask`, `full`), `sessions` (names, or `null` for all) and `name` |
 | `DELETE /phone-access/phones/:id` | Removes a phone and ends its open streams |
 
-With a phone's token, `GET /phone-access/self` returns its `level`, the `computer`'s name and whether it sees
+With a phone's token, `GET /phone-access/self` returns its `level`, the `computer`'s name, `icon` and `color`, and whether it sees
 `every_session`, and `DELETE /phone-access/self` removes it. Beyond that a phone only gets the
 routes listed in `src/http/phone_rules.cc`: a new route is closed to phones until it is added
 there. A phone's token works only while phone access is on and from the Tailscale account that
