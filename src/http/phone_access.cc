@@ -31,6 +31,14 @@ std::string app_origin() {
     return other && *other ? other : "https://my.nubols.com";
 }
 
+// Where the owner's Cloud account is open in a browser.
+bool cloud_origin(const std::string& origin) {
+    const char* other = std::getenv("NUBOLS_CLOUD_URL");
+    if (other && *other)
+        return origin == other;
+    return origin == "https://nubols.com" || origin == "https://app.nubols.com";
+}
+
 std::string hash_of(const std::string& token) {
     unsigned char digest[nebula::util::kSha256DigestLength];
     if (!nebula::util::sha256(token.data(), token.size(), digest))
@@ -180,6 +188,7 @@ void PhoneAccess::load() {
                 phones_.push_back(std::move(phone));
             }
     on_ = saved.value("on", false);
+    account_ = saved.value("account", false);
 }
 
 // With mutex_ held.
@@ -195,7 +204,7 @@ bool PhoneAccess::save() const {
         entry["seen"] = static_cast<long long>(phone.seen);
         phones.push_back(std::move(entry));
     }
-    const std::string bytes = json{{"on", on_.load()}, {"phones", phones}}.dump() + "\n";
+    const std::string bytes = json{{"on", on_.load()}, {"account", account_.load()}, {"phones", phones}}.dump() + "\n";
     return nebula::platform::atomic_write_file(
         file_.string(),
         [&](const std::function<bool(const char*, std::size_t)>& sink) {
@@ -230,7 +239,8 @@ json PhoneAccess::status() {
         entry["seen"] = static_cast<long long>(phone.seen);
         phones.push_back(std::move(entry));
     }
-    json out = {{"on", on_.load()}, {"ready", !host_.empty()}, {"problem", problem_}, {"phones", phones}, {"request", nullptr}};
+    json out = {{"on", on_.load()},   {"ready", !host_.empty()},    {"problem", problem_}, {"phones", phones},
+                {"request", nullptr}, {"account", account_.load()}, {"host", host_}};
     if (request_)
         out["request"] = {{"name", request_->phone.name}, {"number", request_->number}};
     return out;
@@ -281,6 +291,13 @@ bool PhoneAccess::try_publish() {
         return false;
     }
 
+    std::string owner;
+    if (info["Self"].contains("UserID") && info.contains("User") && info["User"].is_object()) {
+        const std::string id = info["Self"]["UserID"].dump();
+        if (info["User"].contains(id))
+            owner = text(info["User"][id], "LoginName");
+    }
+
     {
         // From here on the address may exist, even if the program is stopped.
         std::lock_guard<std::mutex> lock(mutex_);
@@ -301,6 +318,7 @@ bool PhoneAccess::try_publish() {
     }
     std::lock_guard<std::mutex> lock(mutex_);
     host_ = name + ":" + kHttpsPort;
+    owner_ = owner;
     problem_ = nullptr;
     nebula::debug::write("phone.published", {{"port", port_}});
     return true;
@@ -377,7 +395,17 @@ void PhoneAccess::stop() {
 }
 
 bool PhoneAccess::origin_allowed(const std::string& origin) const {
-    return on_ && origin == origin_;
+    return on_ && (origin == origin_ || (account_ && cloud_origin(origin)));
+}
+
+// With mutex_ held.
+std::string PhoneAccess::account_refusal(const httplib::Request& request) const {
+    if (!on_ || !account_ || !cloud_origin(request.get_header_value("Origin")))
+        return "Show a code on your computer to connect this device.";
+    // Others may share the network: only the owner's own devices can ask.
+    if (owner_.empty() || login_of(request) != owner_)
+        return "Sign in to Tailscale on this device with the same account as on your computer.";
+    return "";
 }
 
 bool PhoneAccess::from_network(const httplib::Request& request) {
@@ -422,9 +450,23 @@ void PhoneAccess::setup_routes(httplib::Server& server) {
 
     server.Put("/phone-access", [this](const httplib::Request& req, httplib::Response& res) {
         const auto body = json::parse(req.body, nullptr, false);
-        if (!body.is_object() || !body.contains("on") || !body["on"].is_boolean())
-            return reply(res, 400, {{"error", "on must be true or false."}});
-        turn(body["on"].get<bool>());
+        const auto given = [&](const char* key) {
+            return body.is_object() && body.contains(key);
+        };
+        if ((!given("on") && !given("account")) || (given("on") && !body["on"].is_boolean()) ||
+            (given("account") && !body["account"].is_boolean()))
+            return reply(res, 400, {{"error", "on and account must be true or false."}});
+        if (given("account")) {
+            std::unique_lock<std::mutex> lock(mutex_);
+            const bool before = account_.exchange(body["account"].get<bool>());
+            if (!save()) {
+                account_ = before;
+                lock.unlock();
+                return reply(res, 500, {{"error", "Could not save the change."}});
+            }
+        }
+        if (given("on"))
+            turn(body["on"].get<bool>());
         reply(res, 200, status());
     });
 
@@ -461,7 +503,7 @@ void PhoneAccess::setup_routes(httplib::Server& server) {
             });
             lock.unlock();
             if (!waiting && !accepted)
-                return reply(res, 403, {{"error", "Your computer did not accept this device. Show a new code to try again."}});
+                return reply(res, 403, {{"error", "Your computer did not accept this device."}});
             return reply(res, 200, {{"accepted", accepted}});
         }
         const std::string token = random_http_token();
@@ -469,7 +511,13 @@ void PhoneAccess::setup_routes(httplib::Server& server) {
         const std::string hash = hash_of(token);
         const std::string number = random_number();
         std::unique_lock<std::mutex> lock(mutex_);
-        if (!on_ || !same(code_, text(body, "code")) || std::chrono::steady_clock::now() >= code_ends_) {
+        remove_unused();
+        const bool by_account = body.is_object() && !body.contains("code");
+        if (const std::string refusal = by_account ? account_refusal(req) : ""; !refusal.empty()) {
+            lock.unlock();
+            return reply(res, 403, {{"error", refusal}});
+        }
+        if (!by_account && (!on_ || !same(code_, text(body, "code")) || std::chrono::steady_clock::now() >= code_ends_)) {
             lock.unlock();
             return reply(res, 403, {{"error", "This code was used or has expired. Show a new one on your computer."}});
         }
@@ -477,7 +525,8 @@ void PhoneAccess::setup_routes(httplib::Server& server) {
             lock.unlock();
             return reply(res, 409, {{"error", "Remove a phone on your computer first."}});
         }
-        code_.clear();
+        if (!by_account)
+            code_.clear();
         const auto now = std::time(nullptr);
         request_ = Request{{id, clean_name(text(body, "name")), hash, now, now, {}, login_of(req)},
                            number,

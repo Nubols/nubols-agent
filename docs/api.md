@@ -26,10 +26,10 @@ Only the shared local runtime (the desktop app's and terminal's) has these route
 
 | Route | Purpose |
 | --- | --- |
-| `GET /phone-access` | `on`, `ready` (a phone can connect), `problem` (`code`, `message`, `url`), the `phones`, and a `request` (`name`, `number`) that waits for an answer |
-| `PUT /phone-access` | `{"on": true}` publishes the runtime on the user's Tailscale network, `false` withdraws it |
+| `GET /phone-access` | `on`, `ready` (a phone can connect), `problem` (`code`, `message`, `url`), the `phones`, a `request` (`name`, `number`) that waits for an answer, `account`, and the `host` a phone reaches it at |
+| `PUT /phone-access` | `{"on": true}` publishes the runtime on the user's Tailscale network, `false` withdraws it. `{"account": true}` lets the Nubols Cloud page ask to connect without a code, from the owner's own Tailscale account |
 | `POST /phone-access/code` | A link with a new one-time code; it replaces the last one |
-| `POST /phone-access/claim` | `{"code", "name"}` returns the phone's own `token` and the `number` both screens show; `{"token"}` then returns `accepted`. Takes no bearer token |
+| `POST /phone-access/claim` | `{"code", "name"}` returns the phone's own `token` and the `number` both screens show; `{"token"}` then returns `accepted`. The Cloud page leaves out `code` while `account` is on. Takes no bearer token |
 | `POST /phone-access/answer` | `{"number", "accept"}` accepts or refuses the waiting phone, with an optional `level` and `sessions` |
 | `PUT /phone-access/phones/:id` | `level` (`view`, `ask`, `full`) and `sessions` (names, or `null` for all) |
 | `DELETE /phone-access/phones/:id` | Removes a phone and ends its open streams |

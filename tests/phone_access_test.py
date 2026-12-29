@@ -23,7 +23,8 @@ if args[0] == "status":
         sys.exit("failed to connect to local tailscaled")
     print("Warning: a client version differs")
     print(json.dumps({"BackendState": "NeedsLogin" if mode == "signed-out" else "Running",
-                      "Self": {"DNSName": "" if mode == "no-name" else "pc.tail1234.ts.net."}}))
+                      "Self": {"DNSName": "" if mode == "no-name" else "pc.tail1234.ts.net.", "UserID": 7},
+                      "User": {"7": {"LoginName": "me@example.com"}, "8": {"LoginName": "other@example.com"}}}))
 elif mode == "approve" and args[-1] != "off":
     print("Serve is not enabled on your tailnet.\\nTo enable, visit:\\n\\n         https://login.tailscale.com/f/serve?node=abc\\n", file=sys.stderr)
     sys.exit(1)
@@ -68,13 +69,15 @@ with tempfile.TemporaryDirectory(prefix="nubols-phone-") as temp:
         process.stdin.close()
         process.wait(timeout=10)
 
-    def ask(method, path, body=None, token=None, origin=None):
+    def ask(method, path, body=None, token=None, origin=None, login=None):
         connection = http.client.HTTPConnection("127.0.0.1", runtime["port"], timeout=20)
         headers = {"Content-Type": "application/json"}
         if token:
             headers["Authorization"] = "Bearer " + token
         if origin:
             headers["Origin"] = origin
+        if login:
+            headers["Tailscale-User-Login"] = login
         connection.request(method, path, json.dumps(body) if body is not None else None, headers)
         response = connection.getresponse()
         data = response.read()
@@ -94,7 +97,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-phone-") as temp:
 
     # Off: nothing runs, nothing is written, and no origin or pairing is let in.
     frontend, runtime = attach()
-    check(status() == {"on": False, "ready": False, "problem": None, "phones": [], "request": None}, "off by default: %r" % status())
+    check(status() == {"on": False, "ready": False, "problem": None, "phones": [], "request": None, "account": False, "host": ""}, "off by default: %r" % status())
     check(not saved.exists() and (fake / "calls").read_text() == "", "off touches neither the disk nor Tailscale")
     check(owner("POST", "/phone-access/code")[0] == 409, "no code while off")
     check(ask("POST", "/phone-access/claim", {"code": ""})[0] == 401, "no pairing while off")
@@ -128,6 +131,27 @@ with tempfile.TemporaryDirectory(prefix="nubols-phone-") as temp:
         check(ask("POST", "/phone-access/claim", {"code": wrong})[0] == 403, "a wrong code is refused: %r" % (wrong,))
     answer, body, headers = ask("POST", "/phone-access/claim", {"code": newer, "name": "José's\n" + "é" * 80}, origin=APP)
     check(answer == 200 and headers["Access-Control-Allow-Origin"] == APP, "a phone asks: %r" % body)
+    phone = body["token"]
+    # Without a code: only from the Cloud page, only while the owner's account
+    # lists this computer, and only from the owner's own devices.
+    cloud = "https://nubols.com"
+    asks = lambda origin=cloud, login="me@example.com": ask("POST", "/phone-access/claim", {"name": "iPad"}, origin=origin, login=login)
+    check(asks()[0] == 403 and ask("OPTIONS", "/chats", origin=cloud)[0] == 403, "the Cloud page is refused until the owner allows it")
+    check(owner("PUT", "/phone-access", {"account": 1})[0] == 400, "account must be a boolean")
+    check(owner("PUT", "/phone-access", {"account": True})[1]["account"] and status()["host"] == "pc.tail1234.ts.net:7443", "listed, with its address")
+    check(json.loads(saved.read_text())["account"] is True, "the choice is kept")
+    check(ask("OPTIONS", "/chats", origin=cloud)[0] == 204 and ask("OPTIONS", "/chats", origin="https://x.apps.nubols.com")[0] == 403, "only the Cloud page is let in")
+    check(ask("PUT", "/phone-access", {"account": True}, token=phone)[0] == 401, "a waiting phone changes nothing")
+    for refused in (asks(origin=APP), asks(origin=None), asks(login="other@example.com"), asks(login=None)):
+        check(refused[0] == 403, "asking without a code is refused: %r" % (refused[1],))
+    check(status()["request"]["number"] == body["number"], "refused devices do not replace the one waiting")
+    answer, tablet, _ = asks()
+    check(answer == 200 and status()["request"] == {"name": "iPad", "number": tablet["number"]}, "the owner's device asks without a code")
+    check(ask("GET", "/chats", token=tablet["token"], login="me@example.com")[0] == 401, "and is worthless until accepted")
+    check(owner("POST", "/phone-access/answer", {"accept": False, "number": tablet["number"]})[0] == 200, "refuse it")
+    check(owner("PUT", "/phone-access", {"account": False})[1]["on"] and asks()[0] == 403, "taken off the account, phone access stays on")
+    code = owner("POST", "/phone-access/code")[1]["link"][-32:]
+    answer, body, headers = ask("POST", "/phone-access/claim", {"code": code, "name": "José's\n" + "é" * 80}, origin=APP)
     phone = body["token"]
     # It waits for the owner, who sees the same number.
     check(ask("GET", "/chats", token=phone)[0] == 401, "its token is worthless until accepted")

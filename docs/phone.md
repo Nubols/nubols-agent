@@ -24,6 +24,22 @@ You do not need to change any DNS records. Allowing HTTPS lists the names of you
 your Tailscale network in a public certificate log. The names give nobody access, but rename the
 computer in Tailscale first if its name is private.
 
+## Or use it from Nubols Cloud
+
+With a Nubols Cloud account, your computer can appear beside your Cloud sessions on
+`nubols.com/app`, on any of your devices. There is no code to scan:
+
+1. In the desktop app, sign in to **Nubols Cloud** in **Settings → Connections**.
+2. In **Phone**, below it, turn on **Use from your phone** and **Show in Nubols Cloud**.
+3. On the other device, with Tailscale on, open `nubols.com/app` and choose **Connect** beside
+   the computer's name.
+4. Accept the device on the computer, in **Phone**, if both screens show the same number.
+
+A green dot beside a name means it is online, a red one that it cannot be reached. Your account
+keeps only the computer's Tailscale address. The chats still go directly between your devices,
+and signing in to your account is not enough to connect: you accept each device on the computer.
+Logging out of Nubols Cloud disconnects that browser from the computer.
+
 ## Every day
 
 Open `my.nubols.com` on the phone, with Tailscale on. The computer must be on and awake.
@@ -59,7 +75,7 @@ Nubols and in Tailscale's list of devices.
 
 ## Where your data goes
 
-- `my.nubols.com` only serves the page. Messages, files and the phone's key travel between the
+- `my.nubols.com` and `nubols.com/app` only serve the page. Messages, files and the phone's key travel between the
   phone and the computer over your Tailscale network, encrypted.
 - Each phone has its own key. It stays in that phone's browser; the computer keeps only a hash of
   it, in `~/.nubols/phone-access.json`. It works only from the Tailscale account that connected it.

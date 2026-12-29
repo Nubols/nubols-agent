@@ -44,7 +44,8 @@ public:
     bool on() const {
         return on_.load();
     }
-    // The page the phone app runs from, while this is on.
+    // The page the phone app runs from, while this is on. Also Nubols Cloud's
+    // own, while the owner shows this computer in their account.
     bool origin_allowed(const std::string& origin) const;
     struct Visitor {
         std::string id;
@@ -79,6 +80,8 @@ private:
     bool save() const;
     json status();
     void turn(bool on);
+    // The answer to a device that asks without a code, or why it may not.
+    std::string account_refusal(const httplib::Request& request) const;
     void finish_publishing();
     void publish();
     bool try_publish();
@@ -89,13 +92,17 @@ private:
     const std::string origin_;
     int port_ = 0;
     std::atomic<bool> on_{false};
+    // The owner's Cloud account lists this computer: a page there may ask to
+    // connect without a code. The owner accepts it here all the same.
+    std::atomic<bool> account_{false};
     std::atomic<bool> stopping_{false};
 
     mutable std::mutex mutex_;
     std::condition_variable wake_;
     std::vector<Phone> phones_;
     std::optional<Request> request_;
-    std::string host_; // "pc.example.ts.net:7443" once published
+    std::string host_;  // "pc.example.ts.net:7443" once published
+    std::string owner_; // the Tailscale account of this computer
     bool served_ = false;
     json problem_ = nullptr;
     std::string code_;
