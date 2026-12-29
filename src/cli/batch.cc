@@ -1,4 +1,5 @@
 #include "cli/batch.hpp"
+#include "agent/provider_setup.hpp"
 #include "agent/subagent.hpp"
 #include "cli/batch_output.hpp"
 #include "config/agent_md.hpp"
@@ -217,7 +218,8 @@ static int run_batch_impl(const CliOptions& options, const std::shared_ptr<Batch
         std::cerr << "nubols: " << result["error"].get<std::string>() << "\n";
     };
     callbacks.on_user_input = input;
-    callbacks.on_error = [state](const std::string& text) {
+    callbacks.on_error = [state](const std::string& error, const std::string& provider_setup) {
+        const auto text = provider_setup.empty() ? error : error + " " + provider_setup_hint(provider_setup);
         state->output->error(text);
         std::lock_guard<std::mutex> guard(state->mutex);
         std::cerr << "nubols: " << text << "\n";

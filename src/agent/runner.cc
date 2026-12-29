@@ -345,11 +345,11 @@ TurnResult run_turn(TurnRequest turn) {
         // Persistence belongs to the runtime owner, which captures the draft
         // revision before work starts. Scratch/report turns need no writer.
     };
-    auto fail = [&](const std::string& code, const std::string& detail) {
+    auto fail = [&](const std::string& code, const std::string& detail, const std::string& provider_setup = "") {
         if (cbs.on_error_event)
-            cbs.on_error_event(error_display(detail, false), error_display(detail, true));
+            cbs.on_error_event(error_display(detail, false), error_display(detail, true), provider_setup);
         else if (cbs.on_error)
-            cbs.on_error(error_display(detail, false));
+            cbs.on_error(error_display(detail, false), provider_setup);
         else if (cbs.on_text)
             cbs.on_text(error_display(detail, true));
         // A saved run keeps why it stopped (a provider's quota error, a
@@ -361,6 +361,8 @@ TurnResult run_turn(TurnRequest turn) {
                                 {"error_code", code},
                                 {"content", detail},
                                 {"created_at_ms", message_timestamp_ms()}});
+        if (turn.checkpoint && !provider_setup.empty())
+            messages.back()["provider_setup"] = provider_setup;
         checkpoint();
         return TurnResult{TurnStatus::Failed, code, detail};
     };
@@ -652,6 +654,7 @@ TurnResult run_turn(TurnRequest turn) {
         bool provider_retryable = false;
         long long provider_retry_after_ms = 0;
         std::string provider_error;
+        bool provider_needs_setup = false;
 
         RunRegistry::instance().set_status(run_id, "thinking");
         if (cbs.on_request_start)
@@ -751,6 +754,8 @@ TurnResult run_turn(TurnRequest turn) {
             case EventType::Error:
                 saw_error = true;
                 provider_error = ev->error;
+                // Any provider that refuses the key or sign-in, too.
+                provider_needs_setup = ev->needs_setup || ev->http_status == 401 || ev->error.rfind("HTTP 401", 0) == 0;
                 // A quota exhausted for this account cannot recover within
                 // the short transport retry window, even when HTTP is 429.
                 provider_retryable = ev->error.find("usage_limit_reached") == std::string::npos &&
@@ -916,7 +921,7 @@ TurnResult run_turn(TurnRequest turn) {
                                                              {"attempts", provider_retry_attempt + 1},
                                                              {"partial_output", saw_provider_output},
                                                              {"error", provider_error}});
-            return fail("provider_error", provider_error);
+            return fail("provider_error", provider_error, provider_needs_setup ? provider : "");
         }
 
         if (deadline.expired.load())

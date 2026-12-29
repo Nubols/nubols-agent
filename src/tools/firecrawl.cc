@@ -142,7 +142,8 @@ FirecrawlResponse firecrawl_post(const std::string& endpoint, const nebula::Json
         // The keyless tier is rate limited; tell the agent how the user can fix it.
         const bool refused = response.status == 401 || response.status == 402 || response.status == 403 || response.status == 429;
         if (refused && api_key.empty())
-            response.error += ". No Firecrawl API key is configured: ask the user to run /auth firecrawl "
+            response.error += ". No Firecrawl API key is configured: ask the user to add one in the app's provider settings, or with "
+                              "/auth firecrawl in the terminal app "
                               "(free key at firecrawl.dev), then retry.";
         return response;
     }

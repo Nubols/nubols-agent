@@ -388,7 +388,7 @@ std::unique_ptr<EventSource> make_chatgpt_source(const json& agent_request, std:
                 if (used)
                     return std::nullopt;
                 used = true;
-                return Event::error_event(err);
+                return Event::setup_error_event(err);
             }
         };
         return std::make_unique<ErrorSource>(err);

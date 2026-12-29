@@ -94,8 +94,12 @@ inline std::string next_chat_frame(EventChannel& channel, EventChannel::Reader& 
         if (!read.event || read.event->detail == SessionEvent::Detail::Standard)
             return sse(read);
         const auto& event = read.event->data();
-        if (event.value("type", "") == "run_error")
-            return sse(json{{"type", live ? "error" : "text"}, {"content", event.at(live ? "plain" : "markdown")}});
+        if (event.value("type", "") == "run_error") {
+            json wire = {{"type", live ? "error" : "text"}, {"content", event.at(live ? "plain" : "markdown")}};
+            if (const auto provider = event.value("provider_setup", ""); !provider.empty())
+                wire["provider_setup"] = provider;
+            return sse(wire);
+        }
         if (live) {
             try {
                 return sse(event);

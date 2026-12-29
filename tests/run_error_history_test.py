@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Server mode: a run the provider fails (a used-up quota) saves why it stopped.
 The chat's history keeps a display-only `run_error` entry, so every later view
-shows the error, and the model's next request never contains it."""
+shows the error, and the model's next request never contains it. An error the
+user fixes by signing in names the provider, not a command: apps differ there."""
 import http.server, json, os, socket, subprocess, sys, tempfile, threading, time, urllib.request
 from pathlib import Path
 from nubols_home import write_config
@@ -35,7 +36,7 @@ with tempfile.TemporaryDirectory(prefix='nubols-run-error-') as directory:
     write_config(state / 'config.json', json.dumps({'model': 'mock-model', 'provider': 'mock', 'auto_summarize': False,
         'url': f'http://127.0.0.1:{provider.server_port}/agent'}))
     env = {k: v for k, v in os.environ.items() if not k.startswith('NUBOLS_')}
-    env.update(HOME=directory, NUBOLS_MODELS_FETCH='0', NUBOLS_HTTP_TOKEN='error-test', NUBOLS_HTTP_PORT=str(port))
+    env.update(HOME=directory, NUBOLS_CLAUDE_CODE=str(root / 'none'), NUBOLS_MODELS_FETCH='0', NUBOLS_HTTP_TOKEN='error-test', NUBOLS_HTTP_PORT=str(port))
     process = subprocess.Popen([binary, '--serve', '--workspace', directory, '--nubols-dir', str(state)],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, cwd=directory)
 
@@ -69,6 +70,15 @@ with tempfile.TemporaryDirectory(prefix='nubols-run-error-') as directory:
             response.read()
         assert QUOTA not in json.dumps(seen[-1]), seen[-1]
         assert not any(m.get('event') == 'run_error' for m in seen[-1]), seen[-1]
+        assert 'provider_setup' not in errors[0] and 'provider_setup' not in stream, 'a used-up quota is not a sign-in problem'
+
+        # A provider that needs signing in is named, live and in the history.
+        with request('/chat/sign-in', {'message': 'hello', 'model': 'claude-agent/sonnet'}) as response:
+            stream = response.read().decode()
+        assert '"provider_setup":"claude-agent"' in stream and '/auth' not in stream, stream
+        with request('/chat/sign-in') as response:
+            last = json.load(response)['messages'][-1]
+        assert last.get('content') == 'Claude Code is not installed.' and last.get('provider_setup') == 'claude-agent', last
         print('run_error_history_test: PASS')
     finally:
         process.terminate()

@@ -155,7 +155,8 @@ json transcript_for_api(const json& raw, bool hide_thinking) {
         else if (role == "event" && !source.value("silent", false) &&
                  !(source.value("hook", "") == "workspace" && source.value("passive", false) &&
                    !source.value("change_id", "").empty()))
-            include({"event", "hook", "source", "content", "sender_title", "display_content", "passive", "change_id"});
+            include(
+                {"event", "hook", "source", "content", "sender_title", "display_content", "passive", "change_id", "provider_setup"});
         else {
             transcript.push_back({{"role", "event"}, {"silent", true}});
             continue;

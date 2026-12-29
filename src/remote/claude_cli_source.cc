@@ -902,8 +902,7 @@ class ClaudeCliSource final : public EventSource {
                     const auto reason = result.is_string() ? result.get<std::string>() : "";
                     if (reason.find("OAuth access token is invalid") != std::string::npos ||
                         reason.find("Failed to authenticate") != std::string::npos)
-                        push(
-                            Event::error_event("Claude Code rejected its saved credentials. Run claude auth login in your terminal."));
+                        push(Event::setup_error_event("Claude Code rejected its saved sign-in. Sign in again."));
                     else if (limit_rejected)
                         push(Event::error_event("Claude Code reported a usage limit. Check /usage in Claude Code."));
                     else
@@ -929,7 +928,9 @@ class ClaudeCliSource final : public EventSource {
         const auto status = connection(stop_flag);
         observe_connection(status);
         if (status.status != "connected") {
-            push(Event::error_event("Claude Code connection unavailable. Run /auth claude to check setup."));
+            push(Event::setup_error_event(status.status == "missing"      ? "Claude Code is not installed."
+                                          : status.status == "signed_out" ? "Claude Code is signed out."
+                                                                          : "Could not check the Claude Code sign-in."));
             return;
         }
         const auto messages = request.value("messages", json::array());

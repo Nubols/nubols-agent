@@ -441,7 +441,7 @@ CodexAuthResult run_chatgpt_login(const std::function<void(const std::string&)>&
         if (stop.requested)
             return {false, "ChatGPT sign-in cancelled."};
         file.save(doc);
-        return plan_scope(doc) ? CodexAuthResult{true, "ChatGPT plan connected. Use /models to select an account model."}
+        return plan_scope(doc) ? CodexAuthResult{true, "ChatGPT plan connected."}
                                : CodexAuthResult{false, "Signed in, but ChatGPT plan usage was not authorized."};
     } catch (const std::exception&) {
         return {false, "Could not save or verify the ChatGPT connection."};
@@ -593,7 +593,7 @@ std::optional<CodexCliSession> codex_cli_session() {
 
 std::string chatgpt_access_token(std::string* error) {
     if (error)
-        *error = "Connect an authorized ChatGPT plan with /auth chatgpt.";
+        *error = "ChatGPT is not connected.";
     try {
         nebula::runtime::CredentialTransaction file(chatgpt_token_path());
         auto doc = file.read();

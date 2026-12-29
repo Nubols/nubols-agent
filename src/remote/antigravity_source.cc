@@ -914,7 +914,7 @@ private:
     bool begin_turn() {
         const std::string exe = executable_path();
         if (exe.empty()) {
-            pending_.push_back(Event::error_event("Antigravity CLI (agy) not found on PATH. Run /auth antigravity."));
+            pending_.push_back(Event::setup_error_event("Antigravity CLI (agy) is not installed."));
             return false;
         }
         const auto* ctx = current_run_context();
@@ -972,8 +972,8 @@ private:
                                        kStartupLimit, stop_flag_, &err);
             if (!init) {
                 drop_warm_session(chat_key_);
-                pending_.push_back(Event::error_event(is_auth_error(err) ? "Sign in with /auth antigravity first."
-                                                                         : "Antigravity ACP initialize failed."));
+                pending_.push_back(is_auth_error(err) ? Event::setup_error_event("Antigravity is signed out.")
+                                                      : Event::error_event("Antigravity ACP initialize failed."));
                 return false;
             }
             warm_->executable = exe;
@@ -999,8 +999,8 @@ private:
             const auto created = rpc_call(*warm_->proc, "session/new", session_params, kStartupLimit, stop_flag_, &err);
             if (!created || !created->contains("sessionId") || !(*created)["sessionId"].is_string()) {
                 drop_warm_session(chat_key_);
-                pending_.push_back(Event::error_event(is_auth_error(err) ? "Sign in with /auth antigravity first."
-                                                                         : "Antigravity ACP session/new failed."));
+                pending_.push_back(is_auth_error(err) ? Event::setup_error_event("Antigravity is signed out.")
+                                                      : Event::error_event("Antigravity ACP session/new failed."));
                 return false;
             }
             warm_->cwd = cwd;

@@ -1,4 +1,5 @@
 #include "tui/transcript.hpp"
+#include "agent/provider_setup.hpp"
 #include "linenoise.h"
 
 #include "tui/colors.hpp"
@@ -760,7 +761,10 @@ void render_message_slice(const json& messages, std::size_t start, std::size_t e
             render_notice_message(msg);
             printed_any = true;
         } else if (role == "event" && msg.value("event", "") == "run_error") {
-            std::cout << c(kRed) << "[error] " << msg.value("content", "") << c(kReset) << "\n";
+            std::cout << c(kRed) << "[error] " << msg.value("content", "");
+            if (const auto hint = provider_setup_hint(msg.value("provider_setup", "")); !hint.empty())
+                std::cout << " " << hint;
+            std::cout << c(kReset) << "\n";
             printed_any = true;
         } else if (role == "event") {
             if (!msg.value("silent", false) &&

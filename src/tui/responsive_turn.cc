@@ -1,3 +1,4 @@
+#include "agent/provider_setup.hpp"
 #include "tui/app.hpp"
 #include "tui/background_view.hpp"
 #include "tui/chat.hpp"
@@ -921,9 +922,10 @@ TurnEnd view_live_run(const json& info, const std::string& run_id, ChatEvents& s
                 request_ended(data.value("content", ""));
             else if (type == "retry")
                 retrying(data.value("attempt", 0), data.value("total", 0), data.value("error", ""));
-            else if (type == "error")
-                failed(data.value("content", ""));
-            else if (type == "tool_start")
+            else if (type == "error") {
+                const auto hint = provider_setup_hint(data.value("provider_setup", ""));
+                failed(data.value("content", "") + (hint.empty() ? "" : " " + hint));
+            } else if (type == "tool_start")
                 tool_preparing(data.value("name", ""));
             else if (type == "compaction_start")
                 compaction_started();

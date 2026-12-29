@@ -8,8 +8,9 @@
 inline RunCallbacks start_live_turn(const std::shared_ptr<EventChannel>& channel, const std::string& id, size_t history_size) {
     channel->push({{"type", "live_run_start"}, {"run_id", id}, {"history_size", history_size}}, SessionEvent::Detail::Live);
     auto callbacks = make_live_run_callbacks(channel, {}, SessionEvent::Detail::Live);
-    callbacks.on_error_event = [channel](const std::string& plain, const std::string& markdown) {
-        channel->push({{"type", "run_error"}, {"plain", plain}, {"markdown", markdown}}, SessionEvent::Detail::Live);
+    callbacks.on_error_event = [channel](const std::string& plain, const std::string& markdown, const std::string& provider_setup) {
+        channel->push({{"type", "run_error"}, {"plain", plain}, {"markdown", markdown}, {"provider_setup", provider_setup}},
+                      SessionEvent::Detail::Live);
     };
     return callbacks;
 }

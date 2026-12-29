@@ -77,8 +77,11 @@ inline RunCallbacks make_live_run_callbacks(const std::shared_ptr<EventChannel>&
     callbacks.on_retry = [publish](int attempt, int total, const std::string& error) {
         publish({{"type", "retry"}, {"attempt", attempt}, {"total", total}, {"error", error}});
     };
-    callbacks.on_error = [publish](const std::string& error) {
-        publish({{"type", "error"}, {"content", error}});
+    callbacks.on_error = [publish](const std::string& error, const std::string& provider_setup) {
+        json event = {{"type", "error"}, {"content", error}};
+        if (!provider_setup.empty())
+            event["provider_setup"] = provider_setup;
+        publish(std::move(event));
     };
     callbacks.on_tool_start = [publish](const std::string& name) {
         publish({{"type", "tool_start"}, {"name", name}});

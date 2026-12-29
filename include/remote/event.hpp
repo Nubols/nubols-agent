@@ -35,6 +35,8 @@ struct Event {
     bool retryable = false;
     long long retry_after_ms = 0;
     int http_status = 0;
+    // The user has to sign in to the provider, or set it up, before trying again.
+    bool needs_setup = false;
     json usage = json::object();
     json protocol_data;
 
@@ -110,6 +112,13 @@ struct Event {
         e.retryable = can_retry;
         e.retry_after_ms = retry_delay_ms;
         e.http_status = status;
+        return e;
+    }
+
+    // The text says what is wrong, not where to fix it: apps differ in that.
+    static Event setup_error_event(const std::string& err) {
+        Event e = error_event(err);
+        e.needs_setup = true;
         return e;
     }
 

@@ -182,7 +182,7 @@ def main():
             expired = batch("claude-agent", "sonnet", "claude-expired", credentials={
                 "NUBOLS_CLAUDE_CODE": str(cli), "CLAUDE_EXPIRED_FIXTURE": "1",
             })
-            assert expired["status"] == "failed" and "claude auth login" in json.dumps(expired["errors"]), expired
+            assert expired["status"] == "failed" and "Run /auth claude" in json.dumps(expired["errors"]), expired
 
             # A fake CLI exercises the same HTTP contract the Desktop provider card uses.
             for method, config, expected, managed in [

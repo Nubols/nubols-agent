@@ -395,6 +395,12 @@ used-up quota, or a run budget) saves why, after its last message:
 It is for display only: like the compaction marker, it is never sent to the
 model.
 
+When the user has to sign in to the provider or set it up first, the entry also
+has `provider_setup` with the provider's id, such as `claude-agent`. So does the
+streamed error. The text says what is wrong, not where to fix it: show your own
+way there. The terminal app adds `Run /auth claude`; the desktop and web apps
+show a button that opens the provider settings.
+
 ### `DELETE /chat/:name`
 
 Cancel any active turn, wait for it to finish, then delete the chat file and
