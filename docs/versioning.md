@@ -20,7 +20,7 @@ See [HTTP authentication and discovery](api.md) for requests.
 
 Follow [installation](installation.md#update-and-uninstall). Replacing an executable does not replace an already-running process. Desktop pins a bundled runtime; Cloud pins its workspace image. Updating a sibling source checkout does not update those hosts.
 
-Local and Cloud data remain separate. Cloud Operator Restart replaces compute while preserving the persistent home; stopping and starting the same container alone does not adopt a new image.
+Local and Cloud data remain separate. Cloud **Restart workspace** replaces compute while preserving the persistent home; stopping and starting the same container alone does not adopt a new image.
 
 ## Bundled help
 

@@ -54,7 +54,7 @@ Nubols is running on the server. Copy that complete callback URL into the
 URL against its pending OAuth state and uses its own PKCE verifier; it never
 fetches the pasted address. The attempt expires after five minutes. Treat the
 callback URL as sensitive and do not share it in chats or issue reports.
-An older operator must be restarted to adopt a runtime supporting this flow.
+An older workspace must be restarted to adopt a runtime supporting this flow.
 
 ChatGPT requests use a persistent routing affinity shared with child chats and
 place reusable instructions in the initial developer input. Nubols preserves
@@ -75,11 +75,11 @@ Access depends on your Claude configuration. Set `NUBOLS_CLAUDE_CODE`
 to an executable path if Nubols cannot find the binary.
 
 In Cloud, the same provider card offers **Install Claude Code** and **Sign in**.
-Setup runs the official CLI in your operator's authenticated Console. Open the
+Setup runs the official CLI in your workspace's authenticated Console. Open the
 URL it prints in your browser and paste the login code into that terminal if
 prompted. Select **Done** when setup finishes. Closing the panel closes its
 Console process; abandoned setup is limited to five minutes. The CLI and its
-credentials live in your persistent home and survive operator replacement.
+credentials live in your persistent home and survive workspace replacement.
 Local and Cloud sign-ins are separate; Cloud does not upload Desktop credentials.
 
 Each chat runs one Claude Code process, with Nubols' system prompt in place

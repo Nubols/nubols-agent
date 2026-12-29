@@ -124,7 +124,7 @@ benchmark system. The standalone image needs additional packaging assertions:
   third-party subscription setup is optional and separately qualified.
 
 The hosting worker's image and fleet remain unchanged. Publication is not a
-Cloud rollout; replacing existing Operators is a separate authorized operation.
+Cloud rollout; replacing existing workspaces is a separate authorized operation.
 
 ## Maintenance and later registries
 
