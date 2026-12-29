@@ -1,6 +1,22 @@
 # Use Nubols in the terminal
 
-Launch `nubols` in your project. The `>` prompt accepts natural-language requests and slash commands. [Connect a model](models.md) first.
+Launch `nubols` in your project. The `>` prompt accepts natural-language requests and slash commands.
+
+## Install
+
+On Linux, macOS or WSL:
+
+```sh
+curl -fsSL https://nubols.com/install.sh | bash
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://nubols.com/install.ps1 | iex
+```
+
+Open a new terminal, go to your project and run `nubols`. [Connect a model](models.md) before your first task. [Install Nubols](installation.md#install-in-the-terminal) has the other ways to install, updating and uninstalling.
 
 ## Your first task
 
