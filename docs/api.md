@@ -22,7 +22,7 @@ export NUBOLS_HTTP_TOKEN="$(cat ~/.nubols/http-token)"
 ## Phones
 
 Only the shared local runtime (the desktop app's and terminal's) has these routes. See
-[Your phone](connections.md#your-phone).
+[Use Nubols from your phone](phone.md).
 
 | Route | Purpose |
 | --- | --- |
