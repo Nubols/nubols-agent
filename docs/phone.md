@@ -30,7 +30,7 @@ The sidebar's pages work the same way when you have two or more machines:
 |---|---|
 | **Agents**, **Capabilities** | One machine's, starting with the one in use. Choose another beside the title |
 | **Search** | The sessions of all your machines. Opening one takes you to its machine |
-| **Dashboard → Usage** | The usage of all your machines added up, each one's share, and your plans' limits as an average of the machines that report them |
+| **Dashboard → Usage** | The usage of all your machines added up, and each one's share. **Plans** shows one machine's, chosen beside its title |
 
 **Search** and **Usage** can also show a single machine. They name any machine that is off, as its
 sessions and usage are not included. A computer's agents and capabilities can be read from a remote
