@@ -58,7 +58,10 @@ sessions, or **Settings → Machines → Add machine**, adds the other one.
 **You have the desktop app and want to add Cloud:** log in during the welcome setup, or in
 **Settings → Machines → Nubols Cloud**.
 
-A green dot beside a name means it is online, a red one that it cannot be reached. Your account
+A green dot beside a name means it is online, a grey one that Nubols is still connecting, and a red
+one that it cannot be reached. A computer that is switched off turns red after about 10 seconds.
+
+Your account
 keeps only the computer's name and Tailscale address. Logging in is not enough to connect: you
 accept each device at the computer. Logging out of Nubols Cloud disconnects the computers that came
 from your account; those you scanned stay.
@@ -69,6 +72,9 @@ Open `nubols.com/app` on the phone, with Tailscale on. The computer must be on a
 
 Nubols keeps running in the background after you close the app, for as long as Remote controls is
 on. After the computer restarts, open Nubols once.
+
+The computer's own **Dashboard** is in the sidebar while you use it, with the usage of its sessions.
+A phone limited to chosen sessions cannot see that usage.
 
 ## Choose what a phone can do
 
@@ -82,6 +88,9 @@ Each phone has its own settings in **Settings → Remote controls**:
 
 A phone sees every session by default. Choose **Chosen sessions** to pick them; it then cannot
 start new ones.
+
+On the phone, **Settings → Remote controls** shows only its own access. The other devices are listed
+and changed at the computer, so a lost phone cannot let anyone in.
 
 No phone can read or change providers, keys, settings, connections or other phones, or open a
 terminal.
