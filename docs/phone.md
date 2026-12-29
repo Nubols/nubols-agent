@@ -12,8 +12,8 @@ This needs Nubols Desktop newer than 0.4.0, and Tailscale on both devices.
    and sign in. On Windows, install the Windows version, even though Nubols uses WSL.
 2. **Install Tailscale on the phone**, from its app store. Sign in with the same account and
    turn it on.
-3. **Turn it on in Nubols.** In the desktop app, open **Settings → Phone** and turn on **Use from
-   your phone**. If something is missing, that page says what and links to where you change it.
+3. **Turn it on in Nubols.** In the desktop app, open **Settings → Connections → Phone**
+   and turn on **Use from your phone**. If something is missing, that page says what and links to where you change it.
    The first time, Tailscale asks you to allow HTTPS for your network.
 4. **Connect the phone.** Choose **Show code**, scan it with the phone's camera and open the
    link. The code works once, for five minutes.
@@ -33,7 +33,7 @@ phone** is on. After the computer restarts, open Nubols once.
 
 ## Choose what a phone can do
 
-Each phone has its own settings in **Settings → Phone**:
+Each phone has its own settings in **Settings → Connections → Phone**:
 
 | Access | What it can do |
 | --- | --- |
@@ -49,7 +49,7 @@ terminal.
 
 ## Disconnect a phone
 
-- **One phone:** remove it in **Settings → Phone**, or choose **Disconnect this device** in the
+- **One phone:** remove it in **Settings → Connections → Phone**, or choose **Disconnect this device** in the
   phone's own menu.
 - **All of them:** turn off **Use from your phone**. They connect again when you turn it back on.
 - **Unused phones:** a phone you do not use for 10 days is removed.
