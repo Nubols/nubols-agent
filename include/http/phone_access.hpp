@@ -99,6 +99,7 @@ private:
 
     mutable std::mutex mutex_;
     std::condition_variable wake_;
+    std::string name_; // what the owner calls this computer; empty for its Tailscale name
     std::vector<Phone> phones_;
     std::optional<Request> request_;
     std::string host_;  // "pc.example.ts.net:7443" once published

@@ -97,7 +97,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-phone-") as temp:
 
     # Off: nothing runs, nothing is written, and no origin or pairing is let in.
     frontend, runtime = attach()
-    check(status() == {"on": False, "ready": False, "problem": None, "phones": [], "request": None, "account": False, "host": ""}, "off by default: %r" % status())
+    check(status() == {"on": False, "ready": False, "problem": None, "phones": [], "request": None, "account": False, "host": "", "name": ""}, "off by default: %r" % status())
     check(not saved.exists() and (fake / "calls").read_text() == "", "off touches neither the disk nor Tailscale")
     check(owner("POST", "/phone-access/code")[0] == 409, "no code while off")
     check(ask("POST", "/phone-access/claim", {"code": ""})[0] == 401, "no pairing while off")
@@ -153,6 +153,10 @@ with tempfile.TemporaryDirectory(prefix="nubols-phone-") as temp:
     code = owner("POST", "/phone-access/code")[1]["link"][-32:]
     answer, body, headers = ask("POST", "/phone-access/claim", {"code": code, "name": "José's\n" + "é" * 80}, origin=APP)
     phone = body["token"]
+    # Names: the computer's own, and what the owner calls a phone.
+    check(owner("PUT", "/phone-access", {"name": 5})[0] == 400, "a name is a text")
+    check(owner("PUT", "/phone-access", {"name": "Home\n PC"})[1]["name"] == "Home PC" and json.loads(saved.read_text())["name"] == "Home PC", "the computer has a name")
+    check(owner("PUT", "/phone-access", {"name": "  "})[1]["name"] == "" and owner("PUT", "/phone-access", {"name": "Home PC"})[0] == 200, "and can lose it")
     # It waits for the owner, who sees the same number.
     check(ask("GET", "/chats", token=phone)[0] == 401, "its token is worthless until accepted")
     check(ask("POST", "/phone-access/claim", {"token": phone})[1] == {"accepted": False}, "it is told to wait")
@@ -166,6 +170,10 @@ with tempfile.TemporaryDirectory(prefix="nubols-phone-") as temp:
     check(ask("POST", "/phone-access/claim", {"code": newer})[0] == 403, "a code works once")
     listed = status()["phones"]
     check(len(listed) == 1 and listed[0]["name"].startswith("José's") and len(listed[0]["name"].encode()) <= 61, "it is listed: %r" % listed)
+    check(ask("GET", "/phone-access/self", token=phone)[1]["computer"] == "Home PC", "a phone learns the computer's name")
+    renamed = owner("PUT", "/phone-access/phones/" + listed[0]["id"], {"name": "My iPhone"})[1]["phones"][0]
+    check(renamed["name"] == "My iPhone" and renamed["level"] == listed[0]["level"], "a phone can be renamed: %r" % renamed)
+    check(owner("PUT", "/phone-access/phones/" + listed[0]["id"], {"name": " "})[1]["phones"][0]["name"] == "My iPhone", "but not to nothing")
     check(set(listed[0]) == {"id", "name", "added", "seen", "level", "sessions"}, "the list holds no secret")
     check(listed[0]["level"] == "ask" and listed[0]["sessions"] is None, "every session, asking first, unless told otherwise")
     check(stat.S_IMODE(saved.stat().st_mode) == 0o600 and phone not in saved.read_text(), "only a hash is kept, owner-only")

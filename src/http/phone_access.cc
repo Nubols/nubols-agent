@@ -61,8 +61,8 @@ bool same(const std::string& left, const std::string& right) {
     return difference == 0;
 }
 
-// What a phone calls itself, fit to show in a list.
-std::string clean_name(const std::string& name) {
+// A device's name, fit to show in a list.
+std::string clean_name(const std::string& name, const char* otherwise = "Phone") {
     std::string out;
     for (const char c : name) {
         const auto byte = static_cast<unsigned char>(c);
@@ -72,7 +72,7 @@ std::string clean_name(const std::string& name) {
         if (byte >= 32 && byte != 127)
             out.push_back(c);
     }
-    return out.empty() ? "Phone" : out;
+    return out.find_first_not_of(' ') == std::string::npos ? otherwise : out;
 }
 
 std::string tailscale_program() {
@@ -189,6 +189,7 @@ void PhoneAccess::load() {
             }
     on_ = saved.value("on", false);
     account_ = saved.value("account", false);
+    name_ = clean_name(text(saved, "name"), "");
 }
 
 // With mutex_ held.
@@ -204,7 +205,8 @@ bool PhoneAccess::save() const {
         entry["seen"] = static_cast<long long>(phone.seen);
         phones.push_back(std::move(entry));
     }
-    const std::string bytes = json{{"on", on_.load()}, {"account", account_.load()}, {"phones", phones}}.dump() + "\n";
+    const std::string bytes =
+        json{{"on", on_.load()}, {"account", account_.load()}, {"name", name_}, {"phones", phones}}.dump() + "\n";
     return nebula::platform::atomic_write_file(
         file_.string(),
         [&](const std::function<bool(const char*, std::size_t)>& sink) {
@@ -240,7 +242,7 @@ json PhoneAccess::status() {
         phones.push_back(std::move(entry));
     }
     json out = {{"on", on_.load()},   {"ready", !host_.empty()},    {"problem", problem_}, {"phones", phones},
-                {"request", nullptr}, {"account", account_.load()}, {"host", host_}};
+                {"request", nullptr}, {"account", account_.load()}, {"host", host_},       {"name", name_}};
     if (request_)
         out["request"] = {{"name", request_->phone.name}, {"number", request_->number}};
     return out;
@@ -453,14 +455,20 @@ void PhoneAccess::setup_routes(httplib::Server& server) {
         const auto given = [&](const char* key) {
             return body.is_object() && body.contains(key);
         };
-        if ((!given("on") && !given("account")) || (given("on") && !body["on"].is_boolean()) ||
-            (given("account") && !body["account"].is_boolean()))
-            return reply(res, 400, {{"error", "on and account must be true or false."}});
-        if (given("account")) {
+        if ((!given("on") && !given("account") && !given("name")) || (given("name") && !body["name"].is_string()) ||
+            (given("on") && !body["on"].is_boolean()) || (given("account") && !body["account"].is_boolean()))
+            return reply(res, 400, {{"error", "on and account must be true or false, and name a text."}});
+        if (given("account") || given("name")) {
             std::unique_lock<std::mutex> lock(mutex_);
-            const bool before = account_.exchange(body["account"].get<bool>());
+            const bool before = account_;
+            const std::string named = name_;
+            if (given("account"))
+                account_ = body["account"].get<bool>();
+            if (given("name"))
+                name_ = clean_name(text(body, "name"), "");
             if (!save()) {
                 account_ = before;
+                name_ = named;
                 lock.unlock();
                 return reply(res, 500, {{"error", "Could not save the change."}});
             }
@@ -565,7 +573,7 @@ void PhoneAccess::setup_routes(httplib::Server& server) {
         reply(res, 200, status());
     });
 
-    // {"level": "view"|"ask"|"full", "sessions": null | [names]}
+    // {"level": "view"|"ask"|"full", "sessions": null | [names], "name": text}
     server.Put(R"(/phone-access/phones/([0-9a-f]+))", [this](const httplib::Request& req, httplib::Response& res) {
         const auto body = json::parse(req.body, nullptr, false);
         std::unique_lock<std::mutex> lock(mutex_);
@@ -577,14 +585,17 @@ void PhoneAccess::setup_routes(httplib::Server& server) {
             return reply(res, 404, {{"error", "No such phone."}});
         }
         const PhoneGrant before = found->grant;
+        const std::string named = found->name;
         PhoneGrant after = before;
         if (!read_grant(body, after)) {
             lock.unlock();
             return reply(res, 400, {{"error", "Invalid level or sessions."}});
         }
         found->grant = after;
+        found->name = clean_name(text(body, "name"), named.c_str());
         if (!save()) {
             found->grant = before;
+            found->name = named;
             lock.unlock();
             return reply(res, 500, {{"error", "Could not save the change."}});
         }
@@ -597,7 +608,11 @@ void PhoneAccess::setup_routes(httplib::Server& server) {
         const auto phone = visitor(req);
         if (!phone)
             return reply(res, 404, {{"error", "Not a phone."}});
-        reply(res, 200, {{"level", phone_level_name(phone->grant.level)}, {"every_session", !phone->grant.chats}});
+        std::unique_lock<std::mutex> lock(mutex_);
+        const std::string computer = name_;
+        lock.unlock();
+        reply(res, 200,
+              {{"level", phone_level_name(phone->grant.level)}, {"every_session", !phone->grant.chats}, {"computer", computer}});
     });
     server.Delete("/phone-access/self", [this](const httplib::Request& req, httplib::Response& res) {
         const auto phone = visitor(req);

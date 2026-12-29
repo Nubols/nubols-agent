@@ -36,7 +36,7 @@ With a Nubols Cloud account, your computer can appear beside your Cloud sessions
 4. Accept the device on the computer, in **Phone**, if both screens show the same number.
 
 A green dot beside a name means it is online, a red one that it cannot be reached. Your account
-keeps only the computer's Tailscale address. The chats still go directly between your devices,
+keeps only the computer's name and Tailscale address. The chats still go directly between your devices,
 and signing in to your account is not enough to connect: you accept each device on the computer.
 Logging out of Nubols Cloud disconnects that browser from the computer.
 
@@ -62,6 +62,12 @@ start new ones.
 
 No phone can read or change providers, keys, settings, connections or other phones, or open a
 terminal.
+
+## Name your devices
+
+Name the computer in **Settings → General → Device name**, or in the welcome setup. Your other
+devices show that name; without one they show its Tailscale name. Name each phone in
+**Settings → Connections → Phone**.
 
 ## Disconnect a phone
 
