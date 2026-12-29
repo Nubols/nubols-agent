@@ -4,6 +4,7 @@ approval on the computer for everything an "ask first" phone sets off."""
 import http.client, http.server, json, os, re, subprocess, sys, tempfile, threading, time, urllib.parse
 from pathlib import Path
 from nubols_home import write_config
+from remote_device import Device
 
 binary = str(Path(sys.argv[1]).resolve())
 root = Path(__file__).resolve().parents[1]
@@ -86,9 +87,12 @@ with tempfile.TemporaryDirectory(prefix="nubols-limits-") as temp:
 
     def pair(**grant):
         code = json.loads(owner("POST", "/phone-access/code")[1])["link"].split("/")[-1]
-        made = json.loads(ask("POST", "/phone-access/claim", {"code": code, "name": "Phone"}, headers=VIA)[1])
-        check(owner("POST", "/phone-access/answer", {"accept": True, "number": made["number"], **grant})[0] == 200, "accepting")
-        return made["token"]
+        def post(path, body):
+            status, answer = ask("POST", path, body, headers=VIA)
+            return status, json.loads(answer)
+        made = Device(post, json.loads(owner("GET", "/phone-access")[1])["host"], code=code, name="Phone")
+        check(owner("POST", "/phone-access/answer", {"accept": True, "number": made.number, **grant})[0] == 200, "accepting")
+        return made.session()
 
     def send(who, chat, message, **more):
         """Runs a turn on its own thread: it may wait for an answer."""
@@ -132,7 +136,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-limits-") as temp:
     closed = ("/phone-access", "/connections", "/mcps", "/configuration/documents", "/configuration/entries", "/capabilities/", "/frontend", "/diagnostics",
               "/runtime/attach", "/providers/", "/auth/chatgpt/")
     for method, path in sorted(routes):
-        if path in ("/", "/.*") or path.startswith("/health") or path in ("/phone-access/claim", "/phone-access/self"):
+        if path in ("/", "/.*") or path.startswith("/health") or path in ("/phone-access/claim", "/phone-access/session", "/phone-access/self"):
             continue
         shut = path.startswith(closed) or (method != "GET" and path.startswith(("/providers", "/auth", "/configuration", "/agents", "/usage"))) or \
             "/terminals/" in path or path.endswith(("/shell", "/hooks")) or (method == "POST" and path.endswith("/terminals"))

@@ -282,8 +282,9 @@ void install_http_security(httplib::Server& server, const HttpSecurityConfig& co
         }
         const bool public_health = request.method == "GET" && (request.path == "/" || request.path == "/health" ||
                                                                request.path == "/health/live" || request.path == "/health/ready");
-        // A phone has no token yet: its one-time code is what it shows.
-        const bool pairing = config.phones && config.phones->on() && request.method == "POST" && request.path == "/phone-access/claim";
+        // A phone has no token yet: it shows its one-time code, or signs with its key.
+        const bool pairing = config.phones && config.phones->on() && request.method == "POST" &&
+                             (request.path == "/phone-access/claim" || request.path == "/phone-access/session");
         if (public_health || pairing)
             return httplib::Server::HandlerResponse::Unhandled;
         if (is_owner(request, config)) {

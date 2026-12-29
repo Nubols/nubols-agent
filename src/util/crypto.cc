@@ -8,6 +8,8 @@
 #ifdef NUBOLS_USE_MBEDTLS
 #    include <mbedtls/base64.h>
 #    include <mbedtls/ctr_drbg.h>
+#    include <mbedtls/ecdsa.h>
+#    include <mbedtls/ecp.h>
 #    include <mbedtls/entropy.h>
 #    include <mbedtls/md.h>
 #    include <mbedtls/rsa.h>
@@ -15,6 +17,7 @@
 #else
 #    include <openssl/bn.h>
 #    include <openssl/core_names.h>
+#    include <openssl/ecdsa.h>
 #    include <openssl/evp.h>
 #    include <openssl/param_build.h>
 #    include <openssl/rand.h>
@@ -111,6 +114,29 @@ bool verify_rsa_sha256(const std::vector<unsigned char>& modulus, const std::vec
     return rc == 0;
 }
 
+bool verify_p256_sha256(const std::vector<unsigned char>& key, const std::string& input, const std::vector<unsigned char>& signature) {
+    unsigned char digest[kSha256DigestLength];
+    if (key.size() != 65 || key[0] != 4 || signature.size() != 64 || !sha256(input.data(), input.size(), digest))
+        return false;
+    mbedtls_ecp_group group;
+    mbedtls_ecp_point point;
+    mbedtls_mpi r, s;
+    mbedtls_ecp_group_init(&group);
+    mbedtls_ecp_point_init(&point);
+    mbedtls_mpi_init(&r);
+    mbedtls_mpi_init(&s);
+    const bool valid = mbedtls_ecp_group_load(&group, MBEDTLS_ECP_DP_SECP256R1) == 0 &&
+                       mbedtls_ecp_point_read_binary(&group, &point, key.data(), key.size()) == 0 &&
+                       mbedtls_ecp_check_pubkey(&group, &point) == 0 && mbedtls_mpi_read_binary(&r, signature.data(), 32) == 0 &&
+                       mbedtls_mpi_read_binary(&s, signature.data() + 32, 32) == 0 &&
+                       mbedtls_ecdsa_verify(&group, digest, sizeof(digest), &point, &r, &s) == 0;
+    mbedtls_mpi_free(&s);
+    mbedtls_mpi_free(&r);
+    mbedtls_ecp_point_free(&point);
+    mbedtls_ecp_group_free(&group);
+    return valid;
+}
+
 #else
 
 bool sha256(const void* data, std::size_t size, unsigned char out[kSha256DigestLength]) {
@@ -198,6 +224,42 @@ bool verify_rsa_sha256(const std::vector<unsigned char>& modulus, const std::vec
     return digest && EVP_DigestVerifyInit(digest.get(), nullptr, EVP_sha256(), nullptr, public_key.get()) == 1 &&
            EVP_DigestVerify(digest.get(), signature.data(), signature.size(), reinterpret_cast<const unsigned char*>(input.data()),
                             input.size()) == 1;
+}
+
+bool verify_p256_sha256(const std::vector<unsigned char>& key, const std::string& input, const std::vector<unsigned char>& signature) {
+    if (key.size() != 65 || key[0] != 4 || signature.size() != 64)
+        return false;
+    const std::unique_ptr<OSSL_PARAM_BLD, decltype(&OSSL_PARAM_BLD_free)> builder(OSSL_PARAM_BLD_new(), OSSL_PARAM_BLD_free);
+    if (!builder || OSSL_PARAM_BLD_push_utf8_string(builder.get(), OSSL_PKEY_PARAM_GROUP_NAME, "prime256v1", 0) != 1 ||
+        OSSL_PARAM_BLD_push_octet_string(builder.get(), OSSL_PKEY_PARAM_PUB_KEY, key.data(), key.size()) != 1)
+        return false;
+    const std::unique_ptr<OSSL_PARAM, decltype(&OSSL_PARAM_free)> params(OSSL_PARAM_BLD_to_param(builder.get()), OSSL_PARAM_free);
+    const std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> context(EVP_PKEY_CTX_new_from_name(nullptr, "EC", nullptr),
+                                                                              EVP_PKEY_CTX_free);
+    EVP_PKEY* raw_key = nullptr;
+    // A point that is not on the curve is refused here.
+    if (!params || !context || EVP_PKEY_fromdata_init(context.get()) != 1 ||
+        EVP_PKEY_fromdata(context.get(), &raw_key, EVP_PKEY_PUBLIC_KEY, params.get()) != 1)
+        return false;
+    const std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> public_key(raw_key, EVP_PKEY_free);
+    // OpenSSL reads r and s in DER.
+    const std::unique_ptr<ECDSA_SIG, decltype(&ECDSA_SIG_free)> pair(ECDSA_SIG_new(), ECDSA_SIG_free);
+    BIGNUM* r = BN_bin2bn(signature.data(), 32, nullptr);
+    BIGNUM* s = BN_bin2bn(signature.data() + 32, 32, nullptr);
+    if (!pair || !r || !s || ECDSA_SIG_set0(pair.get(), r, s) != 1) {
+        BN_free(r);
+        BN_free(s);
+        return false;
+    }
+    std::array<unsigned char, 80> der{};
+    unsigned char* end = der.data();
+    const int size = i2d_ECDSA_SIG(pair.get(), nullptr);
+    if (size <= 0 || static_cast<std::size_t>(size) > der.size() || i2d_ECDSA_SIG(pair.get(), &end) != size)
+        return false;
+    const std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> digest(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    return digest && EVP_DigestVerifyInit(digest.get(), nullptr, EVP_sha256(), nullptr, public_key.get()) == 1 &&
+           EVP_DigestVerify(digest.get(), der.data(), static_cast<std::size_t>(size),
+                            reinterpret_cast<const unsigned char*>(input.data()), input.size()) == 1;
 }
 
 #endif

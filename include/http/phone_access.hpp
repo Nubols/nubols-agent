@@ -22,9 +22,10 @@ using json = nebula::Json;
 // network. Tailscale Serve forwards a private HTTPS address to the runtime's
 // loopback port, so the runtime itself never listens beyond this computer.
 //
-// Each phone gets its own token, once, in exchange for a short-lived code the
-// owner shows as a QR code, and it works only after the owner accepts the phone
-// here. Only the token's hash is kept. What a phone may do is in phone_rules. A
+// Each phone makes its own key, which its browser never lets out, and hands in
+// the public half with a short-lived code the owner shows as a QR code. It works
+// only after the owner accepts the phone here: signing a number used once gets
+// it a token that lasts minutes, kept in memory only. What a phone may do is in phone_rules. A
 // phone unused for ten days is removed. While it is off there is no thread, no
 // program runs and no phone token is accepted.
 class PhoneAccess {
@@ -44,8 +45,7 @@ public:
     bool on() const {
         return on_.load();
     }
-    // The page the phone app runs from, while this is on. Also Nubols Cloud's
-    // own, while the owner shows this computer in their account.
+    // The page other devices use, while this is on.
     bool origin_allowed(const std::string& origin) const;
     struct Visitor {
         std::string id;
@@ -62,7 +62,7 @@ private:
     struct Phone {
         std::string id;
         std::string name;
-        std::string hash;
+        std::string key; // public, base64
         std::time_t added = 0;
         std::time_t seen = 0;
         PhoneGrant grant;
@@ -72,6 +72,19 @@ private:
     struct Request {
         Phone phone;
         std::string number; // shown on both screens
+        std::chrono::steady_clock::time_point ends;
+    };
+
+    // A question a phone answers with its key.
+    struct Nonce {
+        std::string id;
+        std::string value;
+        std::chrono::steady_clock::time_point ends;
+    };
+    // A token a phone uses for now.
+    struct Session {
+        std::string id;
+        std::string hash;
         std::chrono::steady_clock::time_point ends;
     };
 
@@ -102,6 +115,8 @@ private:
     std::string name_; // what the owner calls this computer; empty for its Tailscale name
     std::vector<Phone> phones_;
     std::optional<Request> request_;
+    std::vector<Nonce> nonces_;
+    std::vector<Session> sessions_;
     std::string host_;  // "pc.example.ts.net:7443" once published
     std::string owner_; // the Tailscale account of this computer
     bool served_ = false;

@@ -25,18 +25,25 @@ constexpr std::size_t kMaxPhones = 20;
 constexpr std::time_t kUnusedLasts = 10 * 24 * 3600;
 constexpr std::size_t kMaxChosen = 1000;
 
+constexpr auto kNonceLasts = 1min;
+constexpr auto kSessionLasts = 15min;
+constexpr std::size_t kMaxNonces = 64;
+constexpr std::size_t kMaxSessions = 8; // of one device: its open tabs
+
+// The page other devices use. Another one is for development.
 std::string app_origin() {
-    // For development and self-hosted copies of the phone app.
-    const char* other = std::getenv("NUBOLS_PHONE_APP");
-    return other && *other ? other : "https://my.nubols.com";
+    const char* other = std::getenv("NUBOLS_CLOUD_URL");
+    return other && *other ? other : "https://nubols.com";
 }
 
-// Where the owner's Cloud account is open in a browser.
-bool cloud_origin(const std::string& origin) {
-    const char* other = std::getenv("NUBOLS_CLOUD_URL");
-    if (other && *other)
-        return origin == other;
-    return origin == "https://nubols.com" || origin == "https://app.nubols.com";
+std::vector<unsigned char> decoded(const std::string& base64) {
+    const auto bytes = nebula::util::base64_decode_bytes(base64.data(), base64.size());
+    return bytes ? std::vector<unsigned char>(bytes->begin(), bytes->end()) : std::vector<unsigned char>();
+}
+
+bool is_key(const std::string& base64) {
+    const auto bytes = base64.size() == 88 ? decoded(base64) : std::vector<unsigned char>();
+    return bytes.size() == 65 && bytes[0] == 4;
 }
 
 std::string hash_of(const std::string& token) {
@@ -174,10 +181,10 @@ void PhoneAccess::load() {
         return;
     if (saved.contains("phones") && saved["phones"].is_array())
         for (const auto& entry : saved["phones"])
-            if (!text(entry, "id").empty() && text(entry, "hash").size() == 64) {
+            if (!text(entry, "id").empty() && is_key(text(entry, "key"))) {
                 Phone phone{text(entry, "id"),
                             text(entry, "name"),
-                            text(entry, "hash"),
+                            text(entry, "key"),
                             static_cast<std::time_t>(entry.value("added", 0LL)),
                             static_cast<std::time_t>(entry.value("seen", 0LL)),
                             {},
@@ -199,7 +206,7 @@ bool PhoneAccess::save() const {
         json entry = grant_json(phone.grant);
         entry["id"] = phone.id;
         entry["name"] = phone.name;
-        entry["hash"] = phone.hash;
+        entry["key"] = phone.key;
         entry["login"] = phone.login;
         entry["added"] = static_cast<long long>(phone.added);
         entry["seen"] = static_cast<long long>(phone.seen);
@@ -348,6 +355,8 @@ void PhoneAccess::withdraw() {
         std::lock_guard<std::mutex> lock(mutex_);
         code_.clear();
         request_.reset();
+        nonces_.clear();
+        sessions_.clear();
         problem_ = nullptr;
         host_.clear();
         if (!std::exchange(served_, false))
@@ -397,12 +406,12 @@ void PhoneAccess::stop() {
 }
 
 bool PhoneAccess::origin_allowed(const std::string& origin) const {
-    return on_ && (origin == origin_ || (account_ && cloud_origin(origin)));
+    return on_ && origin == origin_;
 }
 
 // With mutex_ held.
 std::string PhoneAccess::account_refusal(const httplib::Request& request) const {
-    if (!on_ || !account_ || !cloud_origin(request.get_header_value("Origin")))
+    if (!on_ || !account_ || request.get_header_value("Origin") != origin_)
         return "Show a code on your computer to connect this device.";
     // Others may share the network: only the owner's own devices can ask.
     if (owner_.empty() || login_of(request) != owner_)
@@ -422,9 +431,14 @@ std::optional<PhoneAccess::Visitor> PhoneAccess::visitor(const httplib::Request&
     const std::string hash = hash_of(token);
     std::lock_guard<std::mutex> lock(mutex_);
     remove_unused();
+    const auto session = std::find_if(sessions_.begin(), sessions_.end(), [&](const Session& entry) {
+        return same(entry.hash, hash);
+    });
+    if (session == sessions_.end() || std::chrono::steady_clock::now() >= session->ends)
+        return std::nullopt;
     for (auto& phone : phones_) {
-        // A copied token is of no use from another Tailscale account.
-        if (!same(phone.hash, hash) || (!phone.login.empty() && phone.login != login_of(request)))
+        // Of no use from another Tailscale account.
+        if (phone.id != session->id || (!phone.login.empty() && phone.login != login_of(request)))
             continue;
         const auto now = std::time(nullptr);
         const bool stale = now - phone.seen >= 3600;
@@ -492,31 +506,20 @@ void PhoneAccess::setup_routes(httplib::Server& server) {
         // it is new each time: a browser with that address already open, or an
         // old copy of it, would otherwise show that instead of loading the page.
         const auto fresh = std::chrono::system_clock::now().time_since_epoch() / std::chrono::milliseconds(1);
-        const std::string link = origin_ + "/?c=" + std::to_string(fresh) + "#pair=" + host_ + "/" + code;
+        const std::string link = origin_ + "/app?c=" + std::to_string(fresh) + "#pair=" + host_ + "/" + code;
         lock.unlock();
         reply(res, 200, {{"link", link}, {"seconds", std::chrono::duration_cast<std::chrono::seconds>(kCodeLasts).count()}});
     });
 
-    // The only route that takes no token (see install_http_security). The code
-    // gets a phone its token and a number; asking again with that token says
-    // whether the owner accepted it.
+    // A device asks to be let in, with its public key: by the code, or without
+    // one from the owner's account. This route and the next take no token (see
+    // install_http_security).
     server.Post("/phone-access/claim", [this](const httplib::Request& req, httplib::Response& res) {
         const auto body = json::parse(req.body, nullptr, false);
-        if (const std::string asked = hash_of(text(body, "token")); !text(body, "token").empty()) {
-            std::unique_lock<std::mutex> lock(mutex_);
-            remove_unused();
-            const bool waiting = request_ && same(request_->phone.hash, asked);
-            const bool accepted = std::any_of(phones_.begin(), phones_.end(), [&](const Phone& phone) {
-                return same(phone.hash, asked);
-            });
-            lock.unlock();
-            if (!waiting && !accepted)
-                return reply(res, 403, {{"error", "Your computer did not accept this device."}});
-            return reply(res, 200, {{"accepted", accepted}});
-        }
-        const std::string token = random_http_token();
+        const std::string key = text(body, "key");
+        if (!is_key(key))
+            return reply(res, 400, {{"error", "This page is out of date. Reload it."}});
         const std::string id = random_http_token().substr(0, 12);
-        const std::string hash = hash_of(token);
         const std::string number = random_number();
         std::unique_lock<std::mutex> lock(mutex_);
         remove_unused();
@@ -529,19 +532,79 @@ void PhoneAccess::setup_routes(httplib::Server& server) {
             lock.unlock();
             return reply(res, 403, {{"error", "This code was used or has expired. Show a new one on your computer."}});
         }
-        if (phones_.size() >= kMaxPhones || token.empty() || id.empty() || hash.empty() || number.empty()) {
+        if (phones_.size() >= kMaxPhones || id.empty() || number.empty()) {
             lock.unlock();
-            return reply(res, 409, {{"error", "Remove a phone on your computer first."}});
+            return reply(res, 409, {{"error", "Remove a device on your computer first."}});
         }
         if (!by_account)
             code_.clear();
         const auto now = std::time(nullptr);
-        request_ = Request{{id, clean_name(text(body, "name")), hash, now, now, {}, login_of(req)},
+        request_ = Request{{id, clean_name(text(body, "name")), key, now, now, {}, login_of(req)},
                            number,
                            std::chrono::steady_clock::now() + kCodeLasts};
         lock.unlock();
         nebula::debug::write("phone.asked", {{"phone", id}});
-        reply(res, 200, {{"token", token}, {"number", number}});
+        reply(res, 200, {{"id", id}, {"number", number}});
+    });
+
+    // {"id"} says whether the owner accepted the device, with a number used once.
+    // {"id", "nonce", "signature"} proves it holds its key, for a token that
+    // lasts minutes: the browser never lets the key itself out.
+    server.Post("/phone-access/session", [this](const httplib::Request& req, httplib::Response& res) {
+        const auto body = json::parse(req.body, nullptr, false);
+        const std::string id = text(body, "id");
+        const std::string nonce = text(body, "nonce");
+        const std::string fresh = random_http_token();
+        const auto now = std::chrono::steady_clock::now();
+        std::unique_lock<std::mutex> lock(mutex_);
+        remove_unused();
+        const auto phone = std::find_if(phones_.begin(), phones_.end(), [&](const Phone& entry) {
+            return entry.id == id && (entry.login.empty() || entry.login == login_of(req));
+        });
+        if (phone == phones_.end()) {
+            const bool waiting = request_ && request_->phone.id == id;
+            lock.unlock();
+            return waiting ? reply(res, 200, {{"accepted", false}})
+                           : reply(res, 403, {{"error", "Your computer does not accept this device."}});
+        }
+        nonces_.erase(std::remove_if(nonces_.begin(), nonces_.end(),
+                                     [&](const Nonce& entry) {
+                                         return now >= entry.ends;
+                                     }),
+                      nonces_.end());
+        if (nonce.empty()) {
+            if (nonces_.size() >= kMaxNonces)
+                nonces_.erase(nonces_.begin());
+            nonces_.push_back({id, fresh, now + kNonceLasts});
+            lock.unlock();
+            return reply(res, 200, {{"accepted", true}, {"nonce", fresh}});
+        }
+        const auto asked = std::find_if(nonces_.begin(), nonces_.end(), [&](const Nonce& entry) {
+            return entry.id == id && same(entry.value, nonce);
+        });
+        // The address is part of it: another computer cannot pass the question on.
+        const std::string signed_text = "nubols remote access\n" + host_ + "\n" + nonce;
+        const bool known = asked != nonces_.end();
+        if (known)
+            nonces_.erase(asked);
+        if (!known || fresh.empty() ||
+            !nebula::util::verify_p256_sha256(decoded(phone->key), signed_text, decoded(text(body, "signature")))) {
+            lock.unlock();
+            return reply(res, 401, {{"error", "Could not confirm this device. Try again."}});
+        }
+        sessions_.erase(std::remove_if(sessions_.begin(), sessions_.end(),
+                                       [&](const Session& entry) {
+                                           return now >= entry.ends;
+                                       }),
+                        sessions_.end());
+        const auto of_device = [&](const Session& entry) {
+            return entry.id == id;
+        };
+        if (static_cast<std::size_t>(std::count_if(sessions_.begin(), sessions_.end(), of_device)) >= kMaxSessions)
+            sessions_.erase(std::find_if(sessions_.begin(), sessions_.end(), of_device));
+        sessions_.push_back({id, hash_of(fresh), now + kSessionLasts});
+        lock.unlock();
+        reply(res, 200, {{"token", fresh}, {"seconds", std::chrono::duration_cast<std::chrono::seconds>(kSessionLasts).count()}});
     });
 
     // The owner's answer to the phone that is waiting.
