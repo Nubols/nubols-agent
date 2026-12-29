@@ -85,23 +85,26 @@ void test_chatgpt_id_token() {
 
 int main() {
     test_chatgpt_id_token();
-    const json catalog = {{"models", json::array({{{"slug", "gpt-visible"},
-                                                   {"display_name", "GPT Visible"},
-                                                   {"description", "Visible model"},
-                                                   {"visibility", "list"},
-                                                   {"context_window", 128000}},
-                                                  {{"slug", "gpt-hidden"}, {"display_name", "GPT Hidden"}, {"visibility", "hide"}},
-                                                  {{"slug", "gpt-object-fields"},
-                                                   {"visibility", "list"},
-                                                   {"display_name", json::object()},
-                                                   {"description", json::object()}}})}};
+    const json catalog = {
+        {"models", json::array({{{"slug", "gpt-visible"},
+                                 {"display_name", "GPT Visible"},
+                                 {"description", "Visible model"},
+                                 {"visibility", "list"},
+                                 {"context_window", 128000}},
+                                {{"slug", "gpt-6.3-astra"}, {"display_name", "GPT-6.3-Astra"}, {"visibility", "list"}},
+                                {{"slug", "gpt-hidden"}, {"display_name", "GPT Hidden"}, {"visibility", "hide"}},
+                                {{"slug", "gpt-object-fields"},
+                                 {"visibility", "list"},
+                                 {"display_name", json::object()},
+                                 {"description", json::object()}}})}};
 
     const auto models = chatgpt_parse_models(catalog);
     require(model_context_window("openai-chatgpt", "gpt-visible") == 128000, "provider context window is retained");
-    require(models.size() == 2, "hidden models are excluded from the picker");
+    require(models.size() == 3, "hidden models are excluded from the picker");
     require(models[0].slug == "gpt-visible" && models[0].display_name == "GPT Visible" && models[0].description == "Visible model",
             "ChatGPT model fields are preserved");
-    require(models[1].slug == "gpt-object-fields" && models[1].display_name.empty() && models[1].description.empty(),
+    require(models[1].display_name == "GPT-6.3 Astra", "model names are written as OpenAI does");
+    require(models[2].slug == "gpt-object-fields" && models[2].display_name.empty() && models[2].description.empty(),
             "non-string display details are ignored");
     require(chatgpt_parse_models(json{{"models", json::object()}}).empty(), "unexpected catalog shapes return an empty list");
 

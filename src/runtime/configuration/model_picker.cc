@@ -121,8 +121,10 @@ json model_choices(const std::string& chat) {
     };
     if (!current.empty()) {
         const auto model = std::find_if(models.begin(), models.end(), is_default_model);
-        append(model != models.end() && !model->display_name.empty() ? model->display_name : current, provider,
-               config.value("url", ""), current, true, model != models.end() ? model->reasoning_efforts : std::vector<std::string>{});
+        // One whose provider is not connected keeps the name it was listed with.
+        auto name = model != models.end() ? model->display_name : remembered_model_name(current);
+        append(name.empty() ? current : name, provider, config.value("url", ""), current, true,
+               model != models.end() ? model->reasoning_efforts : std::vector<std::string>{});
     }
     for (const auto& model : models)
         if (!is_default_model(model))

@@ -28,7 +28,7 @@ std::string capitalized(std::string text) {
 }
 
 // The model as /models names it; for one it has not listed yet, its id with
-// each part capitalized ("gpt-6-luna" -> "GPT-6-Luna").
+// each part capitalized ("gpt-6-luna" -> "GPT-6 Luna").
 std::string model_title(const std::string& model) {
     if (auto name = remembered_model_name(model); !name.empty())
         return name;
@@ -53,7 +53,7 @@ std::string model_title(const std::string& model) {
         }
     }
     flush();
-    return out;
+    return clean_model_name(out);
 }
 
 // A provider is set up the way the runtime API counts it, without network

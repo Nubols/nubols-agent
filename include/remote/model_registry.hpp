@@ -46,6 +46,10 @@ void remember_context_window(const std::string& provider, const std::string& mod
 void remember_model_names(const std::vector<std::pair<std::string, std::string>>& slug_and_name);
 std::string remembered_model_name(const std::string& model);
 
+// OpenAI's model list says GPT-6.3-Astra where OpenAI writes GPT-6.3 Astra.
+// Other names are returned as they are.
+std::string clean_model_name(std::string name);
+
 // "bundled 2026-11-27" or "downloaded 2026-11-28": where catalog limits come from.
 std::string model_registry_source();
 

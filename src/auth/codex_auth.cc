@@ -2,6 +2,7 @@
 #include "platform/loopback_port.hpp"
 #include "platform/tls.hpp"
 #include "remote/model_catalog.hpp"
+#include "remote/model_registry.hpp"
 #include "runtime/configuration/credential_store.hpp"
 #include "runtime/usage/plan_limits.hpp"
 #include "session/session.hpp"
@@ -692,7 +693,7 @@ std::vector<CodexModelInfo> chatgpt_parse_models(const json& doc) {
         auto slug = string_field(item, "slug");
         if (slug.empty())
             continue;
-        auto name = string_field(item, "display_name");
+        auto name = clean_model_name(string_field(item, "display_name"));
         if (item.contains("context_window") && item["context_window"].is_number_integer())
             record_model_context_window("openai-chatgpt", slug, item["context_window"].get<int>());
         models.push_back({std::move(slug), std::move(name), string_field(item, "description")});
