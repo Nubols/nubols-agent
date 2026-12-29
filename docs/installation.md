@@ -1,8 +1,26 @@
 # Install Nubols
 
-Nubols is one program, `nubols`, that you run in a terminal inside a project. This page installs it, checks it and keeps it up to date. To use Nubols in a window instead, see [Nubols Desktop](https://nubols.com/docs/desktop).
+You can use Nubols in two ways: as an app in its own window, or as one program, `nubols`, that you run in a terminal inside a project. They work separately, so install either or both.
 
-## Choose your system
+## Install the app
+
+Nubols Desktop has everything it needs inside; you do not need the terminal program first.
+
+| System | Download |
+| --- | --- |
+| Windows 10 and 11 (x64) | [Installer](https://nubols.com/download/desktop/windows) |
+| Linux x86_64 | [AppImage](https://nubols.com/download/desktop/linux), which updates itself, or [.deb](https://nubols.com/download/desktop/linux-deb) for Ubuntu and Debian |
+| macOS | New and not yet release-tested; see [Nubols Desktop](https://nubols.com/docs/desktop) |
+
+1. Download the file for your system and open it. An AppImage must be allowed to run first: `chmod +x` the file. Install the `.deb` with `sudo apt install ./` followed by its file name.
+2. Open Nubols. On Windows it sets up its own Linux environment the first time, which takes about a minute.
+3. Follow the welcome setup to connect a model.
+
+[Nubols Desktop](https://nubols.com/docs/desktop) explains the first launch, updates and requirements. To use it from your phone, see [Remote controls](phone.md).
+
+The rest of this page is about the terminal program.
+
+## Install in the terminal
 
 | System | How to install | Status |
 | --- | --- | --- |
