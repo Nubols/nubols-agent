@@ -36,8 +36,9 @@ The sidebar's pages work the same way when you have two or more machines:
 sessions and usage are not included. A remote control can read a computer's agents and capabilities, and
 change them when it has full access or the terminal.
 
-On a phone, swipe right anywhere to open the sidebar and left to close it. The pages, search and a new
-session are at its bottom; **More** has the settings and **Add machine**.
+On a phone, swipe right anywhere to open the sidebar and left to close it. The pages, settings, search
+and a new session are at its bottom; **More** has **Add machine**. In a session, swipe left to open the
+terminal, files and review, and right to close them.
 
 One device can be both. Your computer is a machine your phone controls, and its desktop app is a
 remote control of Nubols Cloud.
