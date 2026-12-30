@@ -38,7 +38,8 @@ change them when it has full access or the terminal.
 
 On a phone, swipe right anywhere to open the sidebar and left to close it. The pages, settings, search
 and a new session are at its bottom; **More** has **Add machine**. In a session, swipe left to open the
-terminal, files and review, and right to close them.
+terminal, files and review, and right to close them. Settings opens over the page: swipe right to go
+back to its list, and pull its title down to close it.
 
 One device can be both. Your computer is a machine your phone controls, and its desktop app is a
 remote control of Nubols Cloud.
