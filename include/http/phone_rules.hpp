@@ -26,6 +26,11 @@ struct PhoneGrant {
     bool terminal = false;
 
     bool may_see(const std::string& chat) const;
+    // Runs anything on the computer, so it could edit its settings' files
+    // anyway: it changes agents, capabilities, providers and defaults.
+    bool may_configure() const {
+        return terminal || level == PhoneLevel::Full;
+    }
 };
 
 // The session a path is about, or "".

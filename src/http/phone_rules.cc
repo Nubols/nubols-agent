@@ -10,6 +10,8 @@ using json = nebula::Json;
 
 constexpr const char* kOnComputer = "Only on the computer itself.";
 constexpr const char* kLevel = "This device may not do that. Change it on your computer, in Settings, Remote controls.";
+constexpr const char* kSettings =
+    "This device may not change settings. Give it full access on your computer, in Settings, Remote controls.";
 constexpr const char* kTerminal = "This device may not use the terminal. Allow it on your computer, in Settings, Remote controls.";
 constexpr const char* kHidden = "This phone cannot see that session.";
 
@@ -76,6 +78,16 @@ bool PhoneGrant::may_see(const std::string& chat) const {
     return !chats || std::find(chats->begin(), chats->end(), chat) != chats->end();
 }
 
+// Agents, capabilities, providers and defaults. Not who may control the
+// computer: that stays on it, so a lost phone lets nobody else in.
+static bool phone_path_configures(const std::string& method, const std::string& path) {
+    static const std::regex changes("/agents/[^/]+|/capabilities/[a-z]+/[^/]+|/configuration/(defaults|documents/[a-z]+/[^/]+)|"
+                                    "/mcps(/[^/]+/auth|/auth/callback)?|/providers(/[a-z0-9-]+)?|/auth/[a-z]+|/auth/chatgpt/[^/]+(/callback)?",
+                                    std::regex::optimize);
+    static const std::regex reads("/configuration/(documents|entries)/[a-z]+/[^/]+|/mcps|/auth/chatgpt/[^/]+", std::regex::optimize);
+    return std::regex_match(path, method == "GET" ? reads : changes);
+}
+
 std::string phone_path_chat(const std::string& path) {
     static const std::string prefix = "/chat/";
     if (path.rfind(prefix, 0) != 0)
@@ -100,6 +112,8 @@ std::string phone_refusal(const PhoneGrant& grant, const std::string& method, co
     // The empty session its shells live in.
     if (grant.terminal && method == "POST" && path == "/chats/transient")
         return "";
+    if (phone_path_configures(method, path))
+        return grant.may_configure() ? "" : kSettings;
     const auto rule = std::find_if(rules().begin(), rules().end(), [&](const Rule& candidate) {
         return method == candidate.method && std::regex_match(path, candidate.path);
     });

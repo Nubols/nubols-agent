@@ -36,7 +36,7 @@ Only the shared local runtime (the desktop app's and terminal's) has these route
 | `DELETE /phone-access/phones/:id` | Removes a phone and ends its open streams |
 
 With a phone's token, `GET /phone-access/self` returns its `level`, the `computer`'s name, `icon` and `color`, whether it sees
-`every_session` and may use the `terminal`, and `DELETE /phone-access/self` removes it. Beyond that a phone only gets the
+`every_session`, may use the `terminal` and may change `settings`, and `DELETE /phone-access/self` removes it. Beyond that a phone only gets the
 routes listed in `src/http/phone_rules.cc`: a new route is closed to phones until it is added
 there. A phone's token works only while phone access is on and from the Tailscale account that
 connected it. The runtime's own token is refused through Tailscale.

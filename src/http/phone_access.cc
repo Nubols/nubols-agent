@@ -708,6 +708,7 @@ void PhoneAccess::setup_routes(httplib::Server& server) {
               {{"level", phone_level_name(phone->grant.level)},
                {"every_session", !phone->grant.chats},
                {"terminal", phone->grant.terminal},
+               {"settings", phone->grant.may_configure()},
                {"computer", computer},
                {"icon", icon},
                {"color", color}});

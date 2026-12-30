@@ -33,8 +33,11 @@ The sidebar's pages work the same way when you have two or more machines:
 | **Dashboard → Usage** | The usage of all your machines added up, and each one's share. **Plans** shows one machine's, chosen beside its title |
 
 **Search** and **Usage** can also show a single machine. They name any machine that is off, as its
-sessions and usage are not included. A computer's agents and capabilities can be read from a remote
-control, and changed on the computer itself.
+sessions and usage are not included. A remote control can read a computer's agents and capabilities, and
+change them when it has full access or the terminal.
+
+On a phone, swipe right anywhere to open the sidebar and left to close it. The pages, search and a new
+session are at its bottom; **More** has the settings and **Add machine**.
 
 One device can be both. Your computer is a machine your phone controls, and its desktop app is a
 remote control of Nubols Cloud.
@@ -105,13 +108,13 @@ Each phone has its own settings in **Settings → Remote controls**:
 | --- | --- |
 | View only | Reads sessions |
 | Ask first (default) | Also sends messages. Commands, file changes, and reads outside the project or of hidden files wait for your approval on the computer, whatever the agent or session allows |
-| Full access | Also approves, and runs anything as you do at the computer. Only for a phone you keep locked |
+| Full access | Also approves, runs anything, and changes agents, capabilities, providers and settings, as you do at the computer. Only for a phone you keep locked |
 
 A phone sees every session by default. Choose **Chosen sessions** to pick them; it then cannot
 start new ones.
 
 **Terminal** is off by default. Set it to **Allowed** to open a terminal on the computer from that
-phone, in the panel on the right of a session. Nothing asks first there, and its access and chosen
+phone, in the panel on the right of a session, and to change its settings. Nothing asks first there, and its access and chosen
 sessions do not limit it. A shell ends when the phone closes the page or loses the connection, and
 when you turn this off; a program it left running in the background may go on.
 
@@ -122,7 +125,8 @@ keep locked.
 On the phone, **Settings → Remote controls** shows only its own access to that computer. The other devices are listed
 and changed at the computer, so a lost phone cannot let anyone in.
 
-No phone can read or change providers, keys, settings, connections or other phones in the app. One
+Only a phone with full access or the terminal can change providers, keys and settings. No phone can change
+connections or other phones in the app. One
 that can run any command could reach them that way.
 
 ## Name your machines

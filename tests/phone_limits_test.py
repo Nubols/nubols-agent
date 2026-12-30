@@ -83,7 +83,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-limits-") as temp:
         return ask(method, path, body)
 
     def on_phone(token):
-        return lambda method, path, body=None, **more: ask(method, path, body, token, VIA, **more)
+        return lambda method, path, body=None, headers=None, **more: ask(method, path, body, token, {**VIA, **(headers or {})}, **more)
 
     def pair(**grant):
         code = json.loads(owner("POST", "/phone-access/code")[1])["link"].split("/")[-1]
@@ -133,12 +133,17 @@ with tempfile.TemporaryDirectory(prefix="nubols-limits-") as temp:
             sample = re.sub(r"\(\[\^/\]\+\)|\(\[[^\]]*\]\+\)", "zz", pattern or plain)
             routes.add((method.upper(), re.sub(r"\((\w+)\|[^)]*\)", r"\1", sample)))
     check(len(routes) > 120, "the routes are found: %d" % len(routes))
-    closed = ("/phone-access", "/connections", "/mcps", "/configuration/documents", "/configuration/entries", "/capabilities/", "/frontend", "/diagnostics",
-              "/runtime/attach", "/providers/", "/auth/chatgpt/")
+    closed = ("/phone-access", "/connections", "/frontend", "/diagnostics", "/runtime/attach")
+    settings = ("/mcps", "/configuration/documents", "/configuration/entries", "/capabilities/", "/providers/", "/auth/chatgpt/")
     for method, path in sorted(routes):
         if path in ("/", "/.*") or path.startswith("/health") or path in ("/phone-access/claim", "/phone-access/session", "/phone-access/self"):
             continue
-        shut = path.startswith(closed) or (method != "GET" and path.startswith(("/providers", "/auth", "/configuration", "/agents", "/usage"))) or \
+        # Settings: only for a phone that runs anything on the computer already.
+        if path.startswith(settings) or (method != "GET" and path.startswith(("/providers", "/auth", "/configuration", "/agents"))):
+            for level in ("view", "ask"):
+                check(phones[level](method, path, {}, timeout=5)[0] == 403, "%s may not %s %s" % (level, method, path))
+            continue
+        shut = path.startswith(closed) or (method != "GET" and path.startswith("/usage")) or \
             "/terminals/" in path or path.endswith(("/shell", "/hooks")) or (method == "POST" and path.endswith("/terminals"))
         if shut:
             for level, phone in phones.items():
@@ -150,6 +155,26 @@ with tempfile.TemporaryDirectory(prefix="nubols-limits-") as temp:
     for path in ("/configuration/defaults", "/capabilities", "/providers", "/agents", "/commands", "/auth/openrouter", "/chat/work/session", "/runtime/capabilities"):
         answer = phones["full"]("GET", path)
         check(answer[0] == 200 and SECRET not in answer[1], "%s shows no key: %d" % (path, answer[0]))
+
+    # Full access, or the terminal, changes settings; who controls the computer stays on it.
+    configures = {"full": phones["full"], "terminal": on_phone(pair(level="ask", terminal=True))}
+    for name, phone in configures.items():
+        check(json.loads(phone("GET", "/phone-access/self")[1])["settings"] is True, name + " is told that it may")
+        document = json.loads(phone("GET", "/configuration/documents/agents/made-by-" + name)[1])
+        made = phone("PUT", "/configuration/documents/agents/made-by-" + name,
+                     {"content": "---\ndescription: From a phone\n---\nHi.\n", "expected_revision": document["revision"]})
+        check(made[0] == 200 and "From a phone" in owner("GET", "/agents")[1], "%s makes an agent: %r" % (name, made))
+        changed = phone("PATCH", "/configuration/defaults", {"reasoning_effort": "low"})
+        check(changed[0] == 200, "%s changes a default: %r" % (name, changed))
+        check(phone("GET", "/configuration/entries/mcps/planted")[0] == 200, name + " opens an MCP server")
+        revision = json.loads(phone("GET", "/configuration/documents/agents/made-by-" + name)[1])["revision"]
+        gone = phone("DELETE", "/capabilities/agents/made-by-" + name, headers={"If-Match": revision})
+        check(gone[0] == 200, "%s deletes it: %r" % (name, gone))
+        check(phone("POST", "/phone-access/code")[0] == 403 and phone("PUT", "/phone-access", {"on": False})[0] == 403, name + " lets nobody in")
+    check(configures["terminal"]("DELETE", "/phone-access/self")[0] == 200, "the extra phone leaves")
+    check(json.loads(phones["ask"]("GET", "/phone-access/self")[1])["settings"] is False, "ask first may not")
+    refused = phones["ask"]("PATCH", "/configuration/defaults", {"reasoning_effort": "low"})
+    check(refused[0] == 403 and "full access" in refused[1], "and is told how: %r" % (refused,))
 
     # The owner's token is worth nothing over the network, nor a phone's in another account.
     check(ask("GET", "/chats", headers=VIA)[0] == 401, "the owner's token only works on the computer")
