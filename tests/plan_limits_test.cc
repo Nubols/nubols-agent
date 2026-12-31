@@ -86,13 +86,6 @@ int main() {
     assert(codex_plan_windows({{"x-codex-primary-window-minutes", "abc"}, {"x-codex-primary-reset-at", "1"}}, now).empty());
 
     // What each provider answers when asked for its limits.
-    const auto chatgpt = chatgpt_usage_windows(nebula::Json::parse(R"({"plan_type":"plus","rate_limit":{"allowed":true,
-        "primary_window":{"used_percent":37,"limit_window_seconds":18000,"reset_after_seconds":60,"reset_at":2000000000},
-        "secondary_window":{"used_percent":8,"limit_window_seconds":604800,"reset_after_seconds":60,"reset_at":2000000100}},
-        "additional_rate_limits":[{"limit_name":"Spark","metered_feature":"spark","rate_limit":{"primary_window":
-        {"used_percent":5,"limit_window_seconds":18000,"reset_at":2000000200},"secondary_window":null}}]})"));
-    assert(chatgpt.size() == 3 && chatgpt[0].id == "five_hour" && *chatgpt[0].used_percent == 37 && chatgpt[1].id == "seven_day");
-    assert(chatgpt[2].id == "Spark:five_hour" && chatgpt[2].group == "Spark" && chatgpt[2].resets_at == 2000000200);
     const auto go = opencode_usage_windows(nebula::Json::parse(R"({"usage":{"rolling":{"status":"ok","percent":42,
         "resetsAt":"2026-10-24T17:00:00.000Z"},"weekly":{"status":"ok","percent":18,"resetsAt":"2026-10-26T00:00:00Z"},
         "monthly":{"status":"rate-limited","percent":100,"resetsAt":"2028-02-29T00:00:00Z"}}})"));
@@ -106,8 +99,7 @@ int main() {
     assert(agy[1].id == "Gemini Models:five_hour" && *agy[1].used_percent == 0 && agy[1].resets_at == now + 18000);
     for (const char* odd : {"null", "[]", "{}", R"({"usage":[],"rate_limit":3,"command":{"data":{"groups":[1,{"buckets":[2]}]}}})"}) {
         const auto value = nebula::Json::parse(odd);
-        assert(chatgpt_usage_windows(value).empty() && opencode_usage_windows(value).empty() &&
-               antigravity_usage_windows(value, now).empty());
+        assert(opencode_usage_windows(value).empty() && antigravity_usage_windows(value, now).empty());
     }
 
     // Asking runs the CLI once a minute at most and records the answer.
@@ -126,23 +118,18 @@ int main() {
     antigravity_forget_status();
     assert(nebula::runtime::plan_windows("antigravity").size() == 2);
 
-    // The Codex CLI's sign-in is used only for the account Nubols is signed in to.
+    // The Codex CLI's sign-in is its own: ChatGPT is never asked with it.
     const auto codex_home = std::string(root) + "/codex";
     setenv("CODEX_HOME", codex_home.c_str(), 1);
     std::filesystem::create_directories(codex_home);
     std::filesystem::create_directories(std::string(root) + "/.nubols/oauth");
-    const std::string first = "h.eyJlbWFpbCI6ICJGaXJzdEBleGFtcGxlLmNvbSJ9.s",
-                      second = "h.eyJlbWFpbCI6ICJzZWNvbmRAZXhhbXBsZS5jb20ifQ.s";
-    std::ofstream(std::string(root) + "/.nubols/oauth/chatgpt-plan.json") << nebula::Json{{"id_token", first}};
-    assert(!codex_cli_session());
-    const auto sign_in = [&](const std::string& id_token) {
-        std::ofstream(codex_home + "/auth.json")
-            << nebula::Json{{"tokens", {{"id_token", id_token}, {"access_token", "token"}, {"account_id", "account"}}}};
-    };
-    sign_in(second);
-    assert(!codex_cli_session());
-    sign_in(first);
-    assert(codex_cli_session() && codex_cli_session()->access_token == "token" && codex_cli_session()->account_id == "account");
+    const std::string id_token = "h.eyJlbWFpbCI6ICJGaXJzdEBleGFtcGxlLmNvbSJ9.s";
+    std::ofstream(std::string(root) + "/.nubols/oauth/chatgpt-plan.json") << nebula::Json{
+        {"id_token", id_token}, {"scope", "chatgpt.tokens.use.direct"}, {"refresh_token", "own"}, {"client_id", "client"}};
+    std::ofstream(codex_home + "/auth.json") << nebula::Json{
+        {"tokens", {{"id_token", id_token}, {"access_token", "token"}, {"account_id", "account"}}}};
+    assert(chatgpt_has_credentials());
+    assert(plan_limit_providers() == std::vector<std::string>{"antigravity"});
 
     std::filesystem::remove_all(root);
     std::cout << "plan_limits_test: ok\n";

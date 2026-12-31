@@ -1,6 +1,5 @@
 #include "remote/plan_limit_sources.hpp"
 
-#include "auth/codex_auth.hpp"
 #include "auth/opencode_auth.hpp"
 #include "platform/subprocess.hpp"
 #include "platform/tls.hpp"
@@ -71,7 +70,7 @@ size_t append(char* data, size_t size, size_t count, void* output) {
     return size * count;
 }
 
-json get_json(const char* url, const std::string& token, const std::string& extra_header = {}) {
+json get_json(const char* url, const std::string& token) {
     CURL* curl = curl_easy_init();
     if (!curl)
         return nullptr;
@@ -80,8 +79,6 @@ json get_json(const char* url, const std::string& token, const std::string& extr
     curl_slist* headers = curl_slist_append(nullptr, ("Authorization: Bearer " + token).c_str());
     headers = curl_slist_append(headers, "Accept: application/json");
     headers = curl_slist_append(headers, "User-Agent: nubols");
-    if (!extra_header.empty())
-        headers = curl_slist_append(headers, extra_header.c_str());
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, append);
@@ -95,15 +92,6 @@ json get_json(const char* url, const std::string& token, const std::string& extr
     curl_slist_free_all(headers);
     curl_easy_cleanup(curl);
     return result == CURLE_OK && status == 200 ? json::parse(body, nullptr, false) : json();
-}
-
-void refresh_chatgpt() {
-    const auto session = codex_cli_session();
-    if (!session)
-        return;
-    const auto account = session->account_id.empty() ? std::string{} : "ChatGPT-Account-Id: " + session->account_id;
-    nebula::runtime::record_plan_windows(
-        "codex", chatgpt_usage_windows(get_json("https://chatgpt.com/backend-api/wham/usage", session->access_token, account)));
 }
 
 void refresh_opencode() {
@@ -126,8 +114,6 @@ void refresh_antigravity() {
 
 std::vector<std::pair<std::string, std::function<void()>>> connected_sources() {
     std::vector<std::pair<std::string, std::function<void()>>> sources;
-    if (chatgpt_has_credentials() && codex_cli_session())
-        sources.emplace_back("codex", refresh_chatgpt);
     if (opencode_has_credentials())
         sources.emplace_back("opencode-go", refresh_opencode);
     if (!antigravity_executable().empty())
@@ -149,27 +135,6 @@ Refresh& refresh_state() {
 }
 
 } // namespace
-
-std::vector<PlanWindow> chatgpt_usage_windows(const json& response) {
-    std::vector<PlanWindow> windows;
-    const auto add = [&](const json& limit, const std::string& group) {
-        for (const char* key : {"primary_window", "secondary_window"}) {
-            const auto& value = child(limit, key);
-            const auto seconds = number(value, "limit_window_seconds");
-            const auto reset = number(value, "reset_at");
-            if (seconds && *seconds >= 60 && *seconds < 1e9 && reset)
-                windows.push_back(
-                    window(static_cast<int>(*seconds / 60), number(value, "used_percent"), static_cast<long long>(*reset), group));
-        }
-    };
-    add(child(response, "rate_limit"), {});
-    const auto& additional = child(response, "additional_rate_limits");
-    if (additional.is_array())
-        for (const auto& limit : additional)
-            if (const auto name = text(limit, "limit_name"); !name.empty())
-                add(child(limit, "rate_limit"), name);
-    return windows;
-}
 
 std::vector<PlanWindow> opencode_usage_windows(const json& response) {
     std::vector<PlanWindow> windows;

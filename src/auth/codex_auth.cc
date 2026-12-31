@@ -12,12 +12,10 @@
 #include "runtime/execution/background_events.hpp"
 
 #include "util/crypto.hpp"
-#include <fstream>
 #include <memory>
 
 #include <algorithm>
 #include <atomic>
-#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -236,18 +234,6 @@ std::string host_id() {
 json decode_jwt_part(const std::string& part) {
     const auto decoded = base64_url_decode(part);
     return json::parse(decoded.begin(), decoded.end(), nullptr, false);
-}
-
-// The lowercase email an ID token names; empty when it names none.
-std::string token_email(const std::string& token) {
-    const auto start = token.find('.');
-    const auto end = start == std::string::npos ? start : token.find('.', start + 1);
-    if (end == std::string::npos)
-        return {};
-    auto email = string_field(decode_jwt_part(token.substr(start + 1, end - start - 1)), "email");
-    for (char& ch : email)
-        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    return email;
 }
 
 bool verify_rs256(const json& key, const std::string& input, const std::vector<unsigned char>& signature) {
@@ -567,29 +553,6 @@ bool chatgpt_has_credentials() {
         return plan_scope(doc) && !string_field(doc, "refresh_token").empty() && !string_field(doc, "client_id").empty();
     } catch (...) {
         return false;
-    }
-}
-
-std::optional<CodexCliSession> codex_cli_session() {
-    const char* custom = std::getenv("CODEX_HOME");
-    const std::string home = nebula::platform::home_dir();
-    if (!(custom && *custom) && home.empty())
-        return std::nullopt;
-    const auto directory = custom && *custom ? std::filesystem::path(custom) : std::filesystem::path(home) / ".codex";
-    try {
-        std::ifstream file(directory / "auth.json");
-        const auto doc = json::parse(file, nullptr, false);
-        if (!doc.is_object() || !doc.contains("tokens"))
-            return std::nullopt;
-        const auto& tokens = doc["tokens"];
-        CodexCliSession session{string_field(tokens, "access_token"), string_field(tokens, "account_id")};
-        const auto email = token_email(string_field(tokens, "id_token"));
-        const auto own = nebula::runtime::CredentialTransaction(chatgpt_token_path()).read();
-        if (session.access_token.empty() || email.empty() || email != token_email(string_field(own, "id_token")))
-            return std::nullopt;
-        return session;
-    } catch (...) {
-        return std::nullopt;
     }
 }
 
