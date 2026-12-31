@@ -112,6 +112,13 @@ Authenticated feature discovery. Clients should use these flags when a feature
 may differ between runtime versions. A feature set to `false` is explicitly not
 available in the running runtime. `host` says where commands run: `os` is
 `linux`, `macos` or `windows`, and `wsl` names the distribution inside WSL.
+On Windows, `distributions` lists those whose folders sessions can also use, the
+default one first; see [Windows and WSL](windows.md).
+
+A session that runs in one of them has `"wsl":"Ubuntu"` in lists and in its own
+answer, and its folders as Windows names them. Requests that name no session,
+such as `/workspace/files`, `/models`, `/agents` or `/commands`, take
+`?wsl=Ubuntu` to be answered there.
 
 ```json
 {
@@ -298,6 +305,7 @@ data: {"type":"run_status","action":"started","run":{"chat":"main","status":"thi
 data: {"type":"run_status","action":"updated","run":{"chat":"main","status":"needs_input","input_prompt":"Allow tool?"}}
 data: {"type":"run_status","action":"finished","run":{"chat":"main","status":"done"}}
 data: {"type":"chat_title","chat":"main","display_name":"fix-login-flow"}
+data: {"type":"chats_changed"}
 ```
 
 The stream emits heartbeats while idle and can be safely reconnected; each

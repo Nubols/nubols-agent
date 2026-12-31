@@ -1,5 +1,6 @@
 #include "cli/shared_runtime.hpp"
 #include "cli/runtime_host.hpp"
+#include "http/wsl_bridge.hpp"
 #include "platform/fs.hpp"
 #include "platform/process.hpp"
 #include "runtime/paths.hpp"
@@ -139,6 +140,9 @@ SharedRuntimeLease::~SharedRuntimeLease() {
 int attach_local_runtime(const CliOptions& cli) {
     Endpoint endpoint;
     try {
+        std::error_code ec;
+        fs::create_directories(shared_runtime_root(cli), ec);
+        nebula::http::wsl::remember_setup(shared_runtime_root(cli).string());
         endpoint = ensure_shared_runtime(cli);
     } catch (const std::exception& error) {
         std::cout << json{{"api_version", nebula::runtime::kApiVersion}, {"error", error.what()}}.dump() << "\n" << std::flush;

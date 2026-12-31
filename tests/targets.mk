@@ -140,7 +140,7 @@ http_security_test: $(HTTP_SECURITY_TEST_OBJ) $(SHARED_OBJS)
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/http_security_test $^ $(LIBS)
 	./$(OBJ_DIR)/http_security_test
 
-runtime_info_test: $(RUNTIME_INFO_TEST_OBJ) $(OBJ_DIR)/runtime/runtime_info.o $(PLATFORM_OBJS)
+runtime_info_test: $(RUNTIME_INFO_TEST_OBJ) $(SHARED_OBJS)
 	$(CXX) $(CXXFLAGS) -o $(OBJ_DIR)/runtime_info_test $^ $(LIBS)
 	./$(OBJ_DIR)/runtime_info_test
 
@@ -313,6 +313,12 @@ continue_test: nubols
 test: shared_runtime_test
 shared_runtime_test: nubols
 	python3 tests/shared_runtime_test.py ./nubols
+
+.PHONY: wsl_bridge_test
+test: wsl_bridge_test
+wsl_bridge_test: nubols
+	python3 tests/wsl_bridge_test.py ./nubols
+	python3 tests/wsl_phone_test.py ./nubols
 
 .PHONY: phone_access_test
 test: phone_access_test

@@ -14,6 +14,10 @@ const char* os_name() {
     return "macos";
 }
 
+std::vector<std::string> wsl_distributions() {
+    return {};
+}
+
 std::string executable_path() {
     char raw[PATH_MAX];
     uint32_t size = sizeof(raw);

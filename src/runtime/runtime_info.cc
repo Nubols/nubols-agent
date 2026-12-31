@@ -2,6 +2,7 @@
 #include "build_version.hpp"
 #include "platform/fs.hpp"
 #include "platform/process.hpp"
+#include "runtime/paths.hpp"
 #include <filesystem>
 
 #include <atomic>
@@ -37,6 +38,11 @@ static json host_json() {
     json host = {{"os", nebula::platform::os_name()}};
     if (const char* distro = std::getenv("WSL_DISTRO_NAME"); distro && *distro && host["os"] == "linux")
         host["wsl"] = distro;
+    // Folders in these run in them (http/wsl_bridge.hpp).
+    std::error_code ignored;
+    if (std::filesystem::is_regular_file(nebula_root() / "wsl.json", ignored))
+        if (const auto names = nebula::platform::wsl_distributions(); !names.empty())
+            host["distributions"] = names;
     return host;
 }
 
@@ -47,6 +53,7 @@ json capabilities_json() {
                    {"host", host_json()},
                    {"features",
                     {{"agents", true},
+                     {"asks_first_header", true},
                      {"capability_management", true},
                      {"chat_capability_selection", true},
                      {"chat_selection", true},

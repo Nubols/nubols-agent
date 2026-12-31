@@ -1,5 +1,6 @@
 #pragma once
 
+#include "http/admission.hpp"
 #include "httplib.h"
 
 #include <memory>
@@ -40,4 +41,5 @@ void install_http_security(httplib::Server& server, const HttpSecurityConfig& co
 
 // What a phone may send, checked once a request's body is read. The server keeps
 // one handler for that moment: pass this to install_admission.
-httplib::Server::HandlerWithResponse http_message_policy(const HttpSecurityConfig& config);
+httplib::Server::HandlerWithResponse http_message_policy(const HttpSecurityConfig& config,
+                                                         std::shared_ptr<nebula::http::StreamSlots> streams);

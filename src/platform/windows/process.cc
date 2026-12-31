@@ -159,6 +159,33 @@ const char* os_name() {
     return "windows";
 }
 
+std::vector<std::string> wsl_distributions() {
+    // Where wsl.exe keeps them.
+    static constexpr wchar_t kRoot[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Lxss";
+    const auto value = [](const std::wstring& key, const wchar_t* name) {
+        wchar_t text[512];
+        DWORD size = sizeof text;
+        return RegGetValueW(HKEY_CURRENT_USER, key.c_str(), name, RRF_RT_REG_SZ, nullptr, text, &size) == ERROR_SUCCESS
+                   ? std::wstring(text)
+                   : std::wstring();
+    };
+    HKEY root = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRoot, 0, KEY_READ, &root) != ERROR_SUCCESS)
+        return {};
+    const std::wstring first = value(kRoot, L"DefaultDistribution");
+    std::vector<std::string> names;
+    wchar_t id[256];
+    DWORD size = 256;
+    for (DWORD index = 0; RegEnumKeyExW(root, index, id, &size, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS; ++index) {
+        const std::string name = wide_to_utf8(value(std::wstring(kRoot) + L"\\" + id, L"DistributionName"));
+        if (!name.empty())
+            names.insert(id == first ? names.begin() : names.end(), name);
+        size = 256;
+    }
+    RegCloseKey(root);
+    return names;
+}
+
 long long process_id() {
     return static_cast<long long>(GetCurrentProcessId());
 }

@@ -15,6 +15,7 @@
 #include "http/private_listener.hpp"
 #include "http/response.hpp"
 #include "http/security.hpp"
+#include "http/wsl_bridge.hpp"
 #include "platform/fs.hpp"
 #include "platform/loopback_port.hpp"
 #include "platform/process.hpp"
@@ -428,6 +429,7 @@ int run_shared_runtime(const CliOptions& cli) {
                 throw std::runtime_error("Cannot write " + endpoint_file.string());
             nebula::debug::write("runtime.ready", {{"mode", "shared"}, {"port", port}});
             phones->start(port);
+            nebula::http::wsl::start();
             const std::string executable = nebula::platform::executable_path();
             nebula::platform::FileStamp installed;
             nebula::platform::stat_file_stamp(executable, installed);
@@ -438,7 +440,7 @@ int run_shared_runtime(const CliOptions& cli) {
             while (!g_stop) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(200));
                 const auto now = std::chrono::steady_clock::now();
-                if (g_leases.load() > 0 || !RunRegistry::instance().snapshot().empty())
+                if (g_leases.load() > 0 || !RunRegistry::instance().snapshot().empty() || nebula::http::wsl::running())
                     idle_since = now;
                 else if (now - idle_since >= limit) {
                     // A phone may come at any time: stay for it, unless an update waits.
@@ -455,12 +457,14 @@ int run_shared_runtime(const CliOptions& cli) {
             if (published)
                 fs::remove(endpoint_file, ec);
             phones->stop();
+            nebula::http::wsl::stop();
             shutdown_runtime(&server, threads);
             throw;
         }
         // Gone before it stops answering: a frontend then starts a new one.
         fs::remove(endpoint_file, ec);
         phones->stop();
+        nebula::http::wsl::stop();
         shutdown_runtime(&server, threads);
     });
 }

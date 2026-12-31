@@ -1,4 +1,5 @@
 #include "http/security.hpp"
+#include "http/wsl_bridge.hpp"
 
 #include "config/config.hpp"
 #include "config/env.hpp"
@@ -290,8 +291,9 @@ void install_http_security(httplib::Server& server, const HttpSecurityConfig& co
         if (is_owner(request, config)) {
             // The owner is back in this session: it follows its own mode again,
             // unless a phone's message still waits there.
-            if (const auto chat = owner_message_chat(request);
-                config.phones && !chat.empty() && nebula::session::asks_first(chat) && !chat_is_busy(chat))
+            if (const auto chat = owner_message_chat(request); config.phones && !chat.empty() && nebula::session::asks_first(chat) &&
+                                                               !chat_is_busy(chat) &&
+                                                               !request.has_header(nebula::http::wsl::kAsksFirst))
                 nebula::session::set_ask_first(chat, false);
             return httplib::Server::HandlerResponse::Unhandled;
         }
@@ -335,19 +337,30 @@ void install_http_security(httplib::Server& server, const HttpSecurityConfig& co
     });
 }
 
-httplib::Server::HandlerWithResponse http_message_policy(const HttpSecurityConfig& config) {
-    if (!config.phones)
-        return {};
-    return [config](const httplib::Request& request, httplib::Response& response) {
-        if (is_owner(request, config))
-            return httplib::Server::HandlerResponse::Unhandled;
-        const auto phone = config.phones->visitor(request);
+httplib::Server::HandlerWithResponse http_message_policy(const HttpSecurityConfig& config,
+                                                         std::shared_ptr<nebula::http::StreamSlots> streams) {
+    return [config, streams = std::move(streams)](const httplib::Request& request, httplib::Response& response) {
+        const auto pass_on = [&](bool asks_first) {
+            return nebula::http::wsl::pass_on(request, response, asks_first, streams) ? httplib::Server::HandlerResponse::Handled
+                                                                                      : httplib::Server::HandlerResponse::Unhandled;
+        };
+        if (is_owner(request, config)) {
+            // A phone's message, from the runtime on Windows this one works for.
+            if (request.has_header(nebula::http::wsl::kAsksFirst) && nebula::http::phone_path_writes(request.method, request.path))
+                nebula::session::set_ask_first(nebula::http::phone_path_chat(request.path), true);
+            return pass_on(false);
+        }
+        const auto phone = config.phones ? config.phones->visitor(request) : std::nullopt;
         if (!phone)
             return httplib::Server::HandlerResponse::Unhandled; // pairing or a health check
         if (const auto reason = nebula::http::phone_body_refusal(phone->grant, request.method, request.path, request.body);
             !reason.empty())
             return refuse(response, reason);
-        if (phone->grant.level == nebula::http::PhoneLevel::Ask && nebula::http::phone_path_writes(request.method, request.path))
+        const bool asks_first =
+            phone->grant.level == nebula::http::PhoneLevel::Ask && nebula::http::phone_path_writes(request.method, request.path);
+        if (pass_on(asks_first) == httplib::Server::HandlerResponse::Handled)
+            return httplib::Server::HandlerResponse::Handled;
+        if (asks_first)
             nebula::session::set_ask_first(nebula::http::phone_path_chat(request.path), true);
         return httplib::Server::HandlerResponse::Unhandled;
     };

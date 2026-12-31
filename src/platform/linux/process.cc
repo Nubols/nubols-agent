@@ -37,6 +37,10 @@ const char* os_name() {
     return "linux";
 }
 
+std::vector<std::string> wsl_distributions() {
+    return {};
+}
+
 std::string executable_path() {
     char buffer[4096];
     const auto length = readlink("/proc/self/exe", buffer, sizeof(buffer) - 1);

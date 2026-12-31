@@ -16,6 +16,10 @@ namespace nebula::platform {
 // "linux" or "macos".
 const char* os_name();
 
+// The WSL distributions installed on this Windows, the default one first,
+// without starting WSL; none elsewhere.
+std::vector<std::string> wsl_distributions();
+
 // This process's ID.
 long long process_id();
 

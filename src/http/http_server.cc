@@ -12,6 +12,7 @@
 #include "http/route_groups.hpp"
 #include "http/session_json.hpp"
 #include "http/sse_encoder.hpp"
+#include "http/wsl_bridge.hpp"
 #include "remote/added_providers.hpp"
 #include "remote/antigravity_source.hpp"
 #include "remote/claude_cli_source.hpp"
@@ -141,8 +142,9 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     // connection for 5s: several apps switching chats need far more threads
     // than cores, all of them waiting.
     constexpr size_t chat_streams = 80, status_streams = 24, requests = 24;
-    nebula::http::install_admission(svr, 4, chat_streams + status_streams + requests, 256, 32, http_message_policy(security));
     auto stream_slots = std::make_shared<nebula::http::StreamSlots>(chat_streams);
+    nebula::http::install_admission(svr, 4, chat_streams + status_streams + requests, 256, 32,
+                                    http_message_policy(security, stream_slots));
     // Each app's status stream says whether the runtime is reachable, so the
     // streams of its chats must not be able to take its place.
     auto status_slots = std::make_shared<nebula::http::StreamSlots>(status_streams);
@@ -202,6 +204,8 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     svr.Get("/sessions", [](const httplib::Request&, httplib::Response& res) {
         set_cors(res);
         json out = chat_registry_json();
+        nebula::http::wsl::add_chats(out, "chats");
+        out = nebula::http::wsl::with_runs(std::move(out));
         out["sessions"] = out.value("chats", json::array());
         out.erase("chats");
         res.set_content(out.dump(), "application/json");
@@ -218,7 +222,7 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
         set_cors(res);
         auto* bus = &RunStatusBus::instance();
         std::uint64_t cursor = bus->cursor();
-        const json initial = RunRegistry::instance().snapshot_json();
+        const json initial = nebula::http::wsl::with_runs(RunRegistry::instance().snapshot_json());
 
         res.set_header("Cache-Control", "no-cache");
         res.set_header("X-Accel-Buffering", "no");
@@ -243,7 +247,7 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
 
     svr.Get("/runs", [](const httplib::Request&, httplib::Response& res) {
         set_cors(res);
-        res.set_content(RunRegistry::instance().snapshot_json().dump(), "application/json");
+        res.set_content(nebula::http::wsl::with_runs(RunRegistry::instance().snapshot_json()).dump(), "application/json");
     });
 
     // POST /runs/:id/cancel
@@ -935,7 +939,9 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
             const int limit = integer("limit", 20), offset = integer("offset", 0);
             if (query.size() > 512 || limit < 1 || limit > 100)
                 throw std::invalid_argument("invalid search parameters");
-            res.set_content(search_chats(query, limit, offset).dump(), "application/json");
+            json page = search_chats(query, limit, offset);
+            nebula::http::wsl::add_search(page, query, limit, offset);
+            res.set_content(page.dump(), "application/json");
         } catch (const std::invalid_argument&) {
             res.status = 400;
             res.set_content(json{{"error", "Invalid search parameters"}}.dump(), "application/json");
@@ -948,7 +954,9 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     svr.Get("/chats", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
         if (req.get_param_value("view") != "selection") {
-            res.set_content(chat_registry_json().dump(), "application/json");
+            json list = chat_registry_json();
+            nebula::http::wsl::add_chats(list, "chats");
+            res.set_content(nebula::http::wsl::with_runs(std::move(list)).dump(), "application/json");
             return;
         }
         const auto scope = req.get_param_value("scope");

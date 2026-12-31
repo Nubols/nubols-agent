@@ -37,6 +37,7 @@ Start with a small task and add capabilities when needed.
 - [Configuration fields and precedence](config.md).
 - [Environment variables](environment.md).
 - [HTTP API](api.md).
+- [Windows and WSL](windows.md).
 - [Recovery and failure boundaries](recovery.md).
 - [Versions and updates](versioning.md).
 
