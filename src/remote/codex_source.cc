@@ -300,7 +300,7 @@ public:
             curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &requested);
             long status = 0;
             curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-            long retry_after_seconds = 0;
+            curl_off_t retry_after_seconds = 0; // 64 bits, as curl writes it; long has 32 on Windows
 #if LIBCURL_VERSION_NUM >= 0x074200
             curl_easy_getinfo(curl, CURLINFO_RETRY_AFTER, &retry_after_seconds);
 #endif
@@ -317,7 +317,7 @@ public:
                     const bool retryable = status == 408 || status == 409 || status == 425 || status == 429 || status == 500 ||
                                            status == 502 || status == 503 || status == 504;
                     events.push(Event::error_event("HTTP " + std::to_string(status) + ": " + raw_body, retryable,
-                                                   std::max(0L, retry_after_seconds) * 1000LL, static_cast<int>(status)));
+                                                   std::max<curl_off_t>(0, retry_after_seconds) * 1000LL, static_cast<int>(status)));
                 } else {
                     for (auto& ev : parser.finalize())
                         events.push(std::move(ev));

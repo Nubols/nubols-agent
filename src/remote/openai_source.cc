@@ -470,11 +470,11 @@ public:
             CURLcode res = remote::perform_stream(curl, stop_flag);
             char* requested = nullptr;
             curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &requested);
-            long retry_after_seconds = 0;
+            curl_off_t retry_after_seconds = 0; // 64 bits, as curl writes it; long has 32 on Windows
 #if LIBCURL_VERSION_NUM >= 0x074200
             curl_easy_getinfo(curl, CURLINFO_RETRY_AFTER, &retry_after_seconds);
 #endif
-            const long long retry_after_ms = std::max(0L, retry_after_seconds) * 1000LL;
+            const long long retry_after_ms = std::max<curl_off_t>(0, retry_after_seconds) * 1000LL;
 
             if (stop_flag && stop_flag->load()) {
                 // User cancelled — clean exit.

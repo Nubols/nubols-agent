@@ -99,7 +99,7 @@ public:
             curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &requested);
             long http_status = 0;
             curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_status);
-            long retry_after_seconds = 0;
+            curl_off_t retry_after_seconds = 0; // 64 bits, as curl writes it; long has 32 on Windows
 #if LIBCURL_VERSION_NUM >= 0x074200
             curl_easy_getinfo(curl, CURLINFO_RETRY_AFTER, &retry_after_seconds);
 #endif
@@ -115,7 +115,7 @@ public:
                                        http_status == 500 || http_status == 502 || http_status == 503 || http_status == 504;
                 std::lock_guard<std::mutex> lock(mtx);
                 events.push(Event::error_event("HTTP " + std::to_string(http_status) + ": " + raw_body, retryable,
-                                               std::max(0L, retry_after_seconds) * 1000LL, static_cast<int>(http_status)));
+                                               std::max<curl_off_t>(0, retry_after_seconds) * 1000LL, static_cast<int>(http_status)));
             } else {
                 auto evs = parser.finalize();
                 if (!evs.empty()) {

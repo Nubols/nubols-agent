@@ -208,7 +208,7 @@ public:
             curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &requested);
             long status = 0;
             curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-            long retry_after_seconds = 0;
+            curl_off_t retry_after_seconds = 0; // 64 bits, as curl writes it; long has 32 on Windows
 #if LIBCURL_VERSION_NUM >= 0x074200
             curl_easy_getinfo(curl, CURLINFO_RETRY_AFTER, &retry_after_seconds);
 #endif
@@ -221,7 +221,7 @@ public:
                     const bool json_body = json::parse(raw_body, nullptr, false).is_object();
                     events.push(Event::error_event(
                         "HTTP " + std::to_string(status) + ": " + (json_body ? raw_body : error_detail(raw_body)),
-                        retryable_status(status), std::max(0L, retry_after_seconds) * 1000LL, static_cast<int>(status)));
+                        retryable_status(status), std::max<curl_off_t>(0, retry_after_seconds) * 1000LL, static_cast<int>(status)));
                 } else {
                     for (auto& event : parser.finalize())
                         events.push(std::move(event));
