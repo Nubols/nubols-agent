@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <cstdlib>
+#include <sstream>
 #include <system_error>
 #include <thread>
 
@@ -253,6 +254,20 @@ bool executable_on_path(const std::string& program) {
     if (SearchPathW(nullptr, wprog.c_str(), L".exe", MAX_PATH, found, nullptr) > 0)
         return true;
     return SearchPathW(nullptr, wprog.c_str(), nullptr, MAX_PATH, found, nullptr) > 0;
+}
+
+std::string find_program(const std::string& name) {
+    const auto usable = [](const fs::path& path) {
+        std::error_code error;
+        return fs::is_regular_file(path, error);
+    };
+    std::istringstream path(std::getenv("PATH") ? std::getenv("PATH") : "");
+    std::string dir;
+    while (std::getline(path, dir, ';'))
+        if (!dir.empty() && usable(fs::path(dir) / (name + ".exe")))
+            return (fs::path(dir) / (name + ".exe")).string();
+    const fs::path local = fs::path(home_dir()) / ".local/bin" / (name + ".exe");
+    return usable(local) ? local.string() : "";
 }
 
 bool stat_file_stamp(const std::string& path, FileStamp& out) {

@@ -1,4 +1,5 @@
 #include "auth/codex_auth.hpp"
+#include "platform/fs.hpp"
 #include "platform/loopback_port.hpp"
 #include "platform/tls.hpp"
 #include "remote/model_catalog.hpp"
@@ -571,8 +572,8 @@ bool chatgpt_has_credentials() {
 
 std::optional<CodexCliSession> codex_cli_session() {
     const char* custom = std::getenv("CODEX_HOME");
-    const char* home = std::getenv("HOME");
-    if (!(custom && *custom) && !(home && *home))
+    const std::string home = nebula::platform::home_dir();
+    if (!(custom && *custom) && home.empty())
         return std::nullopt;
     const auto directory = custom && *custom ? std::filesystem::path(custom) : std::filesystem::path(home) / ".codex";
     try {

@@ -1,6 +1,7 @@
 #include "config/config.hpp"
 #include "auth/api_key_store.hpp"
 #include "auth/opencode_auth.hpp"
+#include "platform/fs.hpp"
 #include "remote/added_providers.hpp"
 #include "session/session.hpp"
 #include "util/file_lock.hpp"
@@ -35,8 +36,8 @@ static json merge_configs(const json& a, const json& b) {
 // .nubols/ directory even if it doesn't exist yet — load_config() skips files
 // that don't exist via the mtime nullopt check.
 static std::vector<std::string> find_config_paths() {
-    const char* home_env = std::getenv("HOME");
-    fs::path home_path = home_env ? fs::path(home_env) : fs::path(".");
+    const std::string home = nebula::platform::home_dir();
+    fs::path home_path = home.empty() ? fs::path(".") : fs::path(home);
 
     std::vector<std::string> workspace;
     fs::path cur = fs::current_path();

@@ -5,6 +5,9 @@
 #endif
 #include <windows.h>
 
+#include "command_line.hpp"
+
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <string>
@@ -14,52 +17,30 @@
 namespace nebula::platform {
 namespace {
 
-std::wstring utf8_to_wide(const std::string& input) {
-    if (input.empty())
-        return {};
-    const int needed = MultiByteToWideChar(CP_UTF8, 0, input.data(), static_cast<int>(input.size()), nullptr, 0);
-    if (needed <= 0)
-        return {};
-    std::wstring out(static_cast<std::size_t>(needed), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, input.data(), static_cast<int>(input.size()), out.data(), needed);
-    return out;
-}
-
-// Quote an argument according to Win32 CommandLineToArgvW rules.
-std::wstring quote_arg(const std::wstring& arg) {
-    if (!arg.empty() && arg.find_first_of(L" \t\n\v\"") == std::wstring::npos)
-        return arg;
-    std::wstring out;
-    out.push_back(L'"');
-    for (auto it = arg.begin();; ++it) {
-        std::size_t backslashes = 0;
-        while (it != arg.end() && *it == L'\\') {
-            ++it;
-            ++backslashes;
+// This process' environment with some variables set or left out. Windows
+// ignores the case of their names.
+std::wstring environment_block(const std::map<std::string, std::string>& set, const std::vector<std::string>& unset) {
+    std::vector<std::wstring> replaced;
+    for (const auto& [name, value] : set)
+        replaced.push_back(utf8_to_wide(name));
+    for (const auto& name : unset)
+        replaced.push_back(utf8_to_wide(name));
+    std::wstring block;
+    if (wchar_t* current = GetEnvironmentStringsW()) {
+        for (const wchar_t* entry = current; *entry; entry += wcslen(entry) + 1) {
+            const std::wstring text(entry);
+            const std::wstring name = text.substr(0, text.find(L'=', 1));
+            if (std::none_of(replaced.begin(), replaced.end(), [&](const std::wstring& other) {
+                    return _wcsicmp(name.c_str(), other.c_str()) == 0;
+                }))
+                block.append(text).push_back(L'\0');
         }
-        if (it == arg.end()) {
-            out.append(backslashes * 2, L'\\');
-            break;
-        } else if (*it == L'"') {
-            out.append(backslashes * 2 + 1, L'\\');
-            out.push_back(L'"');
-        } else {
-            out.append(backslashes, L'\\');
-            out.push_back(*it);
-        }
+        FreeEnvironmentStringsW(current);
     }
-    out.push_back(L'"');
-    return out;
-}
-
-std::wstring build_command_line(const std::vector<std::string>& argv) {
-    std::wstring cmd;
-    for (std::size_t i = 0; i < argv.size(); ++i) {
-        if (i > 0)
-            cmd.push_back(L' ');
-        cmd += quote_arg(utf8_to_wide(argv[i]));
-    }
-    return cmd;
+    for (const auto& [name, value] : set)
+        block.append(utf8_to_wide(name) + L"=" + utf8_to_wide(value)).push_back(L'\0');
+    block.push_back(L'\0');
+    return block;
 }
 
 int read_pipe_timeout(HANDLE& pipe, char* buf, std::size_t max_bytes, int timeout_ms) {
@@ -199,9 +180,42 @@ std::unique_ptr<Subprocess> Subprocess::spawn(const SubprocessOptions& options, 
     if (options.own_process_tree)
         flags |= CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP;
 
+    std::wstring environment;
+    if (!options.env.empty() || !options.unset_env.empty())
+        environment = environment_block(options.env, options.unset_env);
+
+    // Another program started at the same moment must not keep this one's
+    // pipes open, so only its own three handles are passed on.
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo = si;
+    std::vector<HANDLE> passed;
+    std::vector<char> attributes;
+    if ((options.stdin_pipe || options.stdin_null) && options.stdout_pipe &&
+        (options.stderr_pipe || options.stderr_null || options.merge_stderr_to_stdout)) {
+        for (HANDLE handle : {si.hStdInput, si.hStdOutput, si.hStdError})
+            if (std::find(passed.begin(), passed.end(), handle) == passed.end())
+                passed.push_back(handle);
+        SIZE_T size = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+        attributes.resize(size);
+        auto* list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
+        if (InitializeProcThreadAttributeList(list, 1, 0, &size)) {
+            startup.lpAttributeList = list;
+            if (UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, passed.data(), passed.size() * sizeof(HANDLE),
+                                          nullptr, nullptr)) {
+                startup.StartupInfo.cb = sizeof(startup);
+                flags |= EXTENDED_STARTUPINFO_PRESENT;
+            }
+        }
+    }
+
     PROCESS_INFORMATION pi{};
     const BOOL created = CreateProcessW(app.empty() ? nullptr : app.c_str(), cmd.data(), nullptr, nullptr, redirect_any ? TRUE : FALSE,
-                                        flags, nullptr, cwd.empty() ? nullptr : cwd.c_str(), &si, &pi);
+                                        flags, environment.empty() ? nullptr : environment.data(), cwd.empty() ? nullptr : cwd.c_str(),
+                                        &startup.StartupInfo, &pi);
+    const DWORD create_error = GetLastError();
+    if (startup.lpAttributeList)
+        DeleteProcThreadAttributeList(startup.lpAttributeList);
 
     for (HANDLE h : {in_r, out_w, err_w, null_in, null_err})
         if (h != INVALID_HANDLE_VALUE)
@@ -209,7 +223,7 @@ std::unique_ptr<Subprocess> Subprocess::spawn(const SubprocessOptions& options, 
 
     if (!created) {
         if (error)
-            *error = "CreateProcessW failed (" + std::to_string(GetLastError()) + ")";
+            *error = "CreateProcessW failed (" + std::to_string(create_error) + ")";
         for (HANDLE h : {in_w, out_r, err_r})
             if (h != INVALID_HANDLE_VALUE)
                 CloseHandle(h);

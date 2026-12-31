@@ -200,11 +200,7 @@ static std::optional<CommandOutcome> dispatch(const std::string& chat, const std
             options.cancel_poll = cancel_poll;
             if (session && session->security_mode == SecurityMode::Sandbox)
                 options.sandbox_root = session->workspace_root.empty() ? cwd : session->workspace_root;
-            std::string quoted = "'";
-            for (char ch : script)
-                quoted += ch == '\'' ? std::string("'\\''") : std::string(1, ch);
-            quoted += "'";
-            const auto execution = execute_command_script("/bin/bash", "-c " + quoted, "", options);
+            const auto execution = execute_shell_command(script, options);
             if (!execution.error.empty() || execution.cancelled || execution.timed_out || execution.truncated) {
                 failure = "!`" + script + "`: " +
                           (!execution.error.empty() ? execution.error

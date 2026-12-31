@@ -65,6 +65,10 @@ bool restrict_dir_permissions(const std::filesystem::path& path);
 // Returns true if `program` exists as an executable on PATH.
 bool executable_on_path(const std::string& program);
 
+// Full path of the command-line program `name` (no extension), from PATH or
+// ~/.local/bin; empty when it is not installed.
+std::string find_program(const std::string& name);
+
 // File identity/modification stamp for cache invalidation (portable across Linux, macOS, Windows).
 struct FileStamp {
     std::uint64_t dev = 0;

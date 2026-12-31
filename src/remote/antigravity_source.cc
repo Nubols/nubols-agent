@@ -46,23 +46,11 @@ std::chrono::seconds idle_limit(std::chrono::seconds usual) {
 constexpr size_t kMaximumSessions = 4;
 
 std::string executable_path() {
-    const auto usable = [](const std::filesystem::path& path) {
+    if (const auto* override = std::getenv("NUBOLS_ANTIGRAVITY_CLI"); override && *override) {
         std::error_code error;
-        return std::filesystem::is_regular_file(path, error);
-    };
-    if (const auto* override = std::getenv("NUBOLS_ANTIGRAVITY_CLI"); override && *override)
-        return usable(override) ? override : "";
-    std::istringstream path(std::getenv("PATH") ? std::getenv("PATH") : "");
-    std::string dir;
-    while (std::getline(path, dir, ':'))
-        if (!dir.empty() && usable(std::filesystem::path(dir) / "agy"))
-            return (std::filesystem::path(dir) / "agy").string();
-    if (const auto* home = std::getenv("HOME")) {
-        auto local = std::filesystem::path(home) / ".local/bin/agy";
-        if (usable(local))
-            return local.string();
+        return std::filesystem::is_regular_file(override, error) ? override : "";
     }
-    return {};
+    return nebula::platform::find_program("agy");
 }
 
 std::string ascii_lower(std::string text) {

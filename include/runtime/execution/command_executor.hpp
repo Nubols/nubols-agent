@@ -21,3 +21,6 @@ struct CommandOptions {
 };
 CommandExecution execute_command_script(const std::string& path, const std::string& args, const std::string& stdin_data,
                                         const CommandOptions& options = {});
+
+// Runs `script` with bash, or with PowerShell on Windows.
+CommandExecution execute_shell_command(const std::string& script, const CommandOptions& options = {});

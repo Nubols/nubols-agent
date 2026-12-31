@@ -44,23 +44,11 @@ struct Connection {
 };
 
 std::string executable_path() {
-    const auto usable = [](const std::filesystem::path& path) {
+    if (const auto* override = std::getenv("NUBOLS_CLAUDE_CODE"); override && *override) {
         std::error_code error;
-        return std::filesystem::is_regular_file(path, error);
-    };
-    if (const auto* override = std::getenv("NUBOLS_CLAUDE_CODE"); override && *override)
-        return usable(override) ? override : "";
-    std::istringstream path(std::getenv("PATH") ? std::getenv("PATH") : "");
-    std::string dir;
-    while (std::getline(path, dir, ':'))
-        if (!dir.empty() && usable(std::filesystem::path(dir) / "claude"))
-            return (std::filesystem::path(dir) / "claude").string();
-    if (const auto* home = std::getenv("HOME")) {
-        auto local = std::filesystem::path(home) / ".local/bin/claude";
-        if (usable(local))
-            return local.string();
+        return std::filesystem::is_regular_file(override, error) ? override : "";
     }
-    return {};
+    return nebula::platform::find_program("claude");
 }
 
 Connection connection(const std::atomic<bool>* stop_flag = nullptr) {
@@ -356,9 +344,11 @@ public:
         stop();
     }
 
-    bool start(std::vector<std::string> args, const std::map<std::string, std::string>& set, const std::vector<std::string>& unset) {
+    bool start(std::vector<std::string> args, const std::string& directory, const std::map<std::string, std::string>& set,
+               const std::vector<std::string>& unset) {
         nebula::platform::SubprocessOptions opts;
         opts.argv = std::move(args);
+        opts.cwd = directory;
         opts.env = set;
         opts.unset_env = unset;
         opts.stdin_pipe = true;
@@ -620,10 +610,7 @@ class ClaudeCliSource final : public EventSource {
         // (held calls can wait on approvals and long commands).
         const std::vector<std::string> unset = {"CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_EFFORT_LEVEL", "MCP_TOOL_TIMEOUT",
                                                 "CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK"};
-        // Positional arguments preserve arbitrary directory/executable names.
-        // Never change the multithreaded Agent's process-wide working directory.
-        args.insert(args.begin(), {"/bin/sh", "-c", "cd -- \"$1\" && shift && exec \"$@\"", "nubols-claude-cwd", directory});
-        if (!session->process.start(std::move(args), isolation, unset)) {
+        if (!session->process.start(std::move(args), directory, isolation, unset)) {
             error = "Could not start Claude Code.";
             return nullptr;
         }

@@ -1,4 +1,5 @@
 #include "runtime/execution/command_executor.hpp"
+#include "platform/process.hpp"
 #include "platform/subprocess.hpp"
 #include "security/security_mode.hpp"
 #include <cctype>
@@ -59,14 +60,9 @@ static bool parse_args(const std::string& args, std::vector<std::string>& out, s
     return true;
 }
 
-CommandExecution execute_command_script(const std::string& path, const std::string& args, const std::string& stdin_data,
-                                        const CommandOptions& options) {
+static CommandExecution execute(std::vector<std::string> argv, bool path_search, const std::string& stdin_data,
+                                const CommandOptions& options) {
     CommandExecution result;
-    std::vector<std::string> argv{path};
-    if (!parse_args(args, argv, result.error)) {
-        result.exit_code = -1;
-        return result;
-    }
     if (options.timeout_ms <= 0 || options.max_output_bytes == 0) {
         result.error = "command limits must be positive";
         result.exit_code = -1;
@@ -75,7 +71,7 @@ CommandExecution execute_command_script(const std::string& path, const std::stri
 
     nebula::platform::SubprocessOptions sub;
     sub.argv = std::move(argv);
-    sub.path_search = false;
+    sub.path_search = path_search;
     sub.cwd = options.cwd;
     if (!options.sandbox_root.empty()) {
         const std::string root = options.sandbox_root;
@@ -112,4 +108,21 @@ CommandExecution execute_command_script(const std::string& path, const std::stri
     else if (result.truncated)
         result.error = "command output limit exceeded";
     return result;
+}
+
+CommandExecution execute_command_script(const std::string& path, const std::string& args, const std::string& stdin_data,
+                                        const CommandOptions& options) {
+    std::vector<std::string> argv{path};
+    CommandExecution result;
+    if (!parse_args(args, argv, result.error)) {
+        result.exit_code = -1;
+        return result;
+    }
+    return execute(std::move(argv), false, stdin_data, options);
+}
+
+CommandExecution execute_shell_command(const std::string& script, const CommandOptions& options) {
+    if (std::string(nebula::platform::os_name()) == "windows")
+        return execute(nebula::platform::shell_command_argv(script), true, "", options);
+    return execute({"/bin/bash", "-c", script}, false, "", options);
 }
