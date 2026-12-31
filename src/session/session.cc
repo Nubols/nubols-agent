@@ -3,6 +3,7 @@
 #include "runtime/execution/run_context.hpp"
 #include "runtime/paths.hpp"
 #include "runtime/usage/usage.hpp"
+#include "runtime/wsl_side.hpp"
 #include "session/history_file.hpp"
 #include "session/pending_input.hpp"
 #include "util/file_lock.hpp"
@@ -447,6 +448,19 @@ static bool stat_session_stamp(const std::string& path, SessionDocStamp& out) {
     return nebula::platform::stat_file_stamp(path, out);
 }
 
+// A folder that both Windows and WSL use keeps Windows' names for folders.
+static json with_paths(json doc, std::string (*name)(const std::string&)) {
+    if (nebula::runtime::wsl::joined() && doc.is_object())
+        for (const char* key : {"cwd", "workspace_root", "project_root"})
+            if (doc.contains(key) && doc[key].is_string())
+                doc[key] = name(doc[key].get<std::string>());
+    return doc;
+}
+// A full path, also of a folder in WSL seen from Windows.
+static bool full_path(const std::string& path) {
+    return fs::path(path).is_absolute() || nebula::runtime::wsl::parse_folder(path);
+}
+
 static std::shared_ptr<const json> load_session_doc_shared_raw(const std::string& chat_name) {
     static const auto kEmpty = std::make_shared<const json>(json::object());
     if (is_transient_chat(chat_name))
@@ -466,7 +480,7 @@ static std::shared_ptr<const json> load_session_doc_shared_raw(const std::string
         if (it != cache.entries.end() && it->second.first == stamp)
             return it->second.second;
     }
-    auto doc = std::make_shared<const json>(nebula::json_io::load_object(path));
+    auto doc = std::make_shared<const json>(with_paths(nebula::json_io::load_object(path), nebula::runtime::wsl::own_path));
     SessionDocStamp after;
     if (stat_session_stamp(path, after) && after == stamp) {
         std::lock_guard<std::mutex> lock(cache.mutex);
@@ -493,7 +507,7 @@ static void save_session_doc_raw(const std::string& chat_name, const json& doc) 
         cache.entries.erase(path);
         return;
     }
-    if (!nebula::json_io::atomic_write_json(path, doc))
+    if (!nebula::json_io::atomic_write_json(path, with_paths(doc, nebula::runtime::wsl::saved_path)))
         throw std::runtime_error("failed to save session settings");
     SessionDocStamp stamp;
     auto& cache = session_doc_cache();
@@ -663,7 +677,7 @@ bool chat_namespace_exists(const std::string& name) {
 }
 
 std::string command_log_directory() {
-    return (fs::path(nebula_dir()) / "logs" / "commands").string();
+    return (nebula::runtime::state_root() / "logs" / "commands").string();
 }
 
 void sweep_command_logs(int days) {
@@ -1146,6 +1160,10 @@ void save_session_auto_compact(const std::string& chat_name, bool enabled) {
 namespace {
 
 bool resolve_cwd(const std::string& requested_path, std::string& resolved_path, std::string& relative_path, std::string& error) {
+    if (nebula::runtime::wsl::out_of_reach(requested_path)) {
+        resolved_path = relative_path = requested_path;
+        return true;
+    }
     std::error_code ec;
     const fs::path root = fs::canonical(nebula_workspace_root(), ec);
     if (ec) {
@@ -1187,6 +1205,8 @@ bool save_session_cwd(const std::string& chat_name, const std::string& requested
 }
 
 std::string discover_project_root(const std::string& cwd) {
+    if (nebula::runtime::wsl::out_of_reach(cwd))
+        return cwd;
     std::error_code ec;
     fs::path start = fs::weakly_canonical(fs::absolute(cwd), ec);
     if (ec)
@@ -1207,9 +1227,9 @@ SessionLocation session_location(const std::string& name) {
     fs::path cwd = doc.value("cwd", ".");
     if (cwd.empty())
         return location;
-    if (cwd.is_relative()) {
+    if (!full_path(cwd.string())) {
         const fs::path workspace = doc.value("workspace_root", "");
-        if (!workspace.is_absolute())
+        if (!full_path(workspace.string()))
             return location;
         cwd = workspace / cwd;
     }
@@ -1219,7 +1239,7 @@ SessionLocation session_location(const std::string& name) {
         location.project_root = discover_project_root(location.cwd);
     location.known = true;
     std::error_code ec;
-    location.available = fs::is_directory(cwd, ec);
+    location.available = nebula::runtime::wsl::out_of_reach(location.cwd) || fs::is_directory(cwd, ec);
     return location;
 }
 
@@ -1235,7 +1255,7 @@ void ensure_session_location(const std::string& name, const std::string& folder)
         return;
     const auto sp = load_session_doc(name);
     const json& saved = *sp;
-    if (saved.contains("project_root") && fs::path(saved.value("cwd", "")).is_absolute())
+    if (saved.contains("project_root") && full_path(saved.value("cwd", "")))
         return;
     std::error_code ec;
     const bool own =
@@ -1243,7 +1263,7 @@ void ensure_session_location(const std::string& name, const std::string& folder)
     const std::string cwd = own ? fs::path(folder).lexically_normal().string() : load_session_cwd(name);
     update_session_doc(name, [&](json& doc) {
         // A new record starts with this runtime's folder, which `folder` replaces.
-        if (own || !doc.contains("project_root") || !fs::path(doc.value("cwd", "")).is_absolute()) {
+        if (own || !doc.contains("project_root") || !full_path(doc.value("cwd", ""))) {
             doc["cwd"] = cwd;
             doc["project_root"] = discover_project_root(cwd);
             doc["workspace_root"] = nebula_workspace_root();
@@ -1253,7 +1273,7 @@ void ensure_session_location(const std::string& name, const std::string& folder)
 
 std::string resolve_session_cwd_string(const std::string& raw_cwd, const std::string& workspace_root) {
     std::string stored = raw_cwd.empty() ? "." : raw_cwd;
-    if (fs::path(stored).is_relative() && !workspace_root.empty())
+    if (!full_path(stored) && !workspace_root.empty())
         stored = (fs::path(workspace_root) / stored).string();
     std::string resolved;
     std::string relative;

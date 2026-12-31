@@ -81,9 +81,10 @@ bool PhoneGrant::may_see(const std::string& chat) const {
 // Agents, capabilities, providers and defaults. Not who may control the
 // computer: that stays on it, so a lost phone lets nobody else in.
 static bool phone_path_configures(const std::string& method, const std::string& path) {
-    static const std::regex changes("/agents/[^/]+|/capabilities/[a-z]+/[^/]+|/configuration/(defaults|documents/[a-z]+/[^/]+)|"
-                                    "/mcps(/[^/]+/auth|/auth/callback)?|/providers(/[a-z0-9-]+)?|/auth/[a-z]+|/auth/chatgpt/[^/]+(/callback)?",
-                                    std::regex::optimize);
+    static const std::regex changes(
+        "/agents/[^/]+|/capabilities/[a-z]+/[^/]+|/configuration/(defaults|documents/[a-z]+/[^/]+)|"
+        "/mcps(/[^/]+/auth|/auth/callback)?|/providers(/[a-z0-9-]+)?|/auth/[a-z]+|/auth/chatgpt/[^/]+(/callback)?",
+        std::regex::optimize);
     static const std::regex reads("/configuration/(documents|entries)/[a-z]+/[^/]+|/mcps|/auth/chatgpt/[^/]+", std::regex::optimize);
     return std::regex_match(path, method == "GET" ? reads : changes);
 }

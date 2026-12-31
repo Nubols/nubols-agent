@@ -69,6 +69,11 @@ bool executable_on_path(const std::string& program);
 // ~/.local/bin; empty when it is not installed.
 std::string find_program(const std::string& name);
 
+// `name` as the shell would find it on PATH, with its folder; one that already
+// has a folder stays as it is. Empty when there is none. `own_only` leaves out
+// the Windows programs WSL adds to PATH.
+std::string find_command(const std::string& name, bool own_only = false);
+
 // File identity/modification stamp for cache invalidation (portable across Linux, macOS, Windows).
 struct FileStamp {
     std::uint64_t dev = 0;

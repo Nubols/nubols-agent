@@ -3,6 +3,7 @@
 #include "config/frontmatter.hpp"
 #include "runtime/execution/run_context.hpp"
 #include "runtime/paths.hpp"
+#include "runtime/wsl_side.hpp"
 #include "util/crypto.hpp"
 #include <algorithm>
 #include <array>
@@ -251,7 +252,7 @@ std::shared_ptr<const CapabilitySnapshot> capabilities(const std::string& cwd) {
             add(fs::path(dir) / name, "config", name, scope);
     }
     std::vector<fs::path> ancestors;
-    for (auto p = fs::path(resolved);; p = p.parent_path()) {
+    for (auto p = fs::path(resolved); !wsl::out_of_reach(resolved); p = p.parent_path()) {
         ancestors.push_back(p);
         if (p == p.parent_path())
             break;

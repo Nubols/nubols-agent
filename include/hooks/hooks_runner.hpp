@@ -3,6 +3,7 @@
 #include "runtime/execution/process_state.hpp"
 #include "util/json.hpp"
 #include <atomic>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,13 @@ nebula::Json queued_work(const std::string& chat_name);
 // Worker thread entry: pops WorkItems and runs agent turns per-session.
 // Runs until g_stop is set and the queue is drained.
 void hook_worker_run();
+
+// Runs a hook in this session, whichever hooks it has chosen.
+bool push_chat_hook(const std::string& chat_name, const std::string& hook_name, const std::string& prompt, const std::string& source);
+// Takes a hook for a session that another runtime runs; false when this one does.
+using HookForwarder =
+    std::function<bool(const std::string& chat, const std::string& hook, const std::string& source, const std::string& content)>;
+void set_hook_forwarder(HookForwarder forwarder);
 
 // Wake the worker so it can notice g_stop and exit cleanly.
 void hook_worker_notify();

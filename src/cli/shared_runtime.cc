@@ -1,10 +1,10 @@
 #include "cli/shared_runtime.hpp"
 #include "cli/runtime_host.hpp"
-#include "http/wsl_bridge.hpp"
 #include "platform/fs.hpp"
 #include "platform/process.hpp"
 #include "runtime/paths.hpp"
 #include "runtime/runtime_info.hpp"
+#include "runtime/wsl_side.hpp"
 
 #include <chrono>
 #include <cstdlib>
@@ -23,12 +23,19 @@ namespace {
 // Long enough for a first start, which loads skills and MCP servers.
 constexpr auto kStartLimit = std::chrono::seconds(30);
 
+// Where a runtime for `root` keeps its address: apart from it in WSL, where
+// Windows' own runtime uses the same root.
+fs::path state_of(const fs::path& root) {
+    const char* own = std::getenv("NUBOLS_STATE_DIR");
+    return own && *own ? fs::path(own) : root;
+}
+
 fs::path endpoint_file(const fs::path& root) {
-    return root / "runtime.json";
+    return state_of(root) / "runtime.json";
 }
 
 fs::path start_log(const fs::path& root) {
-    return root / "logs" / "shared-runtime.log";
+    return state_of(root) / "logs" / "shared-runtime.log";
 }
 
 // The runtime runtime.json names, if it answers to its token.
@@ -95,7 +102,8 @@ long long spawn(const fs::path& root) {
     const std::string exe = nebula::platform::executable_path();
     if (exe.empty())
         throw std::runtime_error("Cannot find the nubols program to start the runtime");
-    std::string home = nebula::platform::home_dir();
+    const char* workspace = std::getenv("NUBOLS_WORKSPACE_ROOT");
+    std::string home = nebula::runtime::wsl::joined() && workspace ? workspace : nebula::platform::home_dir();
     if (home.empty() || !fs::is_directory(home))
         home = fs::path(home).root_path().string();
     std::error_code ec;
@@ -175,7 +183,7 @@ int attach_local_runtime(const CliOptions& cli) {
     try {
         std::error_code ec;
         fs::create_directories(shared_runtime_root(cli), ec);
-        nebula::http::wsl::remember_setup(shared_runtime_root(cli).string());
+        nebula::runtime::wsl::remember_setup(shared_runtime_root(cli).string());
         endpoint = ensure_shared_runtime(cli);
     } catch (const std::exception& error) {
         std::cout << json{{"api_version", nebula::runtime::kApiVersion}, {"error", error.what()}}.dump() << "\n" << std::flush;

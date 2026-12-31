@@ -2,6 +2,7 @@
 #include "config/agent_md.hpp"
 #include "config/hooks.hpp"
 #include "runtime/execution/run_registry.hpp"
+#include "runtime/wsl_side.hpp"
 #include "session/chat_title.hpp"
 #include "session/session.hpp"
 #include "session/session_explain.hpp"
@@ -57,7 +58,7 @@ struct ListingCache {
         std::filesystem::path cwd = s.raw_cwd;
         if (cwd.empty())
             return it->second = std::move(loc);
-        if (cwd.is_relative()) {
+        if (cwd.is_relative() && !nebula::runtime::wsl::parse_folder(s.raw_cwd)) {
             const std::filesystem::path workspace = s.workspace_root;
             if (!workspace.is_absolute())
                 return it->second = std::move(loc);
@@ -75,7 +76,7 @@ struct ListingCache {
         auto [dit, dadded] = dir_available.try_emplace(loc.cwd, false);
         if (dadded) {
             std::error_code ec;
-            dit->second = std::filesystem::is_directory(loc.cwd, ec);
+            dit->second = nebula::runtime::wsl::out_of_reach(loc.cwd) || std::filesystem::is_directory(loc.cwd, ec);
         }
         loc.available = dit->second;
         return it->second = std::move(loc);
@@ -95,7 +96,10 @@ ChatEntry build_chat_entry(const std::string& name, bool saved, bool transient, 
     entry.pinned_at_ms = s.pinned_at_ms;
     entry.unread = s.unread;
 
-    auto live = SessionManager::instance().get(name);
+    if (!transient)
+        entry.wsl = nebula::runtime::wsl::place(s.raw_cwd);
+    // One that runs in WSL is only known here from its files.
+    const std::optional<Session> live = entry.wsl.empty() ? SessionManager::instance().get(name) : std::nullopt;
     std::optional<AgentDef> agent;
     if (live && live->agent) {
         agent = live->agent;
@@ -292,6 +296,8 @@ static json chat_entry_json(const ChatEntry& chat, const std::map<std::string, R
     }
     if (!chat.agent.empty())
         entry["agent"] = chat.agent;
+    if (!chat.wsl.empty())
+        entry["wsl"] = chat.wsl;
     if (!chat.agent_icon.empty())
         entry["agent_icon"] = chat.agent_icon;
     if (!chat.agent_color.empty())

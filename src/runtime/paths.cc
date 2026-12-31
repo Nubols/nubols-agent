@@ -1,6 +1,7 @@
 #include "runtime/paths.hpp"
 #include "platform/fs.hpp"
 #include "runtime/execution/run_context.hpp"
+#include "runtime/wsl_side.hpp"
 #include <algorithm>
 #include <vector>
 
@@ -99,19 +100,38 @@ fs::path nebula_root() {
     return paths_snapshot().nubols;
 }
 
+fs::path state_root() {
+    const std::string own = env_value("NUBOLS_STATE_DIR");
+    return own.empty() ? nebula_root() : fs::path(own);
+}
+
 std::string capability_cwd(const std::string& cwd) {
     auto path = cwd;
     if (path.empty()) {
         const auto* run = current_run_context();
         path = run && !run->working_directory.empty() ? run->working_directory : workspace_root().string();
     }
+    if (wsl::out_of_reach(path))
+        return path;
     return fs::absolute(path).lexically_normal().string();
 }
-std::vector<std::string> capability_directories(const std::string& cwd) {
-    std::vector<fs::path> ancestors;
+// The search for a project's own files ends at a home folder, whose .nubols is
+// not a project's. A computer with WSL has two, and both sides stop at both.
+static bool is_home(const fs::path& path) {
     const std::string home = nebula::platform::home_dir();
+    if (!home.empty() && path == fs::path(home).lexically_normal())
+        return true;
+    if (wsl::joined())
+        return path == workspace_root().lexically_normal();
+    const auto inside = wsl::parse_folder(path.string());
+    return inside && (inside->path == "/root" || fs::path(inside->path).parent_path() == "/home");
+}
+std::vector<std::string> capability_directories(const std::string& cwd) {
+    if (wsl::out_of_reach(cwd))
+        return {nebula_root().string()};
+    std::vector<fs::path> ancestors;
     for (auto p = fs::path(capability_cwd(cwd));; p = p.parent_path()) {
-        if (!home.empty() && p == fs::path(home).lexically_normal())
+        if (is_home(p))
             break;
         ancestors.push_back(p / ".nubols");
         if (p == p.parent_path())

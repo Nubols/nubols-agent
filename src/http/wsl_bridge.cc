@@ -1,11 +1,14 @@
 #include "http/wsl_bridge.hpp"
 #include "client/runtime_client.hpp"
+#include "hooks/hooks_runner.hpp"
 #include "platform/fs.hpp"
 #include "platform/process.hpp"
 #include "platform/subprocess.hpp"
 #include "runtime/execution/run_registry.hpp"
 #include "runtime/execution/run_status_bus.hpp"
+#include "runtime/execution/task_supervisor.hpp"
 #include "runtime/paths.hpp"
+#include "runtime/wsl_side.hpp"
 #include "session/session.hpp"
 #include "util/debug_log.hpp"
 #include "util/json_io.hpp"
@@ -29,6 +32,12 @@ using json = nebula::Json;
 using Clock = std::chrono::steady_clock;
 using nebula::client::Endpoint;
 using nebula::client::RuntimeClient;
+namespace side = nebula::runtime::wsl;
+using side::Folder;
+using side::linux_path;
+using side::parse_folder;
+using side::valid_distro;
+using side::windows_path;
 
 // A first start boots WSL and copies the program.
 constexpr auto kStartLimit = std::chrono::seconds(60);
@@ -38,8 +47,9 @@ constexpr auto kAnswerLimit = std::chrono::seconds(15);
 constexpr auto kIdleLimit = std::chrono::minutes(10);
 
 // Copies the program into the distribution (Windows cannot replace one that
-// runs) and joins, or starts, the runtime shared there.
-constexpr const char* kJoin = R"(set -eu
+// runs) and joins, or starts, the runtime that works there for this one: with
+// this one's .nubols folder, and a place of its own for what is not shared.
+constexpr const char* kJoin = R"sh(set -eu
 umask 077
 source=$(wslpath -u "$1")
 hash=$(sha256sum -- "$source"); hash=${hash%% *}
@@ -57,22 +67,13 @@ if test "$existing" != "$hash"; then
   trap - EXIT HUP INT TERM
 fi
 cd "$HOME"
-exec env NUBOLS_CLAUDE_CODE="$2" NUBOLS_HTTP_ALLOWED_ORIGINS="$3" ${NUBOLS_WSL_DIR:+"NUBOLS_DIR=$NUBOLS_WSL_DIR"} "$target" --local-runtime)";
-
-std::string setup_file() {
-    return nebula_dir() + "/wsl.json";
-}
-std::string sessions_file() {
-    return nebula_dir() + "/wsl-sessions.json";
-}
+state="$HOME/.local/state/nubols/$(printf %s "$5" | cksum | cut -d" " -f1)"
+mkdir -p -- "$state"
+exec env NUBOLS_CLAUDE_CODE="$2" NUBOLS_HTTP_ALLOWED_ORIGINS="$3" NUBOLS_WSL_SIDE="$4" NUBOLS_DIR="$(wslpath -u "$5")" \
+  NUBOLS_WORKSPACE_ROOT="$(wslpath -u "$6")" NUBOLS_STATE_DIR="$state" "$target" --local-runtime)sh";
 
 std::string text(const json& object, const char* key) {
     return object.is_object() && object.contains(key) && object[key].is_string() ? object[key].get<std::string>() : "";
-}
-
-bool valid_distro(const std::string& name) {
-    return !name.empty() && name.size() <= 128 && name.front() != '-' &&
-           name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._- ") == std::string::npos;
 }
 
 struct Unavailable : std::runtime_error {
@@ -175,20 +176,20 @@ private:
     enum class State { Down, Starting, Up, Stopping };
 
     std::unique_ptr<nebula::platform::Subprocess> join(Endpoint& found) {
-        const json setup = nebula::json_io::load_object(setup_file());
-        std::string program = text(setup, "runtime");
+        const side::Setup setup = side::setup();
+        std::string program = setup.program;
         if (program.empty())
             throw Unavailable("open the Nubols app once, which brings the Linux program.");
         std::replace(program.begin(), program.end(), '\\', '/');
         nebula::platform::SubprocessOptions options;
         options.argv = {"wsl.exe", "--distribution", distro_};
-        const std::string user = setup.contains("users") ? text(setup["users"], distro_.c_str()) : "";
-        if (!user.empty())
-            options.argv.insert(options.argv.end(), {"--user", user});
+        if (const auto user = setup.users.find(distro_); user != setup.users.end())
+            options.argv.insert(options.argv.end(), {"--user", user->second});
         const char* origins = std::getenv("NUBOLS_HTTP_ALLOWED_ORIGINS");
-        const std::string claude = setup.contains("claude") ? text(setup["claude"], distro_.c_str()) : "";
-        options.argv.insert(options.argv.end(),
-                            {"--cd", "~", "--exec", "sh", "-c", kJoin, "nubols-wsl", program, claude, origins ? origins : ""});
+        const auto claude = setup.claude.find(distro_);
+        options.argv.insert(options.argv.end(), {"--cd", "~", "--exec", "sh", "-c", kJoin, "nubols-wsl", program,
+                                                 claude == setup.claude.end() ? "" : claude->second, origins ? origins : "", distro_,
+                                                 nebula_dir(), nebula_workspace_root()});
         options.env["WSL_UTF8"] = "1";
         options.stdin_pipe = options.stdout_pipe = options.stderr_pipe = true;
         std::string error;
@@ -258,156 +259,60 @@ private:
     json runs_ = json::array();
 };
 
-// The distributions in use, and which chats are theirs.
-struct Sessions {
+// The distributions in use, and the unsaved chats in them: a saved one is where
+// its folder is.
+struct Sides {
     std::mutex mutex;
-    bool loaded = false;
-    std::map<std::string, std::string> distro_of; // chat -> distribution
-    std::map<std::string, json> rows;             // distribution -> its last list
-    std::map<std::string, std::shared_ptr<Side>> sides;
-    // Reading the list of a distribution used outside this runtime.
-    std::thread first_lists;
-    std::atomic<bool> listing{false};
-    bool stopped = false;
-    Clock::time_point retry_at{};
+    std::map<std::string, std::string> unsaved; // chat -> distribution
+    std::map<std::string, std::shared_ptr<Side>> all;
 };
-Sessions& sessions() {
-    static Sessions* all = new Sessions; // outlives detached requests at exit
+Sides& sides() {
+    static Sides* all = new Sides; // outlives detached requests at exit
     return *all;
 }
-
-// With the mutex held.
-void load_locked(Sessions& all) {
-    if (all.loaded)
-        return;
-    all.loaded = true;
-    const json saved = nebula::json_io::load_object(sessions_file());
-    for (const auto& entry : saved.items()) {
-        if (!valid_distro(entry.key()) || !entry.value().is_array())
-            continue;
-        all.rows[entry.key()] = entry.value();
-        for (const auto& row : entry.value())
-            if (const auto name = text(row, "name"); !name.empty() && !chat_exists(name))
-                all.distro_of[name] = entry.key();
-    }
-}
-void save_locked(const Sessions& all) {
-    json out = json::object();
-    for (const auto& [distro, rows] : all.rows) {
-        json kept = rows;
-        for (auto& row : kept)
-            row.erase("run");
-        out[distro] = std::move(kept);
-    }
-    nebula::json_io::atomic_write_json(sessions_file(), out);
-}
-
-std::string distro_of(const std::string& chat) {
-    auto& all = sessions();
-    std::lock_guard<std::mutex> lock(all.mutex);
-    load_locked(all);
-    const auto found = all.distro_of.find(chat);
-    return found == all.distro_of.end() ? "" : found->second;
-}
 void claim(const std::string& chat, const std::string& distro) {
-    if (chat.empty() || chat_exists(chat))
+    if (!is_transient_chat(chat))
         return;
-    auto& all = sessions();
-    std::lock_guard<std::mutex> lock(all.mutex);
-    load_locked(all);
-    all.distro_of[chat] = distro;
-    all.rows.try_emplace(distro, json::array()); // its sessions are listed from now on
-}
-void forget(const std::string& chat) {
-    auto& all = sessions();
-    std::lock_guard<std::mutex> lock(all.mutex);
-    const auto found = all.distro_of.find(chat);
-    if (found == all.distro_of.end())
-        return;
-    auto& rows = all.rows[found->second];
-    json kept = json::array();
-    for (auto& row : rows)
-        if (text(row, "name") != chat)
-            kept.push_back(row);
-    rows = std::move(kept);
-    all.distro_of.erase(found);
-    save_locked(all);
+    std::lock_guard<std::mutex> lock(sides().mutex);
+    sides().unsaved[chat] = distro;
 }
 
 std::shared_ptr<Side> side_of(const std::string& distro) {
-    auto& all = sessions();
-    std::lock_guard<std::mutex> lock(all.mutex);
-    auto& side = all.sides[distro];
-    if (!side)
-        side = std::make_shared<Side>(distro);
-    return side;
+    std::lock_guard<std::mutex> lock(sides().mutex);
+    auto& found = sides().all[distro];
+    if (!found)
+        found = std::make_shared<Side>(distro);
+    return found;
+}
+std::vector<std::pair<std::string, std::shared_ptr<Side>>> known_sides() {
+    std::lock_guard<std::mutex> lock(sides().mutex);
+    return {sides().all.begin(), sides().all.end()};
 }
 
-// The distributions that have sessions here.
-std::vector<std::pair<std::string, std::shared_ptr<Side>>> known_sides() {
-    std::vector<std::string> names;
-    {
-        auto& all = sessions();
-        std::lock_guard<std::mutex> lock(all.mutex);
-        load_locked(all);
-        for (const auto& [distro, rows] : all.rows)
-            names.push_back(distro);
+// The distribution a chat runs in; empty when it is here.
+std::string distro_of(const std::string& chat) {
+    // A turn ends where it began, also when the setting has changed since.
+    for (const auto& run : RunRegistry::instance().snapshot())
+        if (run.chat_name == chat)
+            return "";
+    for (const auto& [distro, there] : known_sides())
+        for (const auto& run : there->runs())
+            if (text(run, "chat") == chat)
+                return distro;
+    if (is_transient_chat(chat)) {
+        std::lock_guard<std::mutex> lock(sides().mutex);
+        const auto found = sides().unsaved.find(chat);
+        return found == sides().unsaved.end() ? "" : found->second;
     }
-    std::vector<std::pair<std::string, std::shared_ptr<Side>>> out;
-    for (const auto& name : names)
-        out.emplace_back(name, side_of(name));
-    return out;
+    return side::place(load_session_summary(chat).raw_cwd);
 }
 
 // Paths as Windows names them, and where the session runs.
-void name_folders(json& session, const std::string& distro, bool in_list) {
-    if (const auto cwd = text(session, "cwd"); !cwd.empty() && cwd.front() == '/')
-        session["cwd"] = windows_path({distro, cwd});
-    // Lists group by folder below this runtime's workspace: the home of a
-    // distribution is a folder like any other there.
-    if (in_list)
-        session["workspace_root"] = nebula_workspace_root();
-    else if (const auto root = text(session, "workspace_root"); !root.empty() && root.front() == '/')
-        session["workspace_root"] = windows_path({distro, root});
+void name_folders(json& session, const std::string& distro) {
+    for (const char* key : {"cwd", "workspace_root"})
+        if (const auto path = text(session, key); !path.empty() && path.front() == '/')
+            session[key] = windows_path({distro, path});
     session["wsl"] = distro;
-}
-
-// Its current list, or the saved one while it sleeps or does not answer.
-json rows_of(const std::string& distro, const std::shared_ptr<Side>& side, bool wake = false, bool* read = nullptr) {
-    auto& all = sessions();
-    if (wake || side->up()) {
-        try {
-            json list = RuntimeClient(side->endpoint()).get("/chats").value("chats", json::array());
-            json rows = json::array();
-            for (auto& row : list) {
-                const auto name = text(row, "name");
-                if (name.empty() || chat_exists(name)) // this runtime's own chat keeps the name
-                    continue;
-                name_folders(row, distro, true);
-                rows.push_back(std::move(row));
-            }
-            std::lock_guard<std::mutex> lock(all.mutex);
-            load_locked(all);
-            // One whose folder was just set is not in the list until its first message.
-            for (const auto& row : rows)
-                all.distro_of[text(row, "name")] = distro;
-            json before = all.rows.count(distro) ? all.rows[distro] : json{};
-            all.rows[distro] = rows;
-            if (before != rows)
-                save_locked(all);
-            if (read)
-                *read = true;
-            return rows;
-        } catch (const std::exception& error) {
-            nebula::debug::write("wsl.list_failed", {{"distro", distro}, {"error", error.what()}});
-        }
-    }
-    std::lock_guard<std::mutex> lock(all.mutex);
-    const auto saved = all.rows.find(distro);
-    json rows = saved == all.rows.end() ? json::array() : saved->second;
-    for (auto& row : rows)
-        row.erase("run");
-    return rows;
 }
 
 void Side::follow(const json& event) {
@@ -423,7 +328,6 @@ void Side::follow(const json& event) {
     }
     if (type == "run_status" && event.contains("run") && event["run"].is_object()) {
         const json& run = event["run"];
-        claim(text(run, "chat"), distro_); // a subagent, or one started in WSL itself
         std::lock_guard<std::mutex> lock(mutex_);
         json next = json::array();
         for (const auto& other : runs_)
@@ -432,8 +336,6 @@ void Side::follow(const json& event) {
         if (text(event, "action") != "finished")
             next.push_back(run);
         runs_ = std::move(next);
-    } else if (type == "chat_renamed") {
-        claim(text(event, "chat"), distro_);
     }
     RunStatusBus::instance().publish(event);
 }
@@ -539,21 +441,6 @@ void answer(httplib::Response& response, int status, const std::string& error) {
     response.set_content(json{{"ok", false}, {"error", error}}.dump(), "application/json");
 }
 
-bool same_folder(std::string a, std::string b) {
-    for (auto* path : {&a, &b}) {
-        std::replace(path->begin(), path->end(), '\\', '/');
-        while (path->size() > 1 && path->back() == '/')
-            path->pop_back();
-        std::transform(path->begin(), path->end(), path->begin(), [](unsigned char c) {
-            return static_cast<char>(std::tolower(c));
-        });
-    }
-    return a == b;
-}
-bool windows_folder(const std::string& path) {
-    return path.size() >= 2 && std::isalpha(static_cast<unsigned char>(path[0])) && path[1] == ':';
-}
-
 std::string encoded_path(const std::string& path) {
     std::string out;
     std::size_t start = 1;
@@ -607,8 +494,9 @@ void send(const std::shared_ptr<Exchange>& exchange, httplib::Request request) {
 void adjust(const httplib::Request& request, const std::string& chat, const std::string& distro, httplib::Response& response) {
     if (response.status < 200 || response.status >= 300)
         return;
-    if (request.method == "DELETE" && (request.path == "/chat/" + chat || request.path == "/chat/" + chat + "/transient")) {
-        forget(chat);
+    if (request.method == "DELETE") {
+        std::lock_guard<std::mutex> lock(sides().mutex);
+        sides().unsaved.erase(chat);
         return;
     }
     json body = json::parse(response.body, nullptr, false);
@@ -619,23 +507,23 @@ void adjust(const httplib::Request& request, const std::string& chat, const std:
             claim(created, distro); // a fork, or a session for a shell
     if (chat.empty() || !(body.contains("cwd") || body.contains("workspace_root")))
         return;
-    name_folders(body, distro, false);
+    name_folders(body, distro);
     response.body = body.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
 void relay(const httplib::Request& request, httplib::Response& response, const std::string& chat, const std::string& distro,
            bool asks_first, const std::shared_ptr<StreamSlots>& streams) {
-    const auto side = side_of(distro);
+    const auto there = side_of(distro);
     auto exchange = std::make_shared<Exchange>();
     exchange->done = true; // nothing to stop yet
-    exchange->use = side->use();
+    exchange->use = there->use();
     Endpoint endpoint;
     try {
-        endpoint = side->endpoint();
+        endpoint = there->endpoint();
     } catch (const std::exception& error) {
         return answer(response, 503, error.what());
     }
-    if (asks_first && !side->follows_asks_first())
+    if (asks_first && !there->follows_asks_first())
         return answer(response, 503,
                       "Nubols in " + distro + " (WSL) is an older version that cannot ask first. Close it, then try again.");
 
@@ -646,9 +534,9 @@ void relay(const httplib::Request& request, httplib::Response& response, const s
     for (const auto& [key, value] : request.params) {
         if (key == "wsl")
             continue;
-        const auto folder = key == "cwd" || key == "folder" || key == "path" ? parse_folder(value) : std::nullopt;
-        sent.path +=
-            separator + httplib::encode_uri_component(key) + "=" + httplib::encode_uri_component(folder ? folder->path : value);
+        const bool folder = key == "cwd" || key == "folder" || key == "path";
+        sent.path += separator + httplib::encode_uri_component(key) + "=" +
+                     httplib::encode_uri_component(folder ? linux_path(value, distro) : value);
         separator = '&';
     }
     sent.headers = {{"Host", "localhost"}, {"Authorization", "Bearer " + endpoint.token}};
@@ -660,8 +548,8 @@ void relay(const httplib::Request& request, httplib::Response& response, const s
     sent.body = request.body;
     if (request.path == "/chat/" + chat + "/cwd") {
         json body = json::parse(request.body, nullptr, false);
-        if (const auto folder = parse_folder(text(body, "path"))) {
-            body["path"] = folder->path;
+        if (const auto path = text(body, "path"); !path.empty()) {
+            body["path"] = linux_path(path, distro);
             sent.body = body.dump();
         }
     }
@@ -741,186 +629,112 @@ void relay(const httplib::Request& request, httplib::Response& response, const s
 
 } // namespace
 
-std::optional<Folder> parse_folder(const std::string& path) {
-    std::string plain = path;
-    std::replace(plain.begin(), plain.end(), '\\', '/');
-    std::string lower = plain;
-    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) {
-        return static_cast<char>(std::tolower(c));
-    });
-    for (const std::string prefix : {"//wsl.localhost/", "//wsl$/"}) {
-        if (lower.rfind(prefix, 0) != 0)
-            continue;
-        const auto end = std::min(plain.find('/', prefix.size()), plain.size());
-        Folder folder{plain.substr(prefix.size(), end - prefix.size()), plain.substr(end)};
-        if (!valid_distro(folder.distro))
-            return std::nullopt;
-        // Windows ignores case in the name; WSL lists the right one.
-        for (const auto& known : nebula::platform::wsl_distributions())
-            if (same_folder(known, folder.distro))
-                folder.distro = known;
-        while (folder.path.size() > 1 && folder.path.back() == '/')
-            folder.path.pop_back();
-        if (folder.path.empty())
-            folder.path = "/";
-        return folder;
-    }
-    return std::nullopt;
-}
-
-std::string windows_path(const Folder& folder) {
-    std::string path = folder.path;
-    std::string out;
-    if (path.size() >= 6 && path.rfind("/mnt/", 0) == 0 && std::isalpha(static_cast<unsigned char>(path[5])) &&
-        (path.size() == 6 || path[6] == '/')) {
-        out = std::string(1, static_cast<char>(std::toupper(static_cast<unsigned char>(path[5])))) + ":";
-        path = path.size() == 6 ? "/" : path.substr(6);
-    } else {
-        out = "//wsl.localhost/" + folder.distro;
-    }
-    out += path;
-    std::replace(out.begin(), out.end(), '/', '\\');
-    return out;
-}
-
-void remember_setup(const std::string& directory) {
-    const char* program = std::getenv("NUBOLS_WSL_RUNTIME");
-    if (!program || !*program)
-        return;
-    const std::string file = directory + "/wsl.json";
-    if (std::string(program) == "off") { // everything runs on Windows; the saved lists stay
-        std::error_code ignored;
-        std::filesystem::remove(file, ignored);
-        return;
-    }
-    json setup = nebula::json_io::load_object(file);
-    const json before = setup;
-    setup["runtime"] = program;
-    // The distribution the app used until now: its sessions are listed too.
-    const char* distro = std::getenv("NUBOLS_WSL_DISTRO");
-    if (distro && valid_distro(distro)) {
-        setup["listed"] = distro;
-        for (const auto& [key, variable] : {std::pair{"users", "NUBOLS_WSL_USER"}, std::pair{"claude", "NUBOLS_WSL_CLAUDE"}})
-            if (const char* value = std::getenv(variable); value && *value)
-                setup[key][distro] = value;
-        // Changes each time the app stops running there: its list may have grown.
-        if (const char* left = std::getenv("NUBOLS_WSL_LEFT"); left && *left)
-            setup["left"] = left;
-    }
-    if (setup != before)
-        nebula::json_io::atomic_write_json(file, setup);
-}
-
+namespace {
 bool available() {
-    std::error_code error;
-    return std::filesystem::is_regular_file(setup_file(), error);
+    return !side::setup().program.empty();
 }
+} // namespace
 
 void start() {
-    if (!available())
+    if (side::joined())
         return;
-    const json setup = nebula::json_io::load_object(setup_file());
-    const auto listed = text(setup, "listed"), left = text(setup, "left");
-    if (!valid_distro(listed))
-        return;
-    auto& all = sessions();
-    std::lock_guard<std::mutex> lock(all.mutex);
-    load_locked(all);
-    if (all.stopped || all.listing || Clock::now() < all.retry_at || (all.rows.count(listed) && text(setup, "read") == left))
-        return;
-    if (all.first_lists.joinable())
-        all.first_lists.join(); // it is done: `listing` is the last it sets
-    all.listing = true;
-    all.retry_at = Clock::now() + std::chrono::minutes(1);
-    all.first_lists = std::thread([&all, listed, left] {
-        bool read = false;
-        rows_of(listed, side_of(listed), true, &read);
-        if (read) {
-            json now = nebula::json_io::load_object(setup_file());
-            if (!now.empty()) {
-                now["read"] = left;
-                nebula::json_io::atomic_write_json(setup_file(), now);
+    // Hooks are watched here alone, or each would fire twice: one for a session
+    // in WSL is handed over.
+    set_hook_forwarder([](const std::string& chat, const std::string& hook, const std::string& source, const std::string& content) {
+        const auto distro = distro_of(chat);
+        if (distro.empty())
+            return false;
+        TaskSupervisor::instance().start("wsl-hook:" + chat, [=] {
+            try {
+                const auto there = side_of(distro);
+                const auto awake = there->use();
+                RuntimeClient(there->endpoint())
+                    .post("/runtime/hook", {{"chat", chat}, {"hook", hook}, {"source", source}, {"content", content}});
+            } catch (const std::exception& error) {
+                nebula::debug::write("wsl.hook_failed", {{"distro", distro}, {"chat", chat}, {"error", error.what()}});
             }
-            RunStatusBus::instance().publish({{"type", "chats_changed"}}); // frontends read their list again
-        }
-        all.listing = false;
+        });
+        return true;
+    });
+}
+
+void setup_routes(httplib::Server& server) {
+    if (!side::joined())
+        return;
+    server.Post("/runtime/hook", [](const httplib::Request& request, httplib::Response& response) {
+        const json body = json::parse(request.body, nullptr, false);
+        const bool sent = push_chat_hook(text(body, "chat"), text(body, "hook"), text(body, "content"), text(body, "source"));
+        response.status = sent ? 202 : 400;
+        response.set_content(json{{"ok", sent}}.dump(), "application/json");
     });
 }
 
 void stop() noexcept {
-    auto& all = sessions();
-    std::map<std::string, std::shared_ptr<Side>> sides;
-    std::thread first;
-    {
-        std::lock_guard<std::mutex> lock(all.mutex);
-        all.stopped = true;
-        sides = all.sides;
-        first = std::move(all.first_lists);
-    }
+    set_hook_forwarder({});
     std::vector<std::thread> closing;
-    for (auto& [distro, side] : sides)
-        closing.emplace_back([side = side] {
-            side->close();
+    for (auto& [distro, there] : known_sides())
+        closing.emplace_back([there = there] {
+            there->close();
         });
     for (auto& thread : closing)
         thread.join();
-    if (first.joinable())
-        first.join();
 }
 
 bool pass_on(const httplib::Request& request, httplib::Response& response, bool asks_first,
              const std::shared_ptr<StreamSlots>& streams) {
     if (!available())
         return false;
-    std::string chat = chat_in(request.path);
-    std::string distro = chat.empty() ? "" : distro_of(chat);
-    if (request.method == "PUT" && request.path == "/chat/" + chat + "/cwd") {
-        const auto path = text(json::parse(request.body, nullptr, false), "path");
-        const auto folder = parse_folder(path);
-        const std::string advice = " Start a new session to work there.";
-        if (!distro.empty() && folder && folder->distro != distro) {
-            answer(response, 409, "This session runs in " + distro + " (WSL), and that folder is in " + folder->distro + "." + advice);
-            return true;
-        }
-        if (!distro.empty() && windows_folder(path)) {
-            std::string current;
-            try {
-                current =
-                    text(RuntimeClient(side_of(distro)->endpoint()).get(nebula::client::route({"chat", chat, "session"})), "cwd");
-            } catch (const std::exception&) {
+    const std::string chat = chat_in(request.path);
+    std::string distro;
+    if (!chat.empty()) {
+        distro = distro_of(chat);
+        if (request.method == "PUT" && request.path == "/chat/" + chat + "/cwd")
+            if (const auto path = text(json::parse(request.body, nullptr, false), "path"); !path.empty()) {
+                // The new folder decides, once nothing runs where it was.
+                const auto next = side::place(path);
+                if (next != distro) {
+                    const auto here = RunRegistry::instance().snapshot();
+                    bool runs = std::any_of(here.begin(), here.end(), [&](const auto& run) {
+                        return run.chat_name == chat;
+                    });
+                    for (const auto& [name, there] : known_sides())
+                        for (const auto& run : there->runs())
+                            runs = runs || text(run, "chat") == chat;
+                    if (runs) {
+                        answer(response, 409, "This session is working. Move it once it has finished.");
+                        return true;
+                    }
+                }
+                if (next.empty() && is_transient_chat(chat)) {
+                    std::lock_guard<std::mutex> lock(sides().mutex);
+                    sides().unsaved.erase(chat);
+                }
+                distro = next;
+                if (!distro.empty()) {
+                    relay(request, response, chat, distro, asks_first, streams);
+                    if (response.status >= 200 && response.status < 300)
+                        claim(chat, distro);
+                    return true;
+                }
             }
-            if (!same_folder(windows_path({distro, current}), path)) {
-                answer(response, 409, "This session runs in " + distro + " (WSL), and that folder is on Windows." + advice);
-                return true;
-            }
-            const_cast<httplib::Request&>(request).body = json{{"path", current}}.dump();
-        }
-        if (distro.empty() && folder) {
-            if (chat_exists(chat)) {
-                answer(response, 409, "This session runs on Windows, and that folder is in " + folder->distro + " (WSL)." + advice);
-                return true;
-            }
-            relay(request, response, chat, folder->distro, asks_first, streams);
-            if (response.status >= 200 && response.status < 300)
-                claim(chat, folder->distro);
-            return true;
-        }
-    }
-    if (distro.empty() && request.has_param("chat"))
+        // Its files are here too: WSL need not wake to delete them.
+        if (!distro.empty() && request.method == "DELETE" && request.path == "/chat/" + chat && !side_of(distro)->up())
+            return false;
+    } else if (request.has_param("chat")) {
         distro = distro_of(request.get_param_value("chat"));
-    if (distro.empty() && chat.empty() && request.has_param("wsl")) {
+    } else if (request.has_param("wsl")) {
         distro = request.get_param_value("wsl");
         if (!valid_distro(distro)) {
             answer(response, 400, "Unknown WSL distribution");
             return true;
         }
-    }
-    if (distro.empty() && request.path == "/files/upload")
-        if (const auto folder = parse_folder(request.get_param_value("cwd")))
-            distro = folder->distro;
-    if (distro.empty() && request.method == "POST" && request.path.rfind("/runs/", 0) == 0) {
-        for (const auto& [name, side] : known_sides())
-            for (const auto& run : side->runs())
+    } else if (request.path == "/files/upload") {
+        distro = side::place(request.get_param_value("cwd"));
+    } else if (request.method == "POST" && request.path == "/chats/transient") {
+        distro = side::place("");
+    } else if (request.method == "POST" && request.path.rfind("/runs/", 0) == 0) {
+        for (const auto& [name, there] : known_sides())
+            for (const auto& run : there->runs())
                 if (request.path == "/runs/" + text(run, "id") + "/cancel")
                     distro = name;
     }
@@ -930,54 +744,24 @@ bool pass_on(const httplib::Request& request, httplib::Response& response, bool 
     return true;
 }
 
-void add_chats(json& list, const char* key) {
-    if (!available())
-        return;
-    start(); // the app may have set WSL up since this runtime began
-    for (const auto& [distro, side] : known_sides())
-        for (auto& row : rows_of(distro, side))
-            list[key].push_back(std::move(row));
-}
-
-void add_search(json& page, const std::string& query, int limit, int offset) {
-    if (!available())
-        return;
-    for (const auto& [distro, side] : known_sides()) {
-        try {
-            // Its matches follow the ones before it, also from page to page.
-            const int total = page.value("total", 0);
-            const int shown = static_cast<int>(page["chats"].size());
-            const int from = std::max(0, offset - total);
-            json more =
-                RuntimeClient(side->endpoint())
-                    .get("/chats/search",
-                         {{"q", query}, {"limit", std::to_string(std::max(1, limit - shown))}, {"offset", std::to_string(from)}});
-            if (shown < limit)
-                for (auto& row : more["chats"]) {
-                    name_folders(row, distro, true);
-                    page["chats"].push_back(std::move(row));
+json with_runs(json own, const char* chats) {
+    for (const auto& [distro, there] : known_sides())
+        for (auto run : there->runs()) {
+            own["runs"].push_back(run);
+            if (!chats || !own.contains(chats))
+                continue;
+            for (auto& row : own[chats])
+                if (text(row, "name") == text(run, "chat")) {
+                    run.erase("chat");
+                    row["run"] = run;
                 }
-            page["total"] = total + more.value("total", 0);
-            page["total_chats"] = page.value("total_chats", 0) + more.value("total_chats", 0);
-        } catch (const std::exception& error) {
-            nebula::debug::write("wsl.search_failed", {{"distro", distro}, {"error", error.what()}});
         }
-    }
-}
-
-json with_runs(json own) {
-    if (available())
-        for (const auto& [distro, side] : known_sides())
-            for (const auto& run : side->runs())
-                own["runs"].push_back(run);
     return own;
 }
 
 bool running() {
-    if (!available())
-        return false;
-    for (const auto& [distro, side] : known_sides())
-        if (!side->runs().empty())
+    for (const auto& [distro, there] : known_sides())
+        if (!there->runs().empty())
             return true;
     return false;
 }

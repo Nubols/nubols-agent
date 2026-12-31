@@ -112,7 +112,7 @@ private:
 
     mutable std::mutex mutex_;
     std::condition_variable wake_;
-    std::string name_; // what the owner calls this computer; empty for its Tailscale name
+    std::string name_;         // what the owner calls this computer; empty for its Tailscale name
     std::string icon_, color_; // how the interface shows it; empty for its own choice
     std::vector<Phone> phones_;
     std::optional<Request> request_;

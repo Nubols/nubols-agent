@@ -2,6 +2,7 @@
 #include "runtime/configuration/capabilities.hpp"
 #include "runtime/execution/task_supervisor.hpp"
 #include "runtime/paths.hpp"
+#include "runtime/wsl_side.hpp"
 #include "session/session_manager.hpp"
 #include "util/crypto.hpp"
 #include <filesystem>
@@ -21,6 +22,10 @@ HooksConfig active_hooks() {
     for (const auto& directory : directories) {
         auto config = load_hooks(directory);
         for (auto& hook : config.hooks) {
+            // In WSL only those of projects there: the runtime on Windows, with
+            // the same .nubols folder, sees to the others.
+            if (wsl::joined() && std::filesystem::path(hook.source_file).parent_path() == nebula_root())
+                continue;
             // The same Telegram definition can resolve a different bot token.
             const auto identity = hook.source_id + (hook.event == "telegram" ? config.telegram_token : "");
             if (!seen.insert(identity).second)

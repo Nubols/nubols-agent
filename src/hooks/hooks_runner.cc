@@ -19,6 +19,7 @@
 #include "runtime/execution/task_supervisor.hpp"
 #include "runtime/execution/unread_chats.hpp"
 #include "runtime/harness_messages.hpp"
+#include "runtime/wsl_side.hpp"
 #include "session/session.hpp"
 #include "session/session_manager.hpp"
 
@@ -95,7 +96,8 @@ std::vector<std::string> hook_targets(const std::string& hook_name, bool fire_de
                 continue;
             const auto& hooks = *agent->hooks;
             if (std::find(hooks.begin(), hooks.end(), hook_name) != hooks.end()) {
-                SessionManager::instance().get_or_create(chat_name, agent);
+                if (nebula::runtime::wsl::place(load_session_summary(chat_name).raw_cwd).empty())
+                    SessionManager::instance().get_or_create(chat_name, agent);
                 targets.push_back(chat_name);
             }
         }
@@ -149,6 +151,30 @@ bool push_session_event(const std::string& chat_name, const std::string& prompt,
     }
     g_queue_cv.notify_one();
     return true;
+}
+
+bool push_chat_hook(const std::string& chat_name, const std::string& hook_name, const std::string& prompt, const std::string& source) {
+    if (chat_name.empty() || prompt.empty())
+        return false;
+    {
+        std::lock_guard<std::mutex> lock(g_queue_mtx);
+        g_queue.push({hook_name, false, prompt, source, "", chat_name, false, ""});
+    }
+    g_queue_cv.notify_one();
+    return true;
+}
+
+static std::mutex g_forwarder_mtx;
+static HookForwarder g_forwarder;
+void set_hook_forwarder(HookForwarder forwarder) {
+    std::lock_guard<std::mutex> lock(g_forwarder_mtx);
+    g_forwarder = std::move(forwarder);
+}
+static bool runs_elsewhere(const std::string& chat_name, const WorkItem& item) {
+    if (!item.target_chat.empty())
+        return false; // about something in this runtime
+    std::lock_guard<std::mutex> lock(g_forwarder_mtx);
+    return g_forwarder && g_forwarder(chat_name, item.hook_name, item.source, item.prompt);
 }
 
 void hook_worker_notify() {
@@ -417,6 +443,8 @@ void hook_worker_run() {
         // message history, and event bus so they are fully independent. The
         // supervisor owns these workers and joins them during shutdown.
         for (const auto& chat_name : targets) {
+            if (runs_elsewhere(chat_name, item))
+                continue;
             HookTicket ticket = reserve_hook_ticket(chat_name);
             TaskSupervisor::instance().start("hook:" + chat_name, [chat_name, content, hook_name = item.hook_name,
                                                                    source = item.source, definition_id = item.definition_id,

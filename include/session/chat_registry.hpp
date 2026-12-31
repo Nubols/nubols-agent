@@ -23,6 +23,7 @@ struct ChatEntry {
     bool last_child = true;
     bool has_next_sibling = false;
     std::string agent;
+    std::string wsl;        // the distribution it runs in, for a runtime on Windows
     std::string agent_icon; // the icon and color that agent chose, if any
     std::string agent_color;
     std::string description;

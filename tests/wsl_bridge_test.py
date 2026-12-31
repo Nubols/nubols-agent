@@ -51,9 +51,15 @@ with tempfile.TemporaryDirectory(prefix="nubols-wsl-") as temp:
         write_config(home / ".nubols" / "config.json", json.dumps(
             {"provider": "openai", "model": "mock-model", "url": "http://127.0.0.1:%d/v1/chat/completions" % model.server_port}))
     (linux / "project").mkdir()
+    (windows / ".nubols/agents").mkdir(exist_ok=True)
+    (windows / ".nubols/agents/shared.md").write_text("---\nname: shared\nicon: science\ncolor: orange\nhooks:\n  - morning\n---\n\nOne of both.\n")
+    # Of the other home, which nothing reads.
     (linux / ".nubols/agents").mkdir(exist_ok=True)
-    (linux / ".nubols/agents/there.md").write_text("---\nname: there\nicon: science\ncolor: orange\n---\n\nOnly in WSL.\n")
+    (linux / ".nubols/agents/there.md").write_text("---\nname: there\n---\n\nOnly in WSL.\n")
     (windows / "own").mkdir()
+    # Above the Windows home: neither side looks there.
+    (temp / ".nubols/agents").mkdir(parents=True)
+    (temp / ".nubols/agents/default.md").write_text("---\nmodel: not-this-one\n---\n")
     tools.mkdir()
     starts = temp / "starts"
     (tools / "wsl.exe").write_text("""#!/bin/sh
@@ -123,106 +129,123 @@ cd '%s' && exec env -u NUBOLS_WSL_RUNTIME -u NUBOLS_WSL_DISTRO HOME='%s' WSL_DIS
     threading.Thread(target=follow, daemon=True).start()
 
     # The folder decides.
+    # WSL's own runtime keeps its address apart, one for each Nubols folder.
+    digest = subprocess.run(["cksum"], input=str(windows / ".nubols").encode(), capture_output=True).stdout.split()[0].decode()
+    there = linux / ".local/state/nubols" / digest / "runtime.json"
+    chats = windows / ".nubols/chats"
     status, session = request(main, "PUT", "/chat/in-wsl/cwd", {"path": folder})
     check(status == 200, "a WSL folder starts WSL: %s %s" % (status, session))
     check(session["cwd"] == folder and session["wsl"] == "Ubuntu", "it is named as Windows names it: %s" % session.get("cwd"))
+    check(there.exists(), "WSL's runtime runs beside this one")
     status, reply = request(main, "POST", "/chat/in-wsl", {"message": "hello"}, raw=True)
     check(status == 200 and b"one" in reply and b"three" in reply, "a message there streams back: %s %r" % (status, reply[:200]))
     check(request(main, "POST", "/chat/plain", {"message": "hello"}, raw=True)[0] == 200, "a message here")
-    check((linux / ".nubols/chats/in-wsl.json").exists() and not (windows / ".nubols/chats/in-wsl.json").exists(), "it is kept in WSL")
-    check((windows / ".nubols/chats/plain.json").exists(), "the other here")
+    check((chats / "in-wsl.json").exists() and (chats / "plain.json").exists(), "both are kept in one folder")
+    check(not (linux / ".nubols/chats/in-wsl.json").exists(), "nothing in the other home")
+    check(json.loads((chats / "in-wsl.session").read_text())["cwd"] == folder, "its folder is saved as Windows names it")
     listed = rows()
-    check(set(listed) == {"in-wsl", "plain"}, "one list: %s" % list(listed))
+    check(set(listed) == {"in-wsl", "plain"}, "one list, each once: %s" % list(listed))
     check(listed["in-wsl"]["wsl"] == "Ubuntu" and "wsl" not in listed["plain"], "it says which run in WSL")
-    check(listed["in-wsl"]["workspace_root"] == listed["plain"]["workspace_root"], "folders group in one list")
+    check(listed["in-wsl"]["cwd"] == folder, "and their folder: %s" % listed["in-wsl"]["cwd"])
     check(any(e.get("run", {}).get("chat") == "in-wsl" for e in events if e["type"] == "run_status"), "its runs are followed")
 
-    # An agent only WSL has shows its own icon in the list.
-    check(request(main, "PUT", "/chat/in-wsl/agent", {"agent": "there"})[0] == 200, "an agent there")
+    # One set of agents and settings.
+    names = lambda query: {a["name"] for a in request(main, "GET", "/agents" + query)[1]["agents"]}
+    check("shared" in names("") and names("") == names("?wsl=Ubuntu"), "the same agents: %s %s" % (names(""), names("?wsl=Ubuntu")))
+    check(request(main, "PUT", "/chat/in-wsl/agent", {"agent": "shared"})[0] == 200, "an agent there")
     looks = lambda: {key: rows()["in-wsl"].get(key) for key in ("agent", "agent_icon", "agent_color")}
-    wait(lambda: looks() == {"agent": "there", "agent_icon": "science", "agent_color": "orange"}, "the list names its icon: %s" % looks())
-    check("agent_icon" not in rows()["plain"], "none without an agent")
+    check(looks() == {"agent": "shared", "agent_icon": "science", "agent_color": "orange"}, "the list names its icon: %s" % looks())
 
-    # A session stays on its side.
-    check(request(main, "PUT", "/chat/plain/cwd", {"path": folder})[0] == 409, "a session here cannot move into WSL")
-    check(request(main, "PUT", "/chat/in-wsl/cwd", {"path": "C:\\Users"})[0] == 409, "nor one there out of it")
-    check(request(main, "PUT", "/chat/in-wsl/cwd", {"path": folder})[0] == 200, "it can move inside WSL")
+    # Hooks are watched here alone, and run where their session does.
+    hooks = windows / ".nubols/hooks.json"
+    watched = windows / "watched.txt"
+    watched.write_text("a")
+    hooks.write_text(json.dumps({"hooks": [{"name": "morning", "event": "file", "path": str(watched), "prompt": "It changed."}]}))
+    time.sleep(3)
+    watched.write_text("changed")
+    fired = lambda: (chats / "in-wsl.json").read_text().count("It changed.")
+    wait(fired, "a hook reaches its session in WSL", 20)
+    time.sleep(3)
+    check(fired() == 1, "once: %d" % fired())
+    hooks.unlink()
+
+    # A session moves with its folder.
+    check(request(main, "PUT", "/chat/plain/cwd", {"path": folder})[0] == 200 and rows()["plain"]["wsl"] == "Ubuntu", "into WSL")
+    check(b"three" in request(main, "POST", "/chat/plain", {"message": "again"}, raw=True)[1], "and goes on there")
+    check((chats / "plain.json").read_text().count('"hello"') == 1, "with what it said before")
+    check(request(main, "PUT", "/chat/plain/cwd", {"path": str(windows / "own")})[0] == 200 and "wsl" not in rows()["plain"], "and back")
 
     # The rest of the interface.
     found = request(main, "GET", "/chats/search?q=hello&limit=20&offset=0")[1]
-    check({c["name"] for c in found["chats"]} == {"in-wsl", "plain"} and found["total"] == 2, "search finds both: %s" % found)
-    page = [request(main, "GET", "/chats/search?q=hello&limit=1&offset=%d" % i)[1]["chats"][0]["name"] for i in (0, 1)]
-    check(set(page) == {"in-wsl", "plain"}, "page by page: %s" % page)
+    check({c["name"] for c in found["chats"]} == {"in-wsl", "plain"} and found["total"] == 2, "search finds both once: %s" % found)
     check(request(main, "PUT", "/chat/in-wsl/title", {"title": "There"})[0] == 200 and rows()["in-wsl"]["display_name"] == "There", "rename")
     created = request(main, "POST", "/chats/transient?wsl=Ubuntu")[1]["chat"]
     check(request(main, "GET", "/chat/%s/session" % created)[1]["wsl"] == "Ubuntu", "a shell's session there")
+    host = request(main, "GET", "/runtime/capabilities")[1]["host"]
+    check(host.get("mode") == "folder", "it says how sessions are placed: %s" % host)
     check(request(main, "GET", "/runtime/capabilities?wsl=Ubuntu")[1]["host"].get("wsl") == "Ubuntu", "?wsl= asks WSL")
     check(request(main, "GET", "/models?wsl=-x")[0] == 400, "not any name")
     check(request(main, "GET", "/chat/in-wsl", headers={"Authorization": "Bearer no"})[0] == 401, "the token still decides")
+    check(request(main, "POST", "/runtime/hook", {"chat": "plain", "content": "x"})[0] == 404, "only WSL's runtime takes hooks")
     connection = http.client.HTTPConnection("127.0.0.1", main["port"], timeout=10)
     connection.request("POST", "/files/upload?name=a.txt&cwd=" + quote(folder), b"text", {"Authorization": "Bearer " + main["token"]})
     path = json.loads(connection.getresponse().read())["path"]
-    check(path.startswith(str(linux)) and Path(path).read_text() == "text", "an attachment lands there: " + path)
+    check(path.startswith(str(temp)) and Path(path).read_text() == "text", "an attachment lands there: " + path)
 
-    # A run there can be seen and stopped here.
+    # A run there can be seen and stopped here, and its session stays meanwhile.
     turn = threading.Thread(target=lambda: request(main, "POST", "/chat/in-wsl", {"message": "be slow"}, raw=True))
     turn.start()
     run = wait(lambda: next((r for r in request(main, "GET", "/runs")[1]["runs"] if r["chat"] == "in-wsl"), None), "its run is listed")
+    check((rows()["in-wsl"].get("run") or {}).get("id") == run["id"], "also in the list: %s" % rows()["in-wsl"].get("run"))
+    check(request(main, "PUT", "/chat/in-wsl/cwd", {"path": str(windows / "own")})[0] == 409, "it cannot move while it works")
     began = time.time()
     check(request(main, "POST", "/runs/%s/cancel" % run["id"])[0] == 200, "and stopped")
     turn.join(15)
     check(not turn.is_alive() and time.time() - began < 3, "at once")
 
-    # Closed and opened again: listed without starting WSL.
+    # Closed and opened again: everything is listed without starting WSL.
     check(starts.read_text().split() == ["Ubuntu"], "WSL started once: %s" % starts.read_text())
     first.stdin.close()
     wait(lambda: not (windows / ".nubols/runtime.json").exists(), "the runtime ends without a frontend")
-    wait(lambda: not (linux / ".nubols/runtime.json").exists(), "and then the one in WSL")
+    wait(lambda: not there.exists(), "and then the one in WSL")
     third, main = attach()
-    check(rows()["in-wsl"]["display_name"] == "There" and starts.read_text().split() == ["Ubuntu"], "the list is there with WSL asleep")
-    check(rows()["in-wsl"].get("agent_icon") == "science", "with its agent's icon")
+    check(rows()["in-wsl"]["display_name"] == "There" and rows()["in-wsl"]["agent_icon"] == "science", "the list is there with WSL asleep")
+    check(request(main, "GET", "/chats/search?q=hello&limit=20&offset=0")[1]["total"] == 2, "and so is search")
+    check(starts.read_text().split() == ["Ubuntu"], "which stays asleep")
     check("three" in json.dumps(request(main, "GET", "/chat/in-wsl")[1]) and len(starts.read_text().split()) == 2, "opening one wakes it")
-    deleted = request(main, "DELETE", "/chat/in-wsl")
-    check(deleted[0] in (200, 204) and "in-wsl" not in rows(), "deleting: %s %s" % (deleted, list(rows())))
-    check(not (linux / ".nubols/chats/in-wsl.json").exists(), "deletes it there")
     third.stdin.close()
     wait(lambda: not (windows / ".nubols/runtime.json").exists(), "the second ends too")
-    wait(lambda: not (linux / ".nubols/runtime.json").exists(), "and WSL's")
+    wait(lambda: not there.exists(), "and WSL's")
 
-    # WSL that does not start says so.
-    working = (tools / "wsl.exe").read_text()
+    # The setting changes only where sessions run: never which there are.
+    def with_mode(mode, **extra):
+        process, details = attach(NUBOLS_WSL_RUNTIME=binary, NUBOLS_WSL_MODE=mode, **extra)
+        return process, details
+    everything = {"in-wsl", "plain"}
+    alone, main = with_mode("windows")
+    check(set(rows()) == everything and not any(row.get("wsl") for row in rows().values()), "always Windows lists all, here: %s" % rows())
+    check("shared" in names("") and rows()["in-wsl"]["agent_icon"] == "science", "with their agents")
+    running, joined = with_mode("wsl", NUBOLS_WSL_DISTRO="Ubuntu")
+    check(joined["port"] == main["port"], "a running runtime learns of the change")
+    check(set(rows()) == everything and all(row.get("wsl") == "Ubuntu" for row in rows().values()), "always WSL lists all, there: %s" % rows())
+    check(rows()["plain"]["cwd"] == str(windows / "own"), "in the same folders: %s" % rows()["plain"]["cwd"])
+    check("shared" in names(""), "with the same agents")
+    check(b"three" in request(main, "POST", "/chat/plain", {"message": "in Linux now"}, raw=True)[1], "a session goes on in WSL")
+    check(b"three" in request(main, "POST", "/chat/brand-new", {"message": "new"}, raw=True)[1], "a new one starts there")
+    check(request(main, "GET", "/chat/plain/session")[1]["model"] == "mock-model", "with the same default agent")
+    check(rows()["brand-new"].get("wsl") == "Ubuntu" and there.exists(), "it says so")
+    for process in (alone, running):
+        process.stdin.close()
+    wait(lambda: not (windows / ".nubols/runtime.json").exists(), "it ends")
+    wait(lambda: not there.exists(), "and WSL's")
+
+    # WSL that does not start says so, and what is saved can still be deleted.
     (tools / "wsl.exe").write_text("#!/bin/sh\necho 'There is no distribution with that name.' >&2\nexit 1\n")
-    last, main = attach()
+    last, main = with_mode("folder")
     status, refused = request(main, "PUT", "/chat/other/cwd", {"path": folder})
     check(status == 503 and "There is no distribution" in refused["error"], "the reason is shown: %s %s" % (status, refused))
+    check(request(main, "DELETE", "/chat/in-wsl")[0] in (200, 204) and "in-wsl" not in rows(), "deleting needs no WSL")
+    check(not (chats / "in-wsl.json").exists(), "and is for good")
     last.stdin.close()
     wait(lambda: not (windows / ".nubols/runtime.json").exists(), "the last ends")
-
-    # "off" runs everything on this side, and hides what is in WSL.
-    known = (windows / ".nubols/wsl-sessions.json").read_text()
-    alone, main = attach(NUBOLS_WSL_RUNTIME="off")
-    host = request(main, "GET", "/runtime/capabilities")[1]["host"]
-    check("distributions" not in host and not any(row.get("wsl") for row in rows().values()), "only this side: %s" % host)
-    check((windows / ".nubols/wsl-sessions.json").read_text() == known, "what was listed is kept for later")
-
-    # WSL set up while this runtime runs, after a session was made there alone.
-    (tools / "wsl.exe").write_text(working)
-    there = subprocess.Popen([binary, "--local-runtime"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={**env, "HOME": str(linux), "WSL_DISTRO_NAME": "Ubuntu"}, cwd=linux)
-    own = json.loads(there.stdout.readline())
-    request(own, "POST", "/chat/made-there", {"message": "hello"}, raw=True)
-    there.stdin.close()
-    def join(left):
-        process, details = attach(NUBOLS_WSL_RUNTIME=binary, NUBOLS_WSL_DISTRO="Ubuntu", NUBOLS_WSL_LEFT=left)
-        check(details["port"] == main["port"], "it joins the running one")
-        return process
-    joined = join("1")
-    wait(lambda: "made-there" in rows(), "its sessions appear without a restart")
-    check(rows()["made-there"]["wsl"] == "Ubuntu", "as WSL's")
-    count = len(starts.read_text().split())
-    rows(), join("1").stdin.close(), rows()
-    check(len(starts.read_text().split()) == count, "read once")
-    joined.stdin.close()
-    alone.stdin.close()
-    wait(lambda: not (windows / ".nubols/runtime.json").exists(), "it ends")
-    wait(lambda: not (linux / ".nubols/runtime.json").exists(), "and WSL's")
 print("PASS")

@@ -75,7 +75,7 @@ void load_runtime(const CliOptions& cli) {
     // message on a remote workspace can't be diagnosed after a restart otherwise.
     if (cli.debug || cli.server_mode) {
         const auto log_path =
-            cli.debug ? nebula::runtime::nebula_root() / "nubols-debug.log" : nebula::runtime::nebula_root() / "logs" / "server.log";
+            cli.debug ? nebula::runtime::state_root() / "nubols-debug.log" : nebula::runtime::state_root() / "logs" / "server.log";
         std::error_code ignored;
         std::filesystem::create_directories(log_path.parent_path(), ignored);
         nebula::debug::initialize(log_path);
@@ -374,7 +374,9 @@ int run_shared_runtime(const CliOptions& cli) {
     const fs::path root = nebula::runtime::resolve_nebula_dir(cli.nebula_dir);
     std::error_code ec;
     fs::create_directories(root, ec);
-    const fs::path endpoint_file = root / "runtime.json";
+    const char* own_state = std::getenv("NUBOLS_STATE_DIR"); // as state_root, before the paths are set
+    const fs::path state = own_state && *own_state ? fs::path(own_state) : root;
+    const fs::path endpoint_file = state / "runtime.json";
     // Held for the whole run: one shared runtime per directory.
     std::unique_ptr<nebula::platform::ExclusiveFileLock> owner;
     try {
@@ -402,13 +404,14 @@ int run_shared_runtime(const CliOptions& cli) {
         security.allowed_origins = shared_origins();
         if (security.bearer_token.empty())
             throw std::runtime_error("Cannot create the runtime token");
-        const auto phones = std::make_shared<nebula::http::PhoneAccess>(root / "phone-access.json");
+        const auto phones = std::make_shared<nebula::http::PhoneAccess>(state / "phone-access.json");
         security.phones = phones;
         httplib::Server server;
         setup_http_api(server, security);
         phones->setup_routes(server);
         nebula::http::setup_connections_routes(server);
         serve_leases(server);
+        nebula::http::wsl::setup_routes(server);
         set_serve_mode(true);
         set_hooks_follow_focus(true);
         set_session_prompt_sink(push_session_event);

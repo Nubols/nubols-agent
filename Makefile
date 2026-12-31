@@ -130,6 +130,7 @@ CORE_SRCS = \
     $(SRC_DIR)/runtime/runtime_info.cc \
     $(SRC_DIR)/runtime/documentation.cc \
     $(SRC_DIR)/runtime/paths.cc \
+    $(SRC_DIR)/runtime/wsl_side.cc \
     $(SRC_DIR)/runtime/execution/task_supervisor.cc \
     $(SRC_DIR)/security/security_mode.cc \
     $(PLATFORM_SRCS) \

@@ -203,9 +203,7 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     // ── List sessions ─────────────────────────────────────────────────────────
     svr.Get("/sessions", [](const httplib::Request&, httplib::Response& res) {
         set_cors(res);
-        json out = chat_registry_json();
-        nebula::http::wsl::add_chats(out, "chats");
-        out = nebula::http::wsl::with_runs(std::move(out));
+        json out = nebula::http::wsl::with_runs(chat_registry_json(), "chats");
         out["sessions"] = out.value("chats", json::array());
         out.erase("chats");
         res.set_content(out.dump(), "application/json");
@@ -939,8 +937,7 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
             const int limit = integer("limit", 20), offset = integer("offset", 0);
             if (query.size() > 512 || limit < 1 || limit > 100)
                 throw std::invalid_argument("invalid search parameters");
-            json page = search_chats(query, limit, offset);
-            nebula::http::wsl::add_search(page, query, limit, offset);
+            const json page = search_chats(query, limit, offset);
             res.set_content(page.dump(), "application/json");
         } catch (const std::invalid_argument&) {
             res.status = 400;
@@ -954,9 +951,7 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
     svr.Get("/chats", [](const httplib::Request& req, httplib::Response& res) {
         set_cors(res);
         if (req.get_param_value("view") != "selection") {
-            json list = chat_registry_json();
-            nebula::http::wsl::add_chats(list, "chats");
-            res.set_content(nebula::http::wsl::with_runs(std::move(list)).dump(), "application/json");
+            res.set_content(nebula::http::wsl::with_runs(chat_registry_json(), "chats").dump(), "application/json");
             return;
         }
         const auto scope = req.get_param_value("scope");

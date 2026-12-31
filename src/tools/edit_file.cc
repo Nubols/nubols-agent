@@ -101,7 +101,7 @@ static std::string edit_lock_target(const fs::path& path) {
         identity = fs::absolute(path).lexically_normal();
     std::ostringstream name;
     name << std::hex << std::hash<std::string>{}(identity.string());
-    return (nebula::runtime::nebula_root() / "locks" / "edits" / name.str()).string();
+    return (nebula::runtime::state_root() / "locks" / "edits" / name.str()).string();
 }
 
 static nebula::Json handle_edit_file_impl(const nebula::Json& args, const ToolContext& context) {

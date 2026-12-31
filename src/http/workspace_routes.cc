@@ -4,6 +4,7 @@
 #include "platform/fs.hpp"
 #include "platform/process.hpp"
 #include "runtime/pasted_images.hpp"
+#include "runtime/wsl_side.hpp"
 #include "session/session_manager.hpp"
 
 #include <algorithm>
@@ -43,8 +44,19 @@ static bool resolve_no_symlink_dir(const fs::path& root, const fs::path& relativ
     return true;
 }
 
-static bool attachment_folder(const std::string& cwd, fs::path& folder, bool create) {
+// The home folder that holds a project. In WSL that is Windows' or its own.
+static fs::path home_of(const std::string& cwd) {
+    const auto below = [&](const fs::path& home) {
+        const auto rest = fs::path(cwd).lexically_normal().lexically_relative(home);
+        return !rest.empty() && *rest.begin() != "..";
+    };
     const auto root = fs::absolute(nebula_workspace_root()).lexically_normal();
+    const auto own = fs::path(nebula::platform::home_dir()).lexically_normal();
+    return nebula::runtime::wsl::joined() && !below(root) && below(own) ? own : root;
+}
+
+static bool attachment_folder(const std::string& cwd, fs::path& folder, bool create) {
+    const auto root = home_of(cwd);
     const auto project = (cwd.empty() ? root : (root / fs::path(cwd))).lexically_normal();
     const auto relative = project.lexically_relative(root);
     if (relative.empty() || relative.is_absolute())

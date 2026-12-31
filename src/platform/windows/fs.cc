@@ -104,15 +104,9 @@ bool create_new_file(const fs::path& path, const char* data, std::size_t size, i
 
 struct ExclusiveFileLock::Impl {
     HANDLE handle = INVALID_HANDLE_VALUE;
-    bool locked = false;
     ~Impl() {
-        if (handle != INVALID_HANDLE_VALUE) {
-            if (locked) {
-                OVERLAPPED ov{};
-                UnlockFileEx(handle, 0, 1, 0, &ov);
-            }
+        if (handle != INVALID_HANDLE_VALUE)
             CloseHandle(handle);
-        }
     }
 };
 
@@ -125,40 +119,25 @@ ExclusiveFileLock::ExclusiveFileLock(const std::string& target, std::chrono::mil
     fs::create_directories(absolute.parent_path());
     const auto path = (fs::weakly_canonical(absolute.parent_path()) / (absolute.filename().string() + ".lock")).string();
     const std::wstring wpath = utf8_to_wide(path);
-    impl_->handle = CreateFileW(wpath.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
-                                FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (impl_->handle == INVALID_HANDLE_VALUE)
-        throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), "open persistence lock");
-
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     while (true) {
-        if (stopped && stopped()) {
-            CloseHandle(impl_->handle);
-            impl_->handle = INVALID_HANDLE_VALUE;
+        if (stopped && stopped())
             return;
-        }
-        OVERLAPPED ov{};
-        if (LockFileEx(impl_->handle, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ov)) {
-            impl_->locked = true;
+        // Shared with nobody: whoever has the file open owns the lock. Unlike
+        // LockFileEx, a runtime in WSL that uses this folder respects it too.
+        impl_->handle =
+            CreateFileW(wpath.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (impl_->handle != INVALID_HANDLE_VALUE) {
             if (stopped && stopped()) {
-                UnlockFileEx(impl_->handle, 0, 1, 0, &ov);
-                impl_->locked = false;
                 CloseHandle(impl_->handle);
                 impl_->handle = INVALID_HANDLE_VALUE;
             }
             return;
         }
-        const DWORD err = GetLastError();
-        if (err != ERROR_LOCK_VIOLATION) {
-            CloseHandle(impl_->handle);
-            impl_->handle = INVALID_HANDLE_VALUE;
-            throw std::system_error(static_cast<int>(err), std::system_category(), "acquire persistence lock");
-        }
-        if (timeout.count() >= 0 && std::chrono::steady_clock::now() >= deadline) {
-            CloseHandle(impl_->handle);
-            impl_->handle = INVALID_HANDLE_VALUE;
+        if (const DWORD error = GetLastError(); error != ERROR_SHARING_VIOLATION)
+            throw std::system_error(static_cast<int>(error), std::system_category(), "open persistence lock");
+        if (timeout.count() >= 0 && std::chrono::steady_clock::now() >= deadline)
             throw std::system_error(ETIMEDOUT, std::generic_category(), "persistence lock timeout");
-        }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 }
@@ -166,7 +145,7 @@ ExclusiveFileLock::ExclusiveFileLock(const std::string& target, std::chrono::mil
 ExclusiveFileLock::~ExclusiveFileLock() = default;
 
 bool ExclusiveFileLock::owns_lock() const {
-    return impl_ && impl_->handle != INVALID_HANDLE_VALUE && impl_->locked;
+    return impl_ && impl_->handle != INVALID_HANDLE_VALUE;
 }
 
 bool atomic_write_file(const std::string& path,
@@ -206,7 +185,17 @@ bool atomic_write_file(const std::string& path,
     if (before_rename)
         before_rename();
 
-    if (!MoveFileExW(wtmp.c_str(), wdst.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    // Another program that reads the file is in the way for a moment.
+    bool moved = false;
+    for (int i = 0; !moved && i < 200; ++i) {
+        moved = MoveFileExW(wtmp.c_str(), wdst.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+        const DWORD error = moved ? 0 : GetLastError();
+        if (!moved && error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED)
+            break;
+        if (!moved)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    if (!moved) {
         fs::remove(tmp, ec);
         return false;
     }
@@ -254,6 +243,21 @@ bool executable_on_path(const std::string& program) {
     if (SearchPathW(nullptr, wprog.c_str(), L".exe", MAX_PATH, found, nullptr) > 0)
         return true;
     return SearchPathW(nullptr, wprog.c_str(), nullptr, MAX_PATH, found, nullptr) > 0;
+}
+
+std::string find_command(const std::string& name, bool /*own_only*/) {
+    if (name.empty() || name.find_first_of("/\\") != std::string::npos)
+        return name;
+    std::istringstream path(std::getenv("PATH") ? std::getenv("PATH") : "");
+    std::error_code error;
+    for (std::string dir; std::getline(path, dir, ';');)
+        // npx and many others are .cmd files.
+        for (const char* ending : {"", ".exe", ".com", ".cmd", ".bat"}) {
+            const fs::path file = fs::path(dir) / (name + ending);
+            if (!dir.empty() && (*ending || fs::path(name).has_extension()) && fs::is_regular_file(file, error))
+                return file.string();
+        }
+    return "";
 }
 
 std::string find_program(const std::string& name) {

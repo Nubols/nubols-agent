@@ -13,6 +13,9 @@
 #include <system_error>
 #include <thread>
 #include <unistd.h>
+#ifdef __linux__
+#    include <sys/vfs.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -20,6 +23,17 @@ namespace nebula::platform {
 namespace {
 
 std::atomic<unsigned long> g_tmp_counter{0};
+
+// A Windows disk inside WSL, which programs on Windows use at the same time.
+bool on_windows_disk(const fs::path& directory) {
+#ifdef __linux__
+    struct statfs info {};
+    return statfs(directory.c_str(), &info) == 0 && static_cast<unsigned long>(info.f_type) == 0x01021997UL; // 9p
+#else
+    static_cast<void>(directory);
+    return false;
+#endif
+}
 
 bool write_all(int fd, const char* ptr, std::size_t left) {
     while (left > 0) {
@@ -98,42 +112,51 @@ ExclusiveFileLock::ExclusiveFileLock(const std::string& target, std::chrono::mil
     const auto absolute = fs::absolute(target).lexically_normal();
     fs::create_directories(absolute.parent_path());
     const auto path = fs::weakly_canonical(absolute.parent_path()) / (absolute.filename().string() + ".lock");
-    impl_->fd = open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (impl_->fd < 0)
-        throw std::system_error(errno, std::generic_category(), "open persistence lock");
-    struct stat info {};
-    const int inspected = fstat(impl_->fd, &info);
-    if (inspected != 0 || !S_ISREG(info.st_mode)) {
-        const int error = inspected != 0 ? errno : EINVAL;
-        close(impl_->fd);
+    // Windows keeps its own kind of locks: there, whoever has the file open owns
+    // it, so waiting for it means closing it again.
+    const bool shared_with_windows = on_windows_disk(path.parent_path());
+    const auto release = [&] {
+        if (impl_->fd >= 0)
+            close(impl_->fd);
         impl_->fd = -1;
-        throw std::system_error(error, std::generic_category(), "invalid persistence lock");
-    }
+    };
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     while (true) {
         if (stopped && stopped()) {
-            close(impl_->fd);
-            impl_->fd = -1;
+            release();
             return;
         }
-        if (flock(impl_->fd, LOCK_EX | LOCK_NB) == 0) {
-            if (stopped && stopped()) {
-                close(impl_->fd);
-                impl_->fd = -1;
+        if (impl_->fd < 0) {
+            impl_->fd = open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+            const int error = errno;
+            struct stat info {};
+            if (impl_->fd < 0 && !(shared_with_windows && (error == EACCES || error == EBUSY || error == ENOENT)))
+                throw std::system_error(error, std::generic_category(), "open persistence lock");
+            const int inspected = impl_->fd < 0 ? 0 : fstat(impl_->fd, &info);
+            if (impl_->fd >= 0 && (inspected != 0 || !S_ISREG(info.st_mode))) {
+                const int problem = inspected != 0 ? errno : EINVAL;
+                release();
+                throw std::system_error(problem, std::generic_category(), "invalid persistence lock");
             }
+        }
+        if (impl_->fd >= 0 && flock(impl_->fd, LOCK_EX | LOCK_NB) == 0) {
+            if (stopped && stopped())
+                release();
             return;
         }
-        if (errno == EINTR)
-            continue;
-        const int error = errno;
-        if (error != EWOULDBLOCK && error != EAGAIN) {
-            close(impl_->fd);
-            impl_->fd = -1;
-            throw std::system_error(error, std::generic_category(), "acquire persistence lock");
+        if (impl_->fd >= 0) {
+            const int error = errno;
+            if (error == EINTR)
+                continue;
+            if (error != EWOULDBLOCK && error != EAGAIN) {
+                release();
+                throw std::system_error(error, std::generic_category(), "acquire persistence lock");
+            }
+            if (shared_with_windows)
+                release();
         }
         if (timeout.count() >= 0 && std::chrono::steady_clock::now() >= deadline) {
-            close(impl_->fd);
-            impl_->fd = -1;
+            release();
             throw std::system_error(ETIMEDOUT, std::generic_category(), "persistence lock timeout");
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -183,6 +206,12 @@ bool atomic_write_file(const std::string& path,
         before_rename();
 
     fs::rename(tmp, path, ec);
+    // A program on Windows that reads the file is in the way for a moment.
+    if (ec && on_windows_disk(fs::absolute(target).parent_path()))
+        for (int i = 0; ec && i < 200; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            fs::rename(tmp, path, ec);
+        }
     if (ec) {
         fs::remove(tmp, ec);
         return false;
@@ -237,6 +266,21 @@ bool executable_on_path(const std::string& program) {
         start = end + 1;
     }
     return false;
+}
+
+std::string find_command(const std::string& name, bool own_only) {
+    if (name.empty() || name.find('/') != std::string::npos)
+        return name;
+    std::istringstream path(std::getenv("PATH") ? std::getenv("PATH") : "");
+    for (std::string dir; std::getline(path, dir, ':');) {
+        const std::string file = dir + "/" + name;
+        struct stat info {};
+        if (dir.empty() || (own_only && dir.rfind("/mnt/", 0) == 0))
+            continue;
+        if (stat(file.c_str(), &info) == 0 && S_ISREG(info.st_mode) && access(file.c_str(), X_OK) == 0)
+            return file;
+    }
+    return "";
 }
 
 std::string find_program(const std::string& name) {

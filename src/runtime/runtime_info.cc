@@ -3,6 +3,7 @@
 #include "platform/fs.hpp"
 #include "platform/process.hpp"
 #include "runtime/paths.hpp"
+#include "runtime/wsl_side.hpp"
 #include "util/json_io.hpp"
 #include <algorithm>
 #include <filesystem>
@@ -41,16 +42,16 @@ static json host_json() {
     if (const char* distro = std::getenv("WSL_DISTRO_NAME"); distro && *distro && host["os"] == "linux")
         host["wsl"] = distro;
     // Folders in these run in them (http/wsl_bridge.hpp).
-    std::error_code ignored;
-    if (std::filesystem::is_regular_file(nebula_root() / "wsl.json", ignored))
+    if (const auto setup = wsl::setup(); !setup.program.empty()) {
+        host["mode"] = setup.mode; // where sessions run
         if (auto names = nebula::platform::wsl_distributions(); !names.empty()) {
-            // The one the app used before is the one plain Linux paths mean.
-            const std::string used = nebula::json_io::load_object((nebula_root() / "wsl.json").string()).value("listed", "");
+            // The chosen one is the one plain Linux paths mean.
             std::stable_partition(names.begin(), names.end(), [&](const std::string& name) {
-                return name == used;
+                return name == setup.distro;
             });
             host["distributions"] = names;
         }
+    }
     return host;
 }
 

@@ -7,6 +7,7 @@
 #include "runtime/configuration/mcp_auth.hpp"
 #include "runtime/execution/background_events.hpp"
 #include "runtime/execution/run_context.hpp"
+#include "runtime/wsl_side.hpp"
 #include "session/session.hpp"
 #include "tools/registry.hpp"
 #include "util/json_io.hpp"
@@ -245,12 +246,10 @@ struct MCPProcess : MCPSession {
     }
 };
 
-static std::unique_ptr<MCPProcess> spawn_stdio(const std::string& name, const json& cfg, const std::string& cwd) {
+static std::unique_ptr<MCPProcess> spawn_stdio(const std::string& name, const json& cfg, const std::string& cwd, std::string& error) {
     nebula::platform::SubprocessOptions opts;
     for (auto& a : cfg["command"])
         opts.argv.push_back(a.get<std::string>());
-    if (opts.argv.empty())
-        return nullptr;
     opts.cwd = cwd;
     opts.stdin_pipe = true;
     opts.stdout_pipe = true;
@@ -261,6 +260,14 @@ static std::unique_ptr<MCPProcess> spawn_stdio(const std::string& name, const js
     if (cfg.contains("env") && cfg["env"].is_object())
         for (auto& [k, v] : cfg["env"].items())
             opts.env[k] = expand_env_vars(v.get<std::string>());
+    // On the other side of Windows and WSL when only that one has the program.
+    auto launch = nebula::runtime::wsl::launch(std::move(opts.argv), cwd, std::move(opts.env));
+    if (!launch.error.empty()) {
+        error = launch.error;
+        return nullptr;
+    }
+    opts.argv = std::move(launch.argv);
+    opts.env = std::move(launch.env);
 
     auto child = nebula::platform::Subprocess::spawn(opts);
     if (!child)
@@ -637,9 +644,10 @@ McpLoadResult McpManager::ensure_server(const std::shared_ptr<McpState>& state, 
             return fail("bad HTTP config for MCP: " + name);
         sess = std::move(h);
     } else if (is_stdio) {
-        auto p = spawn_stdio(name, cfg, state->cwd);
+        std::string problem;
+        auto p = spawn_stdio(name, cfg, state->cwd, problem);
         if (!p)
-            return fail("failed to spawn MCP: " + name);
+            return fail("failed to spawn MCP: " + name + (problem.empty() ? "" : ": " + problem));
         sess = std::move(p);
     } else {
         return fail("MCP server '" + name + "' needs 'command' or 'url'");

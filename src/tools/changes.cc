@@ -1,4 +1,5 @@
 #include "tools/changes.hpp"
+#include "runtime/paths.hpp"
 
 #include "platform/fs.hpp"
 #include "platform/process.hpp"
@@ -77,7 +78,7 @@ struct LedgerPaths {
 };
 
 LedgerPaths paths_for(const std::string& workspace_root) {
-    const fs::path base = fs::path(nebula_dir()) / "workspaces" / workspace_key(workspace_root);
+    const fs::path base = nebula::runtime::state_root() / "workspaces" / workspace_key(workspace_root);
     return {base, base / "ledger", base / "changes.json", base / "lock"};
 }
 
@@ -393,7 +394,7 @@ json list_workspace_changes(const std::string& workspace_root, const std::string
     if (workspace_root.empty()) {
         json changes = json::array();
         std::error_code ec;
-        const fs::path workspaces = fs::path(nebula_dir()) / "workspaces";
+        const fs::path workspaces = nebula::runtime::state_root() / "workspaces";
         if (!fs::exists(workspaces, ec))
             return {{"ok", true}, {"changes", changes}};
         for (fs::directory_iterator it(workspaces, ec), end; !ec && it != end; it.increment(ec)) {
@@ -438,7 +439,7 @@ json list_workspace_changes(const std::string& workspace_root, const std::string
 json show_workspace_change(const std::string& workspace_root, const std::string& change_id) {
     if (workspace_root.empty()) {
         std::error_code ec;
-        const fs::path workspaces = fs::path(nebula_dir()) / "workspaces";
+        const fs::path workspaces = nebula::runtime::state_root() / "workspaces";
         for (fs::directory_iterator it(workspaces, ec), end; !ec && it != end; it.increment(ec)) {
             std::string root, error;
             if (!read_text(it->path() / "workspace", root, error))
