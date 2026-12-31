@@ -6,6 +6,7 @@
 #include "cli/runtime_host.hpp"
 #include "cli/shared_runtime.hpp"
 #include "cli/update.hpp"
+#include "platform/process.hpp"
 #include "platform/terminal.hpp"
 #include "runtime/execution/command_owner.hpp"
 #include "runtime/runtime_info.hpp"
@@ -20,6 +21,9 @@ static int run_cli(int argc, char** argv) {
     const int owner_entry = command_owner_entry(argc, argv);
     if (owner_entry >= 0)
         return owner_entry;
+    const int outside_entry = nebula::platform::start_outside_entry(argc, argv);
+    if (outside_entry >= 0)
+        return outside_entry;
     if (argc >= 2 && std::string(argv[1]) == "--internal-private-runtime") {
         std::vector<char*> shifted;
         shifted.reserve(static_cast<std::size_t>(argc));

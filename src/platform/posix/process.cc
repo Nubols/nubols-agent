@@ -73,6 +73,10 @@ bool shares_local_runtime() {
     return true;
 }
 
+int start_outside_entry(int, char**) {
+    return -1; // only Windows has such packages
+}
+
 int detached_exit_status(long long pid) {
     int status = 0;
     if (waitpid(static_cast<pid_t>(pid), &status, WNOHANG) != static_cast<pid_t>(pid))

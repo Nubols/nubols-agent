@@ -35,6 +35,9 @@ std::string executable_path();
 // error appended to `error_log`; nothing else of this process stays open in
 // it. Returns its process ID, or -1 where the platform does not support it.
 long long spawn_detached(const std::vector<std::string>& argv, const std::string& cwd, const std::string& error_log);
+// The program that starts one outside the desktop app's Windows package: the
+// exit status of main when these arguments ask for that, else -1.
+int start_outside_entry(int argc, char** argv);
 // Its exit status once it has ended (128 when a signal ended it); -1 while it runs.
 int detached_exit_status(long long pid);
 // Connects to 127.0.0.1:`port`, sends `request` (a whole HTTP request) and

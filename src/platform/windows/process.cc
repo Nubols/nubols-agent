@@ -11,6 +11,7 @@
 #include <shellapi.h>
 
 #include "command_line.hpp"
+#include "outside_package.hpp"
 
 #include <csignal>
 #include <ctime>
@@ -30,6 +31,13 @@ std::map<DWORD, HANDLE> g_detached;
 long long spawn_detached(const std::vector<std::string>& argv, const std::string& cwd, const std::string& error_log) {
     if (argv.empty())
         return -1;
+    // Where that fails, such as with no desktop running, one inside still works.
+    if (const HANDLE outside = start_outside_wanted() ? start_outside(argv, cwd, error_log) : nullptr) {
+        const DWORD pid = GetProcessId(outside);
+        std::lock_guard<std::mutex> lock(g_detached_mutex);
+        g_detached[pid] = outside;
+        return static_cast<long long>(pid);
+    }
     SECURITY_ATTRIBUTES inherited{};
     inherited.nLength = sizeof(inherited);
     inherited.bInheritHandle = TRUE;

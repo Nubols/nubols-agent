@@ -2,7 +2,8 @@
 # Linux and macOS): frontends starting at once share one, it outlives the one
 # that started it, and it ends once nobody uses it.
 #   powershell -ExecutionPolicy Bypass -File tests\windows_runtime_test.ps1 C:\path\nubols.exe
-param([Parameter(Mandatory)][string]$Binary)
+# -Outside starts it the way the desktop app installed as a Windows package asks for.
+param([Parameter(Mandatory)][string]$Binary, [switch]$Outside)
 $ErrorActionPreference = 'Stop'
 $root = Join-Path ([IO.Path]::GetTempPath()) ('nubols test ' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 $state = Join-Path $root 'state'
@@ -13,6 +14,7 @@ function Attach {
     $info.UseShellExecute = $false; $info.CreateNoWindow = $true
     $info.RedirectStandardInput = $true; $info.RedirectStandardOutput = $true; $info.WorkingDirectory = $root
     $info.EnvironmentVariables['NUBOLS_DIR'] = $state
+    if ($Outside) { $info.EnvironmentVariables['NUBOLS_START_OUTSIDE'] = '1' }
     $info.EnvironmentVariables['NUBOLS_SHARED_RUNTIME_IDLE_SECONDS'] = '2'
     $info.EnvironmentVariables['NUBOLS_MODELS_PREFETCH'] = '0'; $info.EnvironmentVariables['NUBOLS_MODELS_FETCH'] = '0'
     $process = [Diagnostics.Process]::Start($info)
@@ -43,6 +45,9 @@ try {
     Check (@($same).Count -eq 3) 'every frontend gets the same runtime'
     $runtime = (Get-Content (Join-Path $state 'runtime.json') -Raw | ConvertFrom-Json).pid
     Check ($runtime -ne $first.Process.Id -and (Alive $runtime)) 'it is a process of its own'
+    $parent = (Get-CimInstance Win32_Process -Filter "ProcessId=$runtime").ParentProcessId
+    Check (($parent -eq $first.Process.Id) -ne [bool]$Outside) "whoever asked for it is $(if ($Outside) { 'not ' })its parent"
+    Check (-not (Get-ChildItem (Join-Path $state 'logs') -Filter 'start-*')) 'nothing is left of how it was started'
     $refused = $false; try { Invoke-RestMethod "http://127.0.0.1:$($endpoint.port)/chats" -UseBasicParsing | Out-Null } catch { $refused = [int]$_.Exception.Response.StatusCode -eq 401 }
     Check $refused 'it refuses requests without its token'
     $name = Ask $endpoint GET '/runtime/capabilities'; Check ($name.name -eq 'nubols') 'it answers with it'
