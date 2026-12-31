@@ -111,7 +111,8 @@ public:
     void set_runtime(const std::string& chat_name, const std::string& provider, const std::string& url, const std::string& model,
                      const std::string& reasoning_effort = "");
 
-    void set_security_mode(const std::string& chat_name, SecurityMode mode);
+    // Returns what to keep for the session: nothing if it follows its agent.
+    std::optional<SecurityMode> set_security_mode(const std::string& chat_name, SecurityMode mode);
     void set_cwd(const std::string& chat_name, const std::string& cwd);
 
     void set_filters(const std::string& chat_name, std::optional<std::vector<std::string>> skills,

@@ -130,7 +130,7 @@ struct SessionSummary {
     std::string url;
     std::string model;
     std::string reasoning_effort;
-    SecurityMode security_mode = SecurityMode::Default;
+    std::optional<SecurityMode> security_mode; // none: its agent's
     long long cwd_updated_at_ms = 0;
     std::optional<std::vector<std::string>> selected_skills;
     std::optional<std::vector<std::string>> selected_mcps;
@@ -294,8 +294,9 @@ json passive_session_cwd_event(const std::string& previous_cwd, const std::strin
 // where it started is removed.
 void append_session_cwd_event(json& messages, const std::string& previous_cwd, const std::string& current_cwd);
 
-void save_session_security_mode(const std::string& chat_name, SecurityMode mode);
-SecurityMode load_session_security_mode(const std::string& chat_name);
+// None: the session follows its agent's mode. Default is a choice like the others.
+void save_session_security_mode(const std::string& chat_name, std::optional<SecurityMode> mode);
+std::optional<SecurityMode> load_session_security_mode(const std::string& chat_name);
 
 void save_session_filters(const std::string& chat_name, const std::vector<std::string>& skills, const std::vector<std::string>& mcps,
                           bool has_skill_filter, bool has_mcp_filter);

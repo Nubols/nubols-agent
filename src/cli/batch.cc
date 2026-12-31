@@ -143,7 +143,8 @@ static int run_batch_impl(const CliOptions& options, const std::shared_ptr<Batch
     if (!options.security_mode.empty())
         sessions.set_security_mode(chat, *parse_security_mode(options.security_mode));
     const auto session = sessions.get_or_create(chat);
-    save_session_security_mode(chat, session.security_mode);
+    if (!session.inherited_security || session.security_mode != SecurityMode::Default)
+        save_session_security_mode(chat, session.security_mode);
     std::string cwd, error;
     if (!save_session_cwd(chat, session.cwd, cwd, error))
         throw std::runtime_error(error);

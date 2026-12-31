@@ -500,8 +500,8 @@ void configure_session_agent(const std::string& chat, AgentDef agent, const std:
 }
 
 void configure_security_mode(const std::string& chat, SecurityMode mode) {
-    save_session_security_mode(chat, mode);
-    SessionManager::instance().set_security_mode(chat, mode);
+    SessionManager::instance().get_or_create(chat);
+    save_session_security_mode(chat, SessionManager::instance().set_security_mode(chat, mode));
 }
 
 SessionCwdChange configure_session_cwd(const std::string& chat, const std::string& path) {

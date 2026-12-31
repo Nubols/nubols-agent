@@ -1320,21 +1320,19 @@ void append_session_cwd_event(json& messages, const std::string& previous_cwd, c
         messages.push_back(passive_session_cwd_event(from, current_cwd));
 }
 
-void save_session_security_mode(const std::string& chat_name, SecurityMode mode) {
+void save_session_security_mode(const std::string& chat_name, std::optional<SecurityMode> mode) {
     update_session_doc(chat_name, [&](json& s) {
-        if (mode == SecurityMode::Default)
-            s.erase("security_mode");
+        if (mode)
+            s["security_mode"] = security_mode_name(*mode);
         else
-            s["security_mode"] = security_mode_name(mode);
+            s.erase("security_mode");
     });
 }
 
-SecurityMode load_session_security_mode(const std::string& chat_name) {
+std::optional<SecurityMode> load_session_security_mode(const std::string& chat_name) {
     if (is_transient_chat(chat_name))
-        return SecurityMode::Default;
-    const auto sp = load_session_doc(chat_name);
-    auto parsed = parse_security_mode(sp->value("security_mode", "default"));
-    return parsed.value_or(SecurityMode::Default);
+        return std::nullopt;
+    return parse_security_mode(load_session_doc(chat_name)->value("security_mode", ""));
 }
 
 static json string_array(const std::vector<std::string>& values) {
@@ -1967,7 +1965,7 @@ SessionSummary load_session_summary(const std::string& chat_name) {
     out.url = doc.value("url", "");
     out.model = doc.value("model", "");
     out.reasoning_effort = doc.value("reasoning_effort", "");
-    out.security_mode = parse_security_mode(doc.value("security_mode", "default")).value_or(SecurityMode::Default);
+    out.security_mode = parse_security_mode(doc.value("security_mode", ""));
     out.cwd_updated_at_ms = doc.value("cwd_updated_at_ms", 0LL);
     auto read_filter = [&](const char* key) -> std::optional<std::vector<std::string>> {
         if (!doc.contains(key) || !doc[key].is_array())

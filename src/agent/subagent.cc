@@ -54,7 +54,8 @@ json subagent_initial_settings(const std::string& parent, const SessionMeta& met
         initial.cwd = session->cwd;
         initial.workspace_root = session->workspace_root;
         initial.security_mode = session->security_mode;
-        initial.inherited_security = false;
+        // A stricter mode of its own is not loosened by a parent in Default.
+        initial.inherited_security = session->security_mode == SecurityMode::Default;
         if (inherit_runtime) {
             initial.provider = session->effective_provider();
             initial.url = session->effective_url();

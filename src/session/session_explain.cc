@@ -73,8 +73,8 @@ Session persisted_session_snapshot(const std::string& chat_name, const SessionSu
         snapshot.model.clear();
     }
     snapshot.reasoning_effort = summary.reasoning_effort;
-    snapshot.security_mode = summary.security_mode;
-    snapshot.inherited_security = snapshot.security_mode == SecurityMode::Default;
+    snapshot.security_mode = summary.security_mode.value_or(SecurityMode::Default);
+    snapshot.inherited_security = !summary.security_mode;
     snapshot.workspace_root = nebula_workspace_root();
     snapshot.cwd = batch ? batch->resolve_cwd(summary.raw_cwd, summary.workspace_root)
                          : resolve_session_cwd_string(summary.raw_cwd, summary.workspace_root);

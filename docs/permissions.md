@@ -10,7 +10,7 @@ An agent profile selects available tools, tool permissions decide approvals, and
 | `sandbox` | Tool permissions and Bash command policy still apply | File edits and Bash writes are confined as described below |
 | `full` | Available tools run without permission prompts | No added workspace write confinement |
 
-Use `/security default`, `/security sandbox` or `/security full` for the next request. At launch, use `nubols --security sandbox`. HTTP sessions set security through the API; `--security` is not a server-wide override for `--serve`.
+A session follows its agent's mode until you choose another, `default` included. Use `/security default`, `/security sandbox` or `/security full` for the next request. At launch, use `nubols --security sandbox`. HTTP sessions set security through the API; `--security` is not a server-wide override for `--serve`.
 
 Full mode does not restore omitted or denied tools. Explicit `unsafe_commands` blocks still apply. No mode grants operating-system privileges your user lacks.
 

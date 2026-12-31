@@ -2,6 +2,7 @@
 #include "agent/subagent.hpp"
 #include "config/config.hpp"
 #include "remote/tool_protocol.hpp"
+#include "runtime/configuration/configuration.hpp"
 #include "runtime/execution/background_events.hpp"
 #include "runtime/execution/hook_order.hpp"
 #include "runtime/execution/run_registry.hpp"
@@ -401,8 +402,14 @@ int main() {
                 refreshed_default->security_mode == SecurityMode::Sandbox,
             "saving the default profile refreshes live inherited sessions");
     sessions.set_security_mode("default-profile-live", SecurityMode::Default);
-    require(sessions.get("default-profile-live")->security_mode == SecurityMode::Sandbox,
-            "clearing a session security override restores agent inheritance");
+    require(sessions.get("default-profile-live")->security_mode == SecurityMode::Default,
+            "Default is a choice of its own, also with an agent in Sandbox");
+    nebula::runtime::configure_security_mode("chosen-default", SecurityMode::Default);
+    require(!load_session_security_mode("chosen-default"), "with an agent in Default there is nothing to keep");
+    save_session_security_mode("chosen-default", SecurityMode::Default);
+    require(load_session_security_mode("chosen-default") == SecurityMode::Default, "a chosen Default persists");
+    save_session_security_mode("chosen-default", std::nullopt);
+    require(!load_session_security_mode("chosen-default"), "and can be cleared");
 
     save_session_security_mode("default-profile-live", SecurityMode::Full);
     sessions.set_security_mode("default-profile-live", SecurityMode::Full);

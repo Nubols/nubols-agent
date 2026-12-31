@@ -427,8 +427,9 @@ Session SessionManager::get_or_create(const std::string& chat_name, std::optiona
         session.token_budget_tokens = runtime["token_budget_tokens"].get<long long>();
     if (runtime.contains("auto_compact_tokens"))
         session.auto_compact_tokens = runtime["auto_compact_tokens"].get<long long>();
-    session.security_mode = load_session_security_mode(chat_name);
-    session.inherited_security = session.security_mode == SecurityMode::Default;
+    const auto chosen_security = load_session_security_mode(chat_name);
+    session.security_mode = chosen_security.value_or(SecurityMode::Default);
+    session.inherited_security = !chosen_security;
     session.workspace_root = nebula_workspace_root();
     session.cwd = load_session_cwd(chat_name);
     session.cwd_updated_at_ms = load_session_cwd_updated_at_ms(chat_name);
@@ -622,7 +623,7 @@ void SessionManager::refresh_persisted_settings(const std::string& chat_name) co
         const auto security = parse_security_mode(values.value("security_mode", "default"));
         if (!security)
             throw std::runtime_error("Invalid saved security mode");
-        candidate.inherited_security = *security == SecurityMode::Default;
+        candidate.inherited_security = !values.contains("security_mode");
         candidate.security_mode = *security;
     }
     if ((changed("security_mode") || agent_changed) && candidate.inherited_security)
@@ -742,7 +743,7 @@ bool SessionManager::update(const std::string& chat_name, const std::function<vo
 
 void SessionManager::set_agent(const std::string& chat_name, AgentDef def) {
     refresh_persisted_settings(chat_name);
-    const bool inherits_security = load_session_security_mode(chat_name) == SecurityMode::Default;
+    const bool inherits_security = !load_session_security_mode(chat_name);
     const auto inherited_mode = def.security_mode.value_or(default_security_mode());
     std::lock_guard<std::mutex> lock(mtx_);
     sessions_[chat_name].chat_name = chat_name;
@@ -757,7 +758,7 @@ void SessionManager::refresh_agent_profile(const std::string& name, const AgentD
     const auto inherited_mode = def.security_mode.value_or(default_security_mode());
     std::unordered_set<std::string> inherited_security;
     for (const auto& chat_name : list()) {
-        if (load_session_security_mode(chat_name) == SecurityMode::Default)
+        if (!load_session_security_mode(chat_name))
             inherited_security.insert(chat_name);
     }
 
@@ -787,18 +788,19 @@ void SessionManager::set_runtime(const std::string& chat_name, const std::string
     sessions_[chat_name].reasoning_effort = reasoning_effort;
 }
 
-void SessionManager::set_security_mode(const std::string& chat_name, SecurityMode mode) {
+std::optional<SecurityMode> SessionManager::set_security_mode(const std::string& chat_name, SecurityMode mode) {
     refresh_persisted_settings(chat_name);
     const auto inherited_mode = default_security_mode();
     std::lock_guard<std::mutex> lock(mtx_);
     Session& session = sessions_[chat_name];
     session.chat_name = chat_name;
-    session.inherited_security = mode == SecurityMode::Default;
-    session.security_mode = mode == SecurityMode::Default
-                                ? (session.agent ? session.agent->security_mode.value_or(inherited_mode) : inherited_mode)
-                                : mode;
+    // Default is what an agent without a mode has: with one of those there is nothing to keep.
+    session.inherited_security = mode == SecurityMode::Default &&
+                                 (session.agent ? session.agent->security_mode.value_or(inherited_mode) : inherited_mode) == mode;
+    session.security_mode = mode;
     if (session.workspace_root.empty())
         session.workspace_root = nebula_workspace_root();
+    return session.inherited_security ? std::nullopt : std::optional{mode};
 }
 
 void SessionManager::set_cwd(const std::string& chat_name, const std::string& cwd) {
