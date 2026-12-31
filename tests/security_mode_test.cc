@@ -1,3 +1,4 @@
+#include "security/command_syntax.hpp"
 #include "security/security_mode.hpp"
 
 #include <cstdlib>
@@ -38,9 +39,24 @@ int sandbox_child(const fs::path& workspace, const fs::path& readable, const fs:
     return WIFEXITED(status) ? WEXITSTATUS(status) : 99;
 }
 
+void commands_that_must_ask() {
+    for (const std::string plain : {"ls", R"(ls C:\Users\me)", R"(cat 'C:\a (1)\b;c.txt')", R"(cat "C:\Program Files\a.txt")",
+                                    "git log --oneline -5", "echo https://nubols.com/docs", "echo 'it''s $5'"})
+        require(!powershell_control(plain), "PowerShell runs only what it says: " + plain);
+    for (const std::string hidden :
+         {R"(ls C:\;Remove-Item a)", "echo (Remove-Item a)", "echo \"$(Remove-Item a)\"", "ls | Remove-Item", "ls & del a",
+          "ls {del a}", "echo @(del a)", "echo a > b", "ls\ndel a", "echo `\"; del a",
+          "echo 'a\xE2\x80\x99; del a; echo \xE2\x80\x98'", "echo 'open", "echo \"open", R"(cat \\server\share)", "cat //server/share",
+          R"(cat /\server/share)", R"(cat "\\server\share")", "echo $env:KEY"})
+        require(powershell_control(hidden), "PowerShell asks first: " + hidden);
+    require(!posix_shell_control(R"(ls a\;b)") && posix_shell_control("ls a;b") && posix_shell_control("echo $(rm a)"),
+            "POSIX shells keep their own rules");
+}
+
 } // namespace
 
 int main() {
+    commands_that_must_ask();
     const char* home = std::getenv("HOME");
     require(home != nullptr && *home != '\0', "HOME is available");
     std::string pattern = std::string(home) + "/.nubols-security-mode-test-XXXXXX";

@@ -1,10 +1,12 @@
 #include "tools/bash.hpp"
 #include "config/config.hpp"
+#include "platform/process.hpp"
 #include "runtime/execution/approval.hpp"
 #include "runtime/execution/command_owner.hpp"
 #include "runtime/execution/run_context.hpp"
 #include "runtime/execution/run_registry.hpp"
 #include "runtime/execution/steering.hpp"
+#include "security/command_syntax.hpp"
 #include "security/security_mode.hpp"
 #include "session/session.hpp"
 #include "session/session_manager.hpp"
@@ -67,37 +69,9 @@ static bool matches_glob(const std::string& cmd, const std::vector<std::string>&
 }
 
 static bool contains_shell_control(const std::string& cmd) {
-    bool single = false;
-    bool dbl = false;
-    bool escape = false;
-    for (std::size_t i = 0; i < cmd.size(); ++i) {
-        const char ch = cmd[i];
-        if (escape) {
-            escape = false;
-            continue;
-        }
-        if (ch == '\\' && !single) {
-            escape = true;
-            continue;
-        }
-        if (ch == '\'' && !dbl) {
-            single = !single;
-            continue;
-        }
-        if (ch == '"' && !single) {
-            dbl = !dbl;
-            continue;
-        }
-        if (single)
-            continue;
-        if (ch == '`' || ch == '\n' || ch == '\r')
-            return true;
-        if (ch == '$' && i + 1 < cmd.size() && cmd[i + 1] == '(')
-            return true;
-        if (!dbl && (ch == ';' || ch == '|' || ch == '&' || ch == '<' || ch == '>'))
-            return true;
-    }
-    return single || dbl || escape;
+    // Commands run in PowerShell on Windows (platform::shell_command_argv).
+    static const bool powershell = std::string(nebula::platform::os_name()) == "windows";
+    return powershell ? powershell_control(cmd) : posix_shell_control(cmd);
 }
 
 static std::vector<std::string> json_to_vec(const json& arr) {
