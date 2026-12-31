@@ -133,7 +133,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-limits-") as temp:
             sample = re.sub(r"\(\[\^/\]\+\)|\(\[[^\]]*\]\+\)", "zz", pattern or plain)
             routes.add((method.upper(), re.sub(r"\((\w+)\|[^)]*\)", r"\1", sample)))
     check(len(routes) > 120, "the routes are found: %d" % len(routes))
-    closed = ("/phone-access", "/connections", "/frontend", "/diagnostics", "/runtime/attach")
+    closed = ("/phone-access", "/connections", "/frontend", "/diagnostics", "/runtime/attach", "/runtime/retire")
     settings = ("/mcps", "/configuration/documents", "/configuration/entries", "/capabilities/", "/providers/", "/auth/chatgpt/")
     for method, path in sorted(routes):
         if path in ("/", "/.*") or path.startswith("/health") or path in ("/phone-access/claim", "/phone-access/session", "/phone-access/self"):

@@ -305,6 +305,12 @@ namespace {
 // Every frontend's lease, as an open stream: a frontend that ends or crashes
 // drops its stream, and with it the lease.
 std::atomic<int> g_leases{0};
+// The app that joins is a newer copy of this program: end now, not once idle.
+std::atomic<bool> g_retired{false};
+
+bool in_use() {
+    return g_leases.load() > 0 || !RunRegistry::instance().snapshot().empty() || nebula::http::wsl::running();
+}
 
 void serve_leases(httplib::Server& server) {
     server.Get("/runtime/attach", [](const httplib::Request&, httplib::Response& res) {
@@ -327,6 +333,16 @@ void serve_leases(httplib::Server& server) {
             [](bool) {
                 --g_leases;
             });
+    });
+    server.Post("/runtime/retire", [](const httplib::Request&, httplib::Response& res) {
+        // The lease of an app closed just now takes a moment to end.
+        for (int i = 0; i < 15 && in_use(); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        const bool retired = !in_use();
+        res.status = retired ? 202 : 409;
+        res.set_content(retired ? R"({"ok":true})" : R"({"error":"The runtime is in use"})", "application/json");
+        if (retired)
+            g_retired = true;
     });
 }
 
@@ -416,6 +432,7 @@ int run_shared_runtime(const CliOptions& cli) {
                                              {"port", port},
                                              {"token", security.bearer_token},
                                              {"api_version", nebula::runtime::kApiVersion},
+                                             {"executable", nebula::platform::executable_path()},
                                              {"workspace", nebula::runtime::workspace_root().string()}}
                                             .dump() +
                                         "\n";
@@ -437,10 +454,10 @@ int run_shared_runtime(const CliOptions& cli) {
             // Ends once nobody holds a lease and nothing runs, for a while.
             const auto limit = shared_idle_limit();
             auto idle_since = std::chrono::steady_clock::now();
-            while (!g_stop) {
+            while (!g_stop && !g_retired) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(200));
                 const auto now = std::chrono::steady_clock::now();
-                if (g_leases.load() > 0 || !RunRegistry::instance().snapshot().empty() || nebula::http::wsl::running())
+                if (in_use())
                     idle_since = now;
                 else if (now - idle_since >= limit) {
                     // A phone may come at any time: stay for it, unless an update waits.

@@ -56,6 +56,30 @@ std::optional<Endpoint> answering(const fs::path& root) {
     return endpoint;
 }
 
+// Whether the running runtime is another copy the desktop app keeps beside this
+// one, in runtimes/<hash>/: the app was updated. Other programs, such as a
+// terminal's own nubols, share whichever runs.
+bool other_copy_runs(const fs::path& root) {
+    std::ifstream input(endpoint_file(root));
+    const auto details = json::parse(input, nullptr, false);
+    if (!details.is_object() || !details.contains("executable") || !details["executable"].is_string())
+        return false;
+    const fs::path theirs(details["executable"].get<std::string>()), ours(nebula::platform::executable_path());
+    const auto copies = ours.parent_path().parent_path();
+    return copies.filename() == "runtimes" && theirs.parent_path().parent_path() == copies &&
+           theirs.parent_path() != ours.parent_path();
+}
+
+// Asks it to end, which it does unless a frontend or a turn uses it.
+bool retire(const Endpoint& endpoint) {
+    try {
+        RuntimeClient(endpoint).post("/runtime/retire", json::object());
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
 std::string log_tail(const fs::path& root) {
     std::ifstream input(start_log(root));
     std::string line, last;
@@ -100,10 +124,19 @@ Endpoint ensure_shared_runtime(const CliOptions& cli) {
     std::error_code ec;
     fs::create_directories(root, ec);
     const auto deadline = std::chrono::steady_clock::now() + kStartLimit;
+    bool retired = false;
     long long started = -1; // the runtime this call started, while it starts
     while (std::chrono::steady_clock::now() < deadline) {
-        if (auto endpoint = answering(root))
+        if (auto endpoint = answering(root)) {
+            if (!retired && other_copy_runs(root) && retire(*endpoint)) {
+                retired = true;
+                // Its port closes last: wait for it, not for a second one to fail.
+                for (int i = 0; i < 100 && fs::exists(endpoint_file(root), ec); ++i)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                continue;
+            }
             return *endpoint;
+        }
         if (started < 0)
             started = spawn(root);
         else if (const int status = nebula::platform::detached_exit_status(started); status >= 0) {

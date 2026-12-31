@@ -2,7 +2,7 @@
 """The shared local runtime: one per .nubols directory for every frontend, held
 by leases, ending once idle; several terminal frontends at once; and the
 connections the terminal and the desktop app share; and crashes on either side."""
-import fcntl, http.client, http.server, json, os, pty, re, select, signal, socket, ssl, stat, struct, subprocess, sys, tempfile, termios, threading, time
+import fcntl, http.client, http.server, json, os, pty, re, select, shutil, signal, socket, ssl, stat, struct, subprocess, sys, tempfile, termios, threading, time
 from pathlib import Path
 from nubols_home import write_config
 
@@ -331,4 +331,37 @@ with tempfile.TemporaryDirectory(prefix="nubols-shared-follow-") as temp:
     cloud.stdin.close()
     cloud.wait(timeout=10)
 
+
+# An updated app does not join the version it replaces, unless that is in use.
+with tempfile.TemporaryDirectory(prefix="nubols-updated-") as temp:
+    home = Path(temp) / "home"
+    (home / ".nubols").mkdir(parents=True)
+    write_config(home / ".nubols/config.json", json.dumps({"provider": "mock", "model": "mock-model", "url": "http://127.0.0.1:1"}))
+    env = {k: v for k, v in os.environ.items() if not k.startswith("NUBOLS_")}
+    env.update(HOME=str(home), NUBOLS_SHARED_RUNTIME_IDLE_SECONDS="8", NUBOLS_MODELS_PREFETCH="0", NUBOLS_MODELS_FETCH="0")
+    copies = {}
+    for name in ("old", "new"):
+        folder = Path(temp) / "runtimes" / name
+        folder.mkdir(parents=True)
+        copies[name] = shutil.copy2(binary, folder / "nubols")
+
+    def join(program):
+        process = subprocess.Popen([program, "--local-runtime"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, cwd=temp)
+        return process, json.loads(process.stdout.readline())["port"]
+
+    old, port = join(copies["old"])
+    new, shared = join(copies["new"])
+    check(shared == port, "it joins one in use")
+    new.stdin.close(), new.wait()
+    old.stdin.close(), old.wait()
+    terminal, shared = join(binary)
+    check(shared == port, "another program joins whichever runs")
+    terminal.stdin.close(), terminal.wait()
+    began = time.time()
+    new, fresh = join(copies["new"])
+    running = json.loads((home / ".nubols/runtime.json").read_text())
+    check(fresh != port and running["executable"] == str(Path(copies["new"]).resolve()), "it replaces one nobody uses: %s" % running["executable"])
+    check(time.time() - began < 6, "at once: %.1f s" % (time.time() - began))
+    new.stdin.close(), new.wait()
+    os.kill(running["pid"], signal.SIGTERM)
 print("PASS: shared runtime")

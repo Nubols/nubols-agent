@@ -817,6 +817,8 @@ remains open across turns. Background subagents retain their existing events.
 The local runtime terminals and Nubols Desktop share (`nubols --local-runtime`,
 see [connections](connections.md#the-shared-local-runtime)) also serves:
 
+- `POST /runtime/retire`: ends the runtime at once, for an updated app to start its
+  own. `409` while a frontend or a turn uses it.
 - `GET /runtime/attach`: a frontend's hold on the runtime. The runtime writes
   nothing on it and keeps it open; the frontend need not read it. The runtime
   ends a while after the last one closes, once nothing runs.

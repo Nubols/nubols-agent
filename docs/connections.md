@@ -25,6 +25,9 @@ Each frontend holds it while open, and it ends 30 seconds after the last one
 closes, once no turn is running. Closing the terminal that started it does not
 stop it while the app or another terminal still uses it.
 
+An updated Nubols Desktop replaces a runtime left by its previous version at once,
+unless something still uses it.
+
 It is found through `runtime.json` in its `.nubols` directory (owner-only):
 a loopback port and a token made for that run. One runs per `.nubols`
 directory, so `--nubols-dir` gives a separate one. Each terminal's new chats
