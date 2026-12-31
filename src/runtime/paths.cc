@@ -3,6 +3,7 @@
 #include "runtime/execution/run_context.hpp"
 #include "runtime/wsl_side.hpp"
 #include <algorithm>
+#include <atomic>
 #include <vector>
 
 #include <cstdlib>
@@ -103,6 +104,17 @@ fs::path nebula_root() {
 fs::path state_root() {
     const std::string own = env_value("NUBOLS_STATE_DIR");
     return own.empty() ? nebula_root() : fs::path(own);
+}
+
+namespace {
+std::atomic<ReadTime> last_change{ReadTime{}}; // never, outside a server
+}
+bool still_fresh(ReadTime when) {
+    const ReadTime change = last_change;
+    return change != ReadTime{} && when > change && std::chrono::steady_clock::now() - when < std::chrono::milliseconds(250);
+}
+void files_changed() {
+    last_change = std::chrono::steady_clock::now();
 }
 
 std::string capability_cwd(const std::string& cwd) {

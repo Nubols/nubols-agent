@@ -28,8 +28,8 @@ inside a WSL distribution.
 
 Some things stay apart: Claude Code and Antigravity sign in with their own
 programs on each side, and the record used to undo file changes stays where they
-were made. Sessions in WSL save to the Windows disk, which adds up to about a
-second to each message.
+were made. Sessions in WSL save to the Windows disk, which adds about a tenth
+of a second to each message.
 
 `nubols` started by hand in a WSL terminal still uses the `~/.nubols` there.
 

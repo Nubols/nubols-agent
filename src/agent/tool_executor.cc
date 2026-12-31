@@ -1,6 +1,7 @@
 #include "agent/tool_executor.hpp"
 #include "runtime/configuration/capabilities.hpp"
 #include "runtime/configuration/tool_catalog.hpp"
+#include "runtime/paths.hpp"
 
 #include "runtime/execution/approval.hpp"
 #include "runtime/execution/run_registry.hpp"
@@ -199,6 +200,12 @@ json running_tool_calls() {
 ToolExecutionResult execute_tool_call(const PendingToolCall& call, json& messages, const RunCallbacks& cbs,
                                       const std::string& session_name, const std::string& run_id, std::atomic<bool>* stop_flag,
                                       RunContextScope& run_context) {
+    // It may have written a skill or an agent.
+    struct Changed {
+        ~Changed() {
+            nebula::runtime::files_changed();
+        }
+    } changed;
     nebula::debug::write("tool.started",
                          {{"name", call.name}, {"session", session_name}, {"run_id", run_id}, {"tool_call_id", call.id}});
     RunningToolScope running(call, session_name, run_id);

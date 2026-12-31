@@ -3,6 +3,8 @@
 #include "auth/opencode_auth.hpp"
 #include "platform/fs.hpp"
 #include "remote/added_providers.hpp"
+#include "runtime/paths.hpp"
+#include "runtime/wsl_side.hpp"
 #include "session/session.hpp"
 #include "util/file_lock.hpp"
 #include "util/json_io.hpp"
@@ -42,7 +44,8 @@ static std::vector<std::string> find_config_paths() {
     std::vector<std::string> workspace;
     fs::path cur = fs::current_path();
 
-    while (true) {
+    // In WSL it starts in Windows' home folder, whose .nubols is the global one.
+    while (!nebula::runtime::wsl::joined()) {
         std::error_code ec;
         if (fs::equivalent(cur, home_path, ec) || ec)
             break;
@@ -79,6 +82,7 @@ static MtimeMap snapshot_mtimes() {
 struct ConfigCache {
     json config;
     MtimeMap snapshot;
+    nebula::runtime::ReadTime read_at;
 };
 
 static std::optional<ConfigCache> g_cache;
@@ -94,9 +98,16 @@ static bool snapshots_equal(const MtimeMap& a, const MtimeMap& b) {
 }
 
 static json load_config_unlocked(MtimeMap* out_snapshot = nullptr) {
+    if (g_cache && nebula::runtime::still_fresh(g_cache->read_at)) {
+        if (out_snapshot)
+            *out_snapshot = g_cache->snapshot;
+        return g_cache->config;
+    }
+    const auto read_at = std::chrono::steady_clock::now();
     MtimeMap current = snapshot_mtimes();
 
     if (g_cache && snapshots_equal(g_cache->snapshot, current)) {
+        g_cache->read_at = read_at;
         if (out_snapshot)
             *out_snapshot = current;
         return g_cache->config;
@@ -118,7 +129,7 @@ static json load_config_unlocked(MtimeMap* out_snapshot = nullptr) {
 
     if (out_snapshot)
         *out_snapshot = current;
-    g_cache = ConfigCache{merged, std::move(current)};
+    g_cache = ConfigCache{merged, std::move(current), read_at};
     return merged;
 }
 

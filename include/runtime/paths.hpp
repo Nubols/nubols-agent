@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -24,6 +25,13 @@ std::filesystem::path state_root();
 // The .nubols directory these options name, before configure_paths: the
 // override, then NUBOLS_DIR, then ~/.nubols.
 std::filesystem::path resolve_nebula_dir(const std::string& override_dir = "");
+
+// One message asks for the same definitions dozens of times, and each look at
+// them costs time, most of all from WSL. What a server read at `when` serves for
+// a moment, until files_changed(): each request and each tool call that ends.
+using ReadTime = std::chrono::steady_clock::time_point;
+bool still_fresh(ReadTime when);
+void files_changed();
 
 std::string capability_cwd(const std::string& cwd = "");
 std::vector<std::string> capability_directories(const std::string& cwd = "");

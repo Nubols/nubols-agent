@@ -1,5 +1,6 @@
 #include "http/security.hpp"
 #include "http/wsl_bridge.hpp"
+#include "runtime/paths.hpp"
 
 #include "config/config.hpp"
 #include "config/env.hpp"
@@ -268,6 +269,7 @@ void install_http_security(httplib::Server& server, const HttpSecurityConfig& co
         throw std::invalid_argument(*error);
 
     server.set_pre_routing_handler([config](const httplib::Request& request, httplib::Response& response) {
+        nebula::runtime::files_changed(); // the runtime on Windows may have
         // Messages, steers, stops and approvals; GETs (polling, streams) would drown them.
         if (request.method != "GET" && request.method != "OPTIONS")
             nebula::debug::write("http.received", {{"method", request.method}, {"path", request.path}});
@@ -314,6 +316,7 @@ void install_http_security(httplib::Server& server, const HttpSecurityConfig& co
     });
 
     server.set_post_routing_handler([config](const httplib::Request& request, httplib::Response& response) {
+        nebula::runtime::files_changed(); // and this request
         if (!response.has_header("Access-Control-Allow-Origin"))
             apply_cors(request, response, config);
         if (!config.phones || is_owner(request, config))

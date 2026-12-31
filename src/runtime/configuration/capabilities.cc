@@ -1,16 +1,19 @@
 #include "runtime/configuration/capabilities.hpp"
 #include "config/builtin_agents.hpp"
 #include "config/frontmatter.hpp"
+#include "platform/fs.hpp"
 #include "runtime/execution/run_context.hpp"
 #include "runtime/paths.hpp"
 #include "runtime/wsl_side.hpp"
 #include "util/crypto.hpp"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <set>
 #include <sstream>
 
 namespace nebula::runtime {
@@ -18,13 +21,13 @@ namespace fs = std::filesystem;
 namespace {
 struct File {
     std::string kind, name, path, scope;
-    fs::file_time_type modified;
-    uintmax_t size;
+    nebula::platform::FileStamp stamp;
+    bool settled; // an edit since would show in the stamp
     std::array<unsigned char, nebula::util::kSha256DigestLength> fingerprint;
     std::string content;
     bool operator==(const File& other) const {
-        return kind == other.kind && name == other.name && path == other.path && modified == other.modified && size == other.size &&
-               scope == other.scope && fingerprint == other.fingerprint;
+        return kind == other.kind && name == other.name && path == other.path && stamp == other.stamp && scope == other.scope &&
+               fingerprint == other.fingerprint;
     }
 };
 std::string read(const std::string& path) {
@@ -36,6 +39,10 @@ std::string read(const std::string& path) {
     if (file.bad())
         throw std::runtime_error("failed reading file");
     return content.str();
+}
+void load(File& file) {
+    file.content = read(file.path);
+    nebula::util::sha256(file.content.data(), file.content.size(), file.fingerprint.data());
 }
 // Supported frontmatter uses single-line scalars, not a general YAML parser.
 bool scalar(std::string value, std::string& out, std::string& error) {
@@ -174,6 +181,7 @@ bool command(const File& file, const std::string& content, ExtCommand& out, std:
 struct Cached {
     std::vector<File> files;
     std::shared_ptr<const CapabilitySnapshot> snapshot;
+    ReadTime read_at;
 };
 std::mutex cache_mutex;
 std::map<std::string, Cached> cache;
@@ -182,34 +190,42 @@ std::uint64_t next_revision = 0;
 std::shared_ptr<const CapabilitySnapshot> capabilities(const std::string& cwd) {
     const auto resolved = capability_cwd(cwd);
     std::lock_guard<std::mutex> guard(cache_mutex);
+    if (const auto last = cache.find(resolved); last != cache.end() && still_fresh(last->second.read_at))
+        return last->second.snapshot;
+    const auto read_at = std::chrono::steady_clock::now();
     std::vector<File> files;
     std::vector<CapabilityDiagnostic> errors;
+    std::map<std::string, const File*> known;
+    if (const auto last = cache.find(resolved); last != cache.end())
+        for (const auto& file : last->second.files)
+            known[file.path] = &file;
     auto add = [&](const fs::path& path, const std::string& kind, const std::string& name, const std::string& scope) {
+        // One look at a file that is as it was read: its content is needed only
+        // when something else changed.
+        nebula::platform::FileStamp stamp;
+        if (!nebula::platform::stat_file_stamp(path.string(), stamp))
+            return;
+        const auto same = known.find(path.string());
+        if (same != known.end() && same->second->settled && same->second->stamp == stamp) {
+            files.push_back({kind, name, path.string(), scope, stamp, true, same->second->fingerprint, {}});
+            return;
+        }
         std::error_code ec;
         if (!fs::is_regular_file(path, ec))
             return;
-        auto modified = fs::last_write_time(path, ec);
-        if (ec) {
-            errors.push_back({path.string(), ec.message(), 0});
-            return;
-        }
-        auto size = fs::file_size(path, ec);
-        if (ec) {
-            errors.push_back({path.string(), ec.message(), 0});
-            return;
-        }
-        std::array<unsigned char, nebula::util::kSha256DigestLength> fingerprint{};
-        std::string content;
-        // Filesystems can coalesce timestamps for rapid same-size edits. Hash
-        // definitions only, never sibling skill assets.
+        File file{kind, name, path.string(), scope, stamp, false, {}, {}};
+        // Filesystems can coalesce timestamps for rapid same-size edits, so a
+        // file just written is read again. Hash definitions only, never sibling
+        // skill assets.
+        file.settled =
+            std::chrono::system_clock::now() - std::chrono::system_clock::from_time_t(stamp.mtime_sec) > std::chrono::seconds(5);
         try {
-            content = read(path.string());
-            nebula::util::sha256(content.data(), content.size(), fingerprint.data());
+            load(file);
         } catch (const std::exception& error) {
             errors.push_back({path.string(), error.what(), 0});
             return;
         }
-        files.push_back({kind, name, path.string(), scope, modified, size, fingerprint, std::move(content)});
+        files.push_back(std::move(file));
     };
     for (const auto& dir : capability_directories(resolved)) {
         const auto scope = fs::path(dir) == fs::path(resolved) / ".nubols" ? "workspace" : "inherited";
@@ -220,13 +236,18 @@ std::shared_ptr<const CapabilitySnapshot> capabilities(const std::string& cwd) {
             if (!fs::is_directory(folder, ec))
                 continue;
             std::vector<fs::path> entries;
-            for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
+            std::set<fs::path> folders; // as the listing says, without a look at each
+            for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
                 entries.push_back(it->path());
+                std::error_code unknown;
+                if (it->is_directory(unknown))
+                    folders.insert(it->path());
+            }
             if (ec)
                 errors.push_back({folder.string(), ec.message(), 0});
             std::sort(entries.begin(), entries.end());
             for (const auto& path : entries) {
-                if (std::string(kind) == "skills" && fs::is_directory(path, ec)) {
+                if (std::string(kind) == "skills" && folders.count(path)) {
                     add(path / "SKILL.md", kind, path.filename().string(), scope);
                 } else if (std::string(kind) == "commands") {
                     // Prompt commands are Markdown, also in subfolders (team/review.md is
@@ -236,7 +257,7 @@ std::shared_ptr<const CapabilitySnapshot> capabilities(const std::string& cwd) {
                         if (file.extension() == ".md")
                             add(file, kind, name, scope);
                     };
-                    if (fs::is_directory(path, ec)) {
+                    if (folders.count(path)) {
                         for (fs::recursive_directory_iterator it(path, ec), end; !ec && it != end; it.increment(ec))
                             if (it->is_regular_file(ec)) {
                                 auto relative = fs::relative(it->path(), folder, ec).replace_extension("").generic_string();
@@ -261,8 +282,19 @@ std::shared_ptr<const CapabilitySnapshot> capabilities(const std::string& cwd) {
     for (const auto& p : ancestors)
         add(p / "AGENTS.md", "project", (p / "AGENTS.md").string(), p.string());
     auto existing = cache.find(resolved);
-    if (existing != cache.end() && existing->second.files == files && errors.empty())
+    if (existing != cache.end() && existing->second.files == files && errors.empty()) {
+        existing->second.read_at = read_at;
+        for (std::size_t i = 0; i < files.size(); ++i)
+            existing->second.files[i].settled = files[i].settled;
         return existing->second.snapshot;
+    }
+    for (auto& file : files)
+        if (file.content.empty())
+            try {
+                load(file);
+            } catch (const std::exception& error) {
+                errors.push_back({file.path, error.what(), 0});
+            }
     auto snapshot = std::make_shared<CapabilitySnapshot>();
     snapshot->cwd = resolved;
     snapshot->revision = ++next_revision;
@@ -435,7 +467,7 @@ std::shared_ptr<const CapabilitySnapshot> capabilities(const std::string& cwd) {
         cache.erase(cache.begin());
     for (auto& file : files)
         std::string{}.swap(file.content);
-    cache[resolved] = {std::move(files), snapshot};
+    cache[resolved] = {std::move(files), snapshot, read_at};
     return snapshot;
 }
 bool validate_skill_content(const std::string& path, const std::string& content, SkillDef& out,

@@ -207,6 +207,23 @@ std::string run(std::vector<std::string> argv, const std::string& cwd) {
     const auto result = nebula::platform::run_command_capture(options, "", 20000);
     return result.exit_code == 0 ? result.stdout_data : "";
 }
+// What the other side calls a program, empty without it. Asking takes a tenth of
+// a second or more, and every message tries a server that is not installed.
+std::string look_up(const std::string& program, const std::vector<std::string>& asking, const std::string& cwd) {
+    static std::mutex mutex;
+    static std::map<std::string, std::pair<std::string, std::chrono::steady_clock::time_point>> known;
+    const auto now = std::chrono::steady_clock::now();
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        const auto last = known.find(program);
+        if (last != known.end() && now - last->second.second < std::chrono::minutes(1))
+            return last->second.first;
+    }
+    const std::string found = first_line(run(asking, cwd));
+    std::lock_guard<std::mutex> lock(mutex);
+    known[program] = {found, now};
+    return found;
+}
 // The names of these variables, for Windows and WSL to pass them to each other.
 void share(std::map<std::string, std::string>& env) {
     std::string names = env_value("WSLENV");
@@ -238,7 +255,7 @@ Launch launch(std::vector<std::string> argv, const std::string& cwd, std::map<st
         if (program.find('.') != std::string::npos)
             named.push_back(program);
         named.insert(named.end(), {program + ".exe", program + ".cmd"});
-        const std::string found = program.find_first_of("/\\\"&|<>^%") == std::string::npos ? first_line(run(named, "/mnt/c")) : "";
+        const std::string found = program.find_first_of("/\\\"&|<>^%") == std::string::npos ? look_up(program, named, "/mnt/c") : "";
         if (found.empty())
             return {{}, {}, missing + " in " + env_value("NUBOLS_WSL_SIDE") + " (WSL) or on Windows"};
         share(env);
@@ -262,7 +279,7 @@ Launch launch(std::vector<std::string> argv, const std::string& cwd, std::map<st
     through.insert(through.end(), {"--cd", folder.empty() || folder.front() != '/' ? "~" : folder, "--exec"});
     auto asking = through;
     asking.insert(asking.end(), {"sh", "-c", "command -v -- \"$1\"", "nubols", program});
-    if (first_line(run(asking, "")).empty())
+    if (look_up(distro + "/" + program, asking, "").empty())
         return {{}, {}, missing + " on Windows or in " + distro + " (WSL)"};
     through.insert(through.end(), argv.begin(), argv.end());
     share(env);
