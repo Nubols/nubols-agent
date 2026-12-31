@@ -187,4 +187,13 @@ cd '%s' && exec env -u NUBOLS_WSL_RUNTIME -u NUBOLS_WSL_DISTRO HOME='%s' WSL_DIS
     check(status == 503 and "There is no distribution" in refused["error"], "the reason is shown: %s %s" % (status, refused))
     last.stdin.close()
     wait(lambda: not (windows / ".nubols/runtime.json").exists(), "the last ends")
+
+    # "off" runs everything on this side, and hides what is in WSL.
+    known = (windows / ".nubols/wsl-sessions.json").read_text()
+    alone, main = attach(NUBOLS_WSL_RUNTIME="off")
+    host = request(main, "GET", "/runtime/capabilities")[1]["host"]
+    check("distributions" not in host and not any(row.get("wsl") for row in rows().values()), "only this side: %s" % host)
+    alone.stdin.close()
+    wait(lambda: not (windows / ".nubols/runtime.json").exists(), "it ends")
+    check((windows / ".nubols/wsl-sessions.json").read_text() == known, "what was listed is kept for later")
 print("PASS")

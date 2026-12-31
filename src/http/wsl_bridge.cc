@@ -782,6 +782,11 @@ void remember_setup(const std::string& directory) {
     if (!program || !*program)
         return;
     const std::string file = directory + "/wsl.json";
+    if (std::string(program) == "off") { // everything runs on Windows; the saved lists stay
+        std::error_code ignored;
+        std::filesystem::remove(file, ignored);
+        return;
+    }
     json setup = nebula::json_io::load_object(file);
     const json before = setup;
     setup["runtime"] = program;
