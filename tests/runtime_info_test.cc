@@ -27,6 +27,13 @@ int main() {
 
     const json capabilities = nebula::runtime::capabilities_json();
     require(capabilities.at("api_version") == version.at("api_version"), "capabilities report the same API version");
+    require(!capabilities.at("host").at("os").get<std::string>().empty(), "where commands run is discoverable");
+#ifdef __linux__
+    setenv("WSL_DISTRO_NAME", "Ubuntu", 1);
+    require(nebula::runtime::capabilities_json().at("host").at("wsl") == "Ubuntu", "a WSL distribution is named");
+    unsetenv("WSL_DISTRO_NAME");
+    require(!nebula::runtime::capabilities_json().at("host").contains("wsl"), "plain Linux names no distribution");
+#endif
     const json& features = capabilities.at("features");
     require(features.at("pasted_images") == true && features.at("sign_in_terminal") == true, "paste and sign-in are discoverable");
     require(features.at("terminal_streams") == true, "terminal streams are discoverable");

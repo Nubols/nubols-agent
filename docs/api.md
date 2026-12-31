@@ -110,13 +110,15 @@ Authenticated runtime and protocol version discovery.
 
 Authenticated feature discovery. Clients should use these flags when a feature
 may differ between runtime versions. A feature set to `false` is explicitly not
-available in the running runtime.
+available in the running runtime. `host` says where commands run: `os` is
+`linux`, `macos` or `windows`, and `wsl` names the distribution inside WSL.
 
 ```json
 {
   "name":"nubols",
   "version":"0.4.0",
   "api_version":"1",
+  "host":{"os":"linux","wsl":"Ubuntu"},
   "features":{
     "chat_capability_selection":true,
     "chat_selection":true,

@@ -32,10 +32,19 @@ json version_json() {
               {"architecture", host.architecture}}}};
 }
 
+// Where the commands of this runtime run; `wsl` names the distribution.
+static json host_json() {
+    json host = {{"os", nebula::platform::os_name()}};
+    if (const char* distro = std::getenv("WSL_DISTRO_NAME"); distro && *distro && host["os"] == "linux")
+        host["wsl"] = distro;
+    return host;
+}
+
 json capabilities_json() {
     json result = {{"name", kName},
                    {"version", kVersion},
                    {"api_version", kApiVersion},
+                   {"host", host_json()},
                    {"features",
                     {{"agents", true},
                      {"capability_management", true},
