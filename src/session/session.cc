@@ -1605,6 +1605,10 @@ static json stored_usage(const json& usage) {
     for (const char* key : {"prompt_tokens_details", "input_tokens_details"})
         if (usage.contains(key) && usage[key].is_object() && usage[key].contains("cached_tokens"))
             out[key] = {{"cached_tokens", usage[key]["cached_tokens"].is_primitive() ? usage[key]["cached_tokens"] : json(nullptr)}};
+    for (const char* key : {"output_tokens_details", "completion_tokens_details"})
+        if (usage.contains(key) && usage[key].is_object() && usage[key].contains("reasoning_tokens") &&
+            usage[key]["reasoning_tokens"].is_number_integer())
+            out[key] = {{"reasoning_tokens", usage[key]["reasoning_tokens"]}};
     if (usage.contains("cache_creation") && usage["cache_creation"].is_object()) {
         for (const auto* key : {"ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"})
             if (usage["cache_creation"].contains(key) && usage["cache_creation"][key].is_number_integer())

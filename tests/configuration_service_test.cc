@@ -94,6 +94,10 @@ int main(int argc, char**) {
                     nebula::runtime::configure_session("test", {{key, value}})["error"] == error,
                 "global and session mutations use the same validation errors");
     }
+    require(nebula::runtime::configuration_defaults()["hide_thinking"] == true, "thinking is hidden unless turned on");
+    require(nebula::runtime::configure_defaults({{"hide_thinking", false}})["hide_thinking"] == false && !hide_thinking(),
+            "/config shows it again");
+    nebula::runtime::configure_defaults({{"hide_thinking", true}});
     require(nebula::runtime::configure_session("test", {{"hide_thinking", true}}).contains("error"),
             "shared validation does not broaden session setting scope");
     for (const auto& amount : {json(6000000LL), json(6000000ULL)}) {

@@ -154,7 +154,7 @@ json session_state_json(const std::string& chat_name, bool with_request_log) {
     // Also expose whether the value is an explicit session override so clients
     // can display inheritance without confusing it with the effective mode.
     out["security_mode"] = explanation.security_mode;
-    out["hide_thinking"] = load_config().value("hide_thinking", false);
+    out["hide_thinking"] = hide_thinking();
     const auto chosen_security = load_session_security_mode(chat_name);
     out["security_mode_override"] = chosen_security ? json(security_mode_name(*chosen_security)) : json(nullptr);
     if (with_request_log)

@@ -180,7 +180,7 @@ json frontend_chat_json(const std::string& chat, const std::string& profile, boo
             {"sandbox_supported", nebula::platform::sandbox_supported()},
             {"provider_configured", !model.empty() || any_provider_configured()},
             {"cwd", !saved && session && !session->cwd.empty() ? session->cwd : explanation.cwd},
-            {"hide_thinking", config.value("hide_thinking", false)},
+            {"hide_thinking", hide_thinking(config)},
             {"conversation_screen", setting("conversation_screen", session ? session->conversation_screen : std::nullopt)},
             {"scroll_chat_on_turn_end", setting("scroll_chat_on_turn_end", session ? session->scroll_chat_on_turn_end : std::nullopt)},
             {"mcps", servers_json(saved ? session : std::nullopt, agent, every_server)},

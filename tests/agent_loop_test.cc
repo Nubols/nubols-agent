@@ -101,6 +101,10 @@ int main() {
     };
 
     std::string streamed_text;
+    // Thinking is hidden unless /config turns that off.
+    update_config([](json& config) {
+        config["hide_thinking"] = false;
+    });
     std::string streamed_thinking;
     int thinking_chunks = 0;
     int tool_calls = 0;

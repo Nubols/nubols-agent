@@ -105,6 +105,13 @@ Unknown model windows use a 300,000-token fallback and auto-compact at 250,000 t
 | `http_token` | string | generated | Bearer token required by every non-health endpoint. Supports `$ENV_VAR`; `NUBOLS_HTTP_TOKEN` takes priority. When absent, an owner-only token is created at `~/.nubols/http-token`. |
 | `http_allowed_origins` | array of strings | `[]` | Exact browser origins allowed by CORS. Wildcards are rejected. Environment: comma-separated `NUBOLS_HTTP_ALLOWED_ORIGINS`. |
 
+`hide_thinking` defaults to `true`: the model's thinking is not shown, and
+Nubols does not ask OpenAI models for thinking summaries. OpenAI holds a reply
+back until its summary is written, so asking for one makes the text arrive late
+and all at once. Turn **Hide thinking** off in `/config`, or run
+`/config hide-thinking off`, to always ask for summaries and show thinking. The
+model thinks the same either way; reasoning effort sets how much.
+
 Thinking output is streamed to the active client for progress display, but is not
 stored in chat files and is never included in later provider requests.
 

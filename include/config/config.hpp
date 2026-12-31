@@ -70,6 +70,10 @@ using json = nebula::Json;
 // Returns the merged config object for the current working directory.
 // Result is cached; invalidated automatically when any config file changes.
 json load_config();
+
+// /config "Hide thinking", on unless turned off: thinking is not shown, and
+// thinking summaries, which hold a reply back until they are written, are not asked for.
+bool hide_thinking(const json& config = load_config());
 // Explicit invalidation after a validated file-tool configuration edit.
 void invalidate_config_cache();
 

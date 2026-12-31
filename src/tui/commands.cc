@@ -1751,7 +1751,7 @@ void register_builtin_commands() {
         {"config", "Configure global defaults", [](ChatView& view, const std::string& args) {
              if (!args.empty()) {
                  const auto result = run_session_command("/config " + args, view);
-                 tui::set_thinking_hidden(tui::chat_info(open_chat()).value("hide_thinking", false));
+                 tui::set_thinking_hidden(tui::chat_info(open_chat()).value("hide_thinking", true));
                  return result;
              }
              const auto chat = open_chat();
@@ -1785,7 +1785,7 @@ void register_builtin_commands() {
              const auto security = settings.value("security_mode", "default");
              original[5].value = security == "full" ? 2 : security == "sandbox" ? 1 : 0;
              original[6].label = "Hide thinking";
-             original[6].enabled = settings.value("hide_thinking", false);
+             original[6].enabled = settings.value("hide_thinking", true);
              original[7].label = "Subagents";
              original[7].enabled = settings.value("subagents", false);
              original[8].label = "Send messages";
@@ -1818,8 +1818,8 @@ void register_builtin_commands() {
                                 : "Full access skips approvals and allows writes outside the workspace.";
                  case 6:
                      return current[6].enabled
-                                ? "Hides reasoning tokens for models that stream them, keeping replies and tools visible."
-                                : "Shows reasoning tokens for models that stream them.";
+                                ? "Thinking is not shown and summaries are not requested, so replies appear as they are written."
+                                : "Shows thinking and asks for summaries. OpenAI holds each reply back until its summary is done.";
                  case 7:
                      return current[7].enabled ? "Lets the agent delegate independent tasks to parallel subagents."
                                                : "Off. The agent handles all work in the main conversation without subagents.";
@@ -1857,7 +1857,7 @@ void register_builtin_commands() {
                  command += " budget-tokens " + std::to_string(selected[2].value);
              if (command != "/config")
                  run_session_command(command, view);
-             tui::set_thinking_hidden(tui::chat_info(chat).value("hide_thinking", false));
+             tui::set_thinking_hidden(tui::chat_info(chat).value("hide_thinking", true));
              return CommandResult::Continue;
          }});
 

@@ -240,7 +240,7 @@ with tempfile.TemporaryDirectory(prefix="nubols-agy-") as tmp:
     work.mkdir()
     port = free_port()
     token = "agy-test-token"
-    (state / "config.json").write_text(json.dumps({"port": port, "http_token": token}))
+    (state / "config.json").write_text(json.dumps({"port": port, "http_token": token, "hide_thinking": False}))
     (state / "hooks.json").write_text(json.dumps({
         "hooks": [{
             "name": "agy-ping",

@@ -118,15 +118,16 @@ json build_openai_responses_request_impl(const json& agent_req, const json& cfg,
                                          const std::string& prompt_cache_key) {
     remote::ToolNameMap names;
     json native_tools = convert_tools(agent_req.value("tools", json::array()), names);
-    json req = {
-        {"model", cfg.value("model", "gpt-5.5")},
-        {"input", convert_input(agent_req.value("messages", json::array()), names, cfg)},
-        {"store", false},
-        {"reasoning", {{"effort", cfg.value("reasoning_effort", "medium")}, {"summary", cfg.value("reasoning_summary", "auto")}}},
-        {"tools", native_tools},
-        {"tool_choice", "auto"},
-        {"parallel_tool_calls", true},
-        {"stream", true}};
+    json req = {{"model", cfg.value("model", "gpt-5.5")},
+                {"input", convert_input(agent_req.value("messages", json::array()), names, cfg)},
+                {"store", false},
+                {"reasoning", {{"effort", cfg.value("reasoning_effort", "medium")}}},
+                {"tools", native_tools},
+                {"tool_choice", "auto"},
+                {"parallel_tool_calls", true},
+                {"stream", true}};
+    if (!hide_thinking(cfg))
+        req["reasoning"]["summary"] = cfg.value("reasoning_summary", "auto");
     const std::string system = agent_req.value("system", "");
     if (!system.empty())
         req["input"].insert(req["input"].begin(), json{{"role", "developer"}, {"content", content_block("input_text", system)}});

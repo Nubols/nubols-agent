@@ -30,7 +30,7 @@ json configuration_defaults() {
     return {{"model", config_get_model()},
             {"reasoning_effort", profile.reasoning_effort.value_or("medium")},
             {"security_mode", security_mode_name(profile.security_mode.value_or(SecurityMode::Default))},
-            {"hide_thinking", cfg.value("hide_thinking", false)},
+            {"hide_thinking", hide_thinking(cfg)},
             {"subagents", cfg.value("subagents_enabled", false)},
             {"send_message", cfg.value("send_message_enabled", false)},
             {"auto_compact", cfg.value("auto_summarize", true)},
@@ -173,7 +173,7 @@ json configuration_values(const std::string& chat, const json& messages) {
     const auto session = SessionManager::instance().get_or_create(chat);
     const auto cfg = load_config();
     const auto context = context_snapshot(chat, messages);
-    return {{"hide_thinking", cfg.value("hide_thinking", false)},
+    return {{"hide_thinking", hide_thinking(cfg)},
             {"auto_compact", context.value("auto_summarize", true)},
             {"hooks", cfg.value("hooks_enabled", true) && !load_session_hooks_paused(chat)},
             {"conversation_screen", session.conversation_screen.value_or(cfg.value("conversation_screen", false))},

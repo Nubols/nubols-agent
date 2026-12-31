@@ -43,7 +43,10 @@ int main() {
     const auto captured = nebula::runtime::request_usage_identity("local", "local/model-a");
     config["model_prices"]["local/model-a"]["input_per_million"] = 99;
     write_config();
-    const json usage = {{"input_tokens", 1000}, {"output_tokens", 200}, {"input_tokens_details", {{"cached_tokens", 400}}}};
+    const json usage = {{"input_tokens", 1000},
+                        {"output_tokens", 200},
+                        {"input_tokens_details", {{"cached_tokens", 400}}},
+                        {"output_tokens_details", {{"reasoning_tokens", 150}}}};
     auto details = nebula::runtime::request_usage_details(captured, usage);
     assert(details["model"] == "local/model-a" && details["provider"] == "local");
     assert(details["tokens"]["total"] == 1200 && details["tokens"]["cached"] == 400);
@@ -184,6 +187,7 @@ int main() {
     assert(!compact["context_usage"]["usage"].contains("attribution"));
     assert(recorded.back()["price_estimate"] == log[0]["price_estimate"]);
     assert(recorded.back()["usage"]["cached_tokens"] == 400);
+    assert(recorded.back()["usage"]["reasoning_tokens"] == 150);
     assert(compact["cumulative_usage"]["requests"] == 4);
     assert(context_snapshot("ledger", json::array())["usage_breakdown"]["chat"]["requests"] == 3);
     assert(std::filesystem::file_size(path) < 2500);

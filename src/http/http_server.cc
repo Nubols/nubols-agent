@@ -1074,11 +1074,11 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
                             "application/json");
             return;
         }
-        const bool hide_thinking = load_config().value("hide_thinking", false);
+        const bool thinking_hidden = hide_thinking();
         const std::string view = req.get_param_value("view");
         static nebula::http::ChatViewCache views;
-        const std::string page_key = name + "\n" + std::to_string(hide_thinking) + "\npage\n" + std::to_string(limit);
-        const std::string outline_key = name + "\n" + std::to_string(hide_thinking) + "\noutline";
+        const std::string page_key = name + "\n" + std::to_string(thinking_hidden) + "\npage\n" + std::to_string(limit);
+        const std::string outline_key = name + "\n" + std::to_string(thinking_hidden) + "\noutline";
         const bool latest_page = view.empty() && limit && before < 0 && after < 0;
         nebula::platform::FileStamp stamp;
         const bool stamped = (latest_page || view == "outline") && chat_history_stamp(name, stamp);
@@ -1147,11 +1147,11 @@ void setup_http_api(httplib::Server& svr, const HttpSecurityConfig& security) {
             }
             json body = {{"chat", name},
                          {"history_revision", snapshot.revision},
-                         {"messages", transcript_for_api(snapshot.messages, hide_thinking)}};
+                         {"messages", transcript_for_api(snapshot.messages, thinking_hidden)}};
             res.set_content(body.dump(), "application/json");
             return;
         }
-        json messages = collapse_messages_for_api(snapshot.messages, hide_thinking);
+        json messages = collapse_messages_for_api(snapshot.messages, thinking_hidden);
         const auto outline = [&] {
             return json{{"chat", name}, {"history_revision", snapshot.revision}, {"outline", outline_of_api_messages(messages)}}
                 .dump();

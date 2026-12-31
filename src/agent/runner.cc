@@ -242,7 +242,7 @@ TurnResult run_turn(TurnRequest turn) {
     const bool update_context_usage = turn.update_context_usage;
     const bool use_compaction = turn.use_compaction;
     // /config "Hide thinking": the model still reasons; nothing shows it.
-    const bool hide_thinking = load_config().value("hide_thinking", false);
+    const bool thinking_hidden = hide_thinking();
 
     JobStopScope job_stop(turn.job_budget, stop_flag);
     RunContext context;
@@ -663,7 +663,7 @@ TurnResult run_turn(TurnRequest turn) {
             switch (ev->type) {
             case EventType::Thinking:
                 saw_provider_output = true;
-                if (cbs.on_thinking && !hide_thinking)
+                if (cbs.on_thinking && !thinking_hidden)
                     cbs.on_thinking(ev->text);
                 break;
 

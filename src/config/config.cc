@@ -140,6 +140,10 @@ json load_config() {
     return load_config_unlocked();
 }
 
+bool hide_thinking(const json& config) {
+    return config.value("hide_thinking", true);
+}
+
 void invalidate_config_cache() {
     std::lock_guard<std::mutex> lock(g_cache_mutex);
     g_cache.reset();

@@ -108,6 +108,12 @@ void cache_contracts() {
             "saving and reopening a chat preserves the exact continuation request");
     require(replay["input"][3] == reasoning && replay["input"][4]["type"] == "function_call",
             "encrypted reasoning retains its position before the tool call");
+    require(!replay["reasoning"].contains("summary"), "no thinking summary is asked for unless thinking is shown");
+    auto shown = settings;
+    shown["hide_thinking"] = false;
+    require(build_chatgpt_responses_request(history, shown)["reasoning"]["summary"] == "auto" &&
+                build_openai_responses_request(history, shown)["reasoning"]["summary"] == "auto",
+            "showing thinking always asks for its summary");
     const auto switched = build_chatgpt_responses_request(history, {{"model", "other-model"}});
     require(switched.dump().find("opaque-test-state") == std::string::npos &&
                 build_openai_chat_completions_request(history, settings).dump().find("opaque-test-state") == std::string::npos,
