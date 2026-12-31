@@ -1,5 +1,6 @@
 #include "runtime/execution/command_executor.hpp"
 #include "platform/process.hpp"
+#include "platform/sandbox.hpp"
 #include "platform/subprocess.hpp"
 #include "security/security_mode.hpp"
 #include <cctype>
@@ -74,6 +75,11 @@ static CommandExecution execute(std::vector<std::string> argv, bool path_search,
     sub.path_search = path_search;
     sub.cwd = options.cwd;
     if (!options.sandbox_root.empty()) {
+        if (!nebula::platform::sandbox_supported()) {
+            nebula::platform::restrict_writes({}, &result.error);
+            result.exit_code = -1;
+            return result;
+        }
         const std::string root = options.sandbox_root;
         sub.apply_sandbox = [root](std::string* err) {
             return apply_workspace_sandbox(root, err);

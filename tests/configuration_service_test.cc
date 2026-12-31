@@ -6,6 +6,7 @@
 #include "runtime/configuration/configuration_documents.hpp"
 #include "runtime/configuration/tool_catalog.hpp"
 #include "runtime/execution/run_service.hpp"
+#include "runtime/paths.hpp"
 #include "session/session.hpp"
 #include "session/session_manager.hpp"
 #include "tools/builtins.hpp"
@@ -292,6 +293,7 @@ int main(int argc, char**) {
     require(!has(manager.get_or_create("test"), "configure") && has(manager.get_or_create("test"), "bash"),
             "default agent reset preserves opt-in isolation");
     fs::remove(root / "project/.nubols/agents/configurer.md");
+    nebula::runtime::files_changed();
     const auto bundled = load_agent_file("configurer", (root / "project").string());
     require(bundled && bundled->source_file == "bundled:configurer" && bundled->permissions.count("configure"),
             "installed binary has a usable Configurer without external profile files");

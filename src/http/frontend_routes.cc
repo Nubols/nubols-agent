@@ -215,6 +215,9 @@ void open_chat(const httplib::Request& req, httplib::Response& res) {
     const auto mode = body.contains("security_mode") ? parse_security_mode(body["security_mode"]) : std::nullopt;
     if (body.contains("security_mode") && !mode)
         return fail(res, 400, "unknown security mode");
+    if (mode)
+        if (const auto error = nebula::runtime::validate_configuration_setting("security_mode", body["security_mode"]); !error.empty())
+            return fail(res, 400, error);
     if (!known_chat(chat))
         return fail(res, 404, "chat not found");
     const std::string requested = body.value("agent", "");

@@ -243,6 +243,9 @@ private:
 } // namespace
 
 std::unique_ptr<TerminalBackend> TerminalBackend::start(const TerminalLaunchSpec& spec, std::string* error) {
+    // Refused, never run without it.
+    if (spec.apply_sandbox && !spec.apply_sandbox(error))
+        return nullptr;
     if (!spec.interactive) {
         SubprocessOptions opts;
         opts.argv = shell_command_argv(spec.command);

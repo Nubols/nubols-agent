@@ -24,7 +24,7 @@ Reads outside the workspace remain possible. This is not network isolation or a 
 
 If Landlock cannot be activated on the host kernel, Bash fails with a sandbox setup error. It does not silently run without confinement.
 
-Sandbox mode needs Linux (kernel 5.13 or newer). On macOS it is not available: `/security sandbox` and `--security sandbox` are refused, and the `/security` picker marks it as unavailable. Use default mode there, which still asks before commands that are not on the safe list.
+Sandbox mode needs Linux (kernel 5.13 or newer). On macOS and Windows it is not available: `/security sandbox` and `--security sandbox` are refused, and the pickers mark it as unavailable. An agent or a session that is already set to it cannot run commands there. On Windows, sessions in a WSL folder can use it. Elsewhere use default mode, which still asks before commands that are not on the safe list.
 
 ## Select tools explicitly
 

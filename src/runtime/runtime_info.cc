@@ -2,6 +2,7 @@
 #include "build_version.hpp"
 #include "platform/fs.hpp"
 #include "platform/process.hpp"
+#include "platform/sandbox.hpp"
 #include "runtime/paths.hpp"
 #include "runtime/wsl_side.hpp"
 #include "util/json_io.hpp"
@@ -63,6 +64,7 @@ json capabilities_json() {
                    {"features",
                     {{"agents", true},
                      {"asks_first_header", true},
+                     {"sandbox", !nebula::platform::sandbox_mechanism().empty()},
                      {"capability_management", true},
                      {"chat_capability_selection", true},
                      {"chat_selection", true},

@@ -14,7 +14,7 @@ std::string sandbox_mechanism() {
 
 bool restrict_writes(const std::vector<WritablePath>&, std::string* error) {
     if (error)
-        *error = "sandbox mode is not available on Windows";
+        *error = "Sandbox is not available on Windows, so the command was not run. Use another security mode, or a folder in WSL";
     return false;
 }
 

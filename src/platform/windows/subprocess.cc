@@ -115,6 +115,9 @@ std::unique_ptr<Subprocess> Subprocess::spawn(const SubprocessOptions& options, 
             *error = "empty command";
         return nullptr;
     }
+    // Refused, never run without it.
+    if (options.apply_sandbox && !options.apply_sandbox(error))
+        return nullptr;
 
     SECURITY_ATTRIBUTES sa{};
     sa.nLength = sizeof(sa);
