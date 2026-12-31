@@ -208,7 +208,8 @@ Fields `agent`, `description`, and `model` are only present when the session has
 
 List chats, their parent/child layout, effective agent, hook state, and any
 active run. `display_name` is the LLM-generated title when available; a client
-may show a temporary name until the first message has been titled. The order
+may show a temporary name until the first message has been titled. `agent_icon`
+and `agent_color` are the ones its agent chose, if any. The order
 is already arranged for rendering as a session tree.
 
 **Response**

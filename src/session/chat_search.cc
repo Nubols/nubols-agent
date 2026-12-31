@@ -218,9 +218,9 @@ json search_chats(const std::string& query, int limit, int offset) {
         }
         const auto& cwd =
             meta.parent_chat.empty() ? resolve_cached_cwd(summary) : resolve_cached_cwd(load_session_summary(meta.parent_chat));
-        std::string project = cwd == workspace ? "Workspace" : fs::path(cwd).filename().string();
+        std::string project = fs::path(cwd).filename().string();
         if (project.empty())
-            project = "Workspace";
+            project = cwd;
         const std::string title = display_chat_title(meta.display_name.empty() ? name : meta.display_name);
         const auto system_time = std::chrono::time_point_cast<std::chrono::milliseconds>(time - fs::file_time_type::clock::now() +
                                                                                          std::chrono::system_clock::now());

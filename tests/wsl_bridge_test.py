@@ -51,6 +51,8 @@ with tempfile.TemporaryDirectory(prefix="nubols-wsl-") as temp:
         write_config(home / ".nubols" / "config.json", json.dumps(
             {"provider": "openai", "model": "mock-model", "url": "http://127.0.0.1:%d/v1/chat/completions" % model.server_port}))
     (linux / "project").mkdir()
+    (linux / ".nubols/agents").mkdir(exist_ok=True)
+    (linux / ".nubols/agents/there.md").write_text("---\nname: there\nicon: science\ncolor: orange\n---\n\nOnly in WSL.\n")
     (windows / "own").mkdir()
     tools.mkdir()
     starts = temp / "starts"
@@ -135,6 +137,12 @@ cd '%s' && exec env -u NUBOLS_WSL_RUNTIME -u NUBOLS_WSL_DISTRO HOME='%s' WSL_DIS
     check(listed["in-wsl"]["workspace_root"] == listed["plain"]["workspace_root"], "folders group in one list")
     check(any(e.get("run", {}).get("chat") == "in-wsl" for e in events if e["type"] == "run_status"), "its runs are followed")
 
+    # An agent only WSL has shows its own icon in the list.
+    check(request(main, "PUT", "/chat/in-wsl/agent", {"agent": "there"})[0] == 200, "an agent there")
+    looks = lambda: {key: rows()["in-wsl"].get(key) for key in ("agent", "agent_icon", "agent_color")}
+    wait(lambda: looks() == {"agent": "there", "agent_icon": "science", "agent_color": "orange"}, "the list names its icon: %s" % looks())
+    check("agent_icon" not in rows()["plain"], "none without an agent")
+
     # A session stays on its side.
     check(request(main, "PUT", "/chat/plain/cwd", {"path": folder})[0] == 409, "a session here cannot move into WSL")
     check(request(main, "PUT", "/chat/in-wsl/cwd", {"path": "C:\\Users"})[0] == 409, "nor one there out of it")
@@ -172,6 +180,7 @@ cd '%s' && exec env -u NUBOLS_WSL_RUNTIME -u NUBOLS_WSL_DISTRO HOME='%s' WSL_DIS
     wait(lambda: not (linux / ".nubols/runtime.json").exists(), "and then the one in WSL")
     third, main = attach()
     check(rows()["in-wsl"]["display_name"] == "There" and starts.read_text().split() == ["Ubuntu"], "the list is there with WSL asleep")
+    check(rows()["in-wsl"].get("agent_icon") == "science", "with its agent's icon")
     check("three" in json.dumps(request(main, "GET", "/chat/in-wsl")[1]) and len(starts.read_text().split()) == 2, "opening one wakes it")
     deleted = request(main, "DELETE", "/chat/in-wsl")
     check(deleted[0] in (200, 204) and "in-wsl" not in rows(), "deleting: %s %s" % (deleted, list(rows())))

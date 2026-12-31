@@ -121,6 +121,10 @@ ChatEntry build_chat_entry(const std::string& name, bool saved, bool transient, 
     entry.terminal = meta.terminal;
     entry.depth = entry.parent_chat.empty() ? 0 : 1;
 
+    if (agent) {
+        entry.agent_icon = agent->icon;
+        entry.agent_color = agent->color;
+    }
     if (agent && agent->hooks)
         entry.has_hooks = !agent->hooks->empty();
     else
@@ -288,6 +292,10 @@ static json chat_entry_json(const ChatEntry& chat, const std::map<std::string, R
     }
     if (!chat.agent.empty())
         entry["agent"] = chat.agent;
+    if (!chat.agent_icon.empty())
+        entry["agent_icon"] = chat.agent_icon;
+    if (!chat.agent_color.empty())
+        entry["agent_color"] = chat.agent_color;
     if (!chat.description.empty())
         entry["description"] = chat.description;
 
