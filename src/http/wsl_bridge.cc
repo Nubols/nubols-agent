@@ -265,7 +265,11 @@ struct Sessions {
     std::map<std::string, std::string> distro_of; // chat -> distribution
     std::map<std::string, json> rows;             // distribution -> its last list
     std::map<std::string, std::shared_ptr<Side>> sides;
+    // Reading the list of a distribution used outside this runtime.
     std::thread first_lists;
+    std::atomic<bool> listing{false};
+    bool stopped = false;
+    Clock::time_point retry_at{};
 };
 Sessions& sessions() {
     static Sessions* all = new Sessions; // outlives detached requests at exit
@@ -369,7 +373,7 @@ void name_folders(json& session, const std::string& distro, bool in_list) {
 }
 
 // Its current list, or the saved one while it sleeps or does not answer.
-json rows_of(const std::string& distro, const std::shared_ptr<Side>& side, bool wake = false) {
+json rows_of(const std::string& distro, const std::shared_ptr<Side>& side, bool wake = false, bool* read = nullptr) {
     auto& all = sessions();
     if (wake || side->up()) {
         try {
@@ -391,6 +395,8 @@ json rows_of(const std::string& distro, const std::shared_ptr<Side>& side, bool 
             all.rows[distro] = rows;
             if (before != rows)
                 save_locked(all);
+            if (read)
+                *read = true;
             return rows;
         } catch (const std::exception& error) {
             nebula::debug::write("wsl.list_failed", {{"distro", distro}, {"error", error.what()}});
@@ -797,6 +803,9 @@ void remember_setup(const std::string& directory) {
         for (const auto& [key, variable] : {std::pair{"users", "NUBOLS_WSL_USER"}, std::pair{"claude", "NUBOLS_WSL_CLAUDE"}})
             if (const char* value = std::getenv(variable); value && *value)
                 setup[key][distro] = value;
+        // Changes each time the app stops running there: its list may have grown.
+        if (const char* left = std::getenv("NUBOLS_WSL_LEFT"); left && *left)
+            setup["left"] = left;
     }
     if (setup != before)
         nebula::json_io::atomic_write_json(file, setup);
@@ -810,15 +819,31 @@ bool available() {
 void start() {
     if (!available())
         return;
-    const auto listed = text(nebula::json_io::load_object(setup_file()), "listed");
+    const json setup = nebula::json_io::load_object(setup_file());
+    const auto listed = text(setup, "listed"), left = text(setup, "left");
+    if (!valid_distro(listed))
+        return;
     auto& all = sessions();
     std::lock_guard<std::mutex> lock(all.mutex);
     load_locked(all);
-    if (!valid_distro(listed) || all.rows.count(listed) || all.first_lists.joinable())
+    if (all.stopped || all.listing || Clock::now() < all.retry_at || (all.rows.count(listed) && text(setup, "read") == left))
         return;
-    all.first_lists = std::thread([listed] {
-        if (!rows_of(listed, side_of(listed), true).empty()) // frontends read their list again
-            RunStatusBus::instance().publish({{"type", "chats_changed"}});
+    if (all.first_lists.joinable())
+        all.first_lists.join(); // it is done: `listing` is the last it sets
+    all.listing = true;
+    all.retry_at = Clock::now() + std::chrono::minutes(1);
+    all.first_lists = std::thread([&all, listed, left] {
+        bool read = false;
+        rows_of(listed, side_of(listed), true, &read);
+        if (read) {
+            json now = nebula::json_io::load_object(setup_file());
+            if (!now.empty()) {
+                now["read"] = left;
+                nebula::json_io::atomic_write_json(setup_file(), now);
+            }
+            RunStatusBus::instance().publish({{"type", "chats_changed"}}); // frontends read their list again
+        }
+        all.listing = false;
     });
 }
 
@@ -828,6 +853,7 @@ void stop() noexcept {
     std::thread first;
     {
         std::lock_guard<std::mutex> lock(all.mutex);
+        all.stopped = true;
         sides = all.sides;
         first = std::move(all.first_lists);
     }
@@ -907,6 +933,7 @@ bool pass_on(const httplib::Request& request, httplib::Response& response, bool 
 void add_chats(json& list, const char* key) {
     if (!available())
         return;
+    start(); // the app may have set WSL up since this runtime began
     for (const auto& [distro, side] : known_sides())
         for (auto& row : rows_of(distro, side))
             list[key].push_back(std::move(row));

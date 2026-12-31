@@ -35,7 +35,7 @@ void remember_setup(const std::string& nebula_dir);
 // Whether there is one, so WSL folders work.
 bool available();
 
-// Lists the sessions of a distribution that was in use and has no saved list.
+// Lists the sessions of the distribution the app used itself, once each time.
 void start();
 void stop() noexcept;
 

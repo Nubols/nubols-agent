@@ -181,6 +181,7 @@ cd '%s' && exec env -u NUBOLS_WSL_RUNTIME -u NUBOLS_WSL_DISTRO HOME='%s' WSL_DIS
     wait(lambda: not (linux / ".nubols/runtime.json").exists(), "and WSL's")
 
     # WSL that does not start says so.
+    working = (tools / "wsl.exe").read_text()
     (tools / "wsl.exe").write_text("#!/bin/sh\necho 'There is no distribution with that name.' >&2\nexit 1\n")
     last, main = attach()
     status, refused = request(main, "PUT", "/chat/other/cwd", {"path": folder})
@@ -193,7 +194,26 @@ cd '%s' && exec env -u NUBOLS_WSL_RUNTIME -u NUBOLS_WSL_DISTRO HOME='%s' WSL_DIS
     alone, main = attach(NUBOLS_WSL_RUNTIME="off")
     host = request(main, "GET", "/runtime/capabilities")[1]["host"]
     check("distributions" not in host and not any(row.get("wsl") for row in rows().values()), "only this side: %s" % host)
+    check((windows / ".nubols/wsl-sessions.json").read_text() == known, "what was listed is kept for later")
+
+    # WSL set up while this runtime runs, after a session was made there alone.
+    (tools / "wsl.exe").write_text(working)
+    there = subprocess.Popen([binary, "--local-runtime"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={**env, "HOME": str(linux), "WSL_DISTRO_NAME": "Ubuntu"}, cwd=linux)
+    own = json.loads(there.stdout.readline())
+    request(own, "POST", "/chat/made-there", {"message": "hello"}, raw=True)
+    there.stdin.close()
+    def join(left):
+        process, details = attach(NUBOLS_WSL_RUNTIME=binary, NUBOLS_WSL_DISTRO="Ubuntu", NUBOLS_WSL_LEFT=left)
+        check(details["port"] == main["port"], "it joins the running one")
+        return process
+    joined = join("1")
+    wait(lambda: "made-there" in rows(), "its sessions appear without a restart")
+    check(rows()["made-there"]["wsl"] == "Ubuntu", "as WSL's")
+    count = len(starts.read_text().split())
+    rows(), join("1").stdin.close(), rows()
+    check(len(starts.read_text().split()) == count, "read once")
+    joined.stdin.close()
     alone.stdin.close()
     wait(lambda: not (windows / ".nubols/runtime.json").exists(), "it ends")
-    check((windows / ".nubols/wsl-sessions.json").read_text() == known, "what was listed is kept for later")
+    wait(lambda: not (linux / ".nubols/runtime.json").exists(), "and WSL's")
 print("PASS")

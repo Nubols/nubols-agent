@@ -3,6 +3,8 @@
 #include "platform/fs.hpp"
 #include "platform/process.hpp"
 #include "runtime/paths.hpp"
+#include "util/json_io.hpp"
+#include <algorithm>
 #include <filesystem>
 
 #include <atomic>
@@ -41,8 +43,14 @@ static json host_json() {
     // Folders in these run in them (http/wsl_bridge.hpp).
     std::error_code ignored;
     if (std::filesystem::is_regular_file(nebula_root() / "wsl.json", ignored))
-        if (const auto names = nebula::platform::wsl_distributions(); !names.empty())
+        if (auto names = nebula::platform::wsl_distributions(); !names.empty()) {
+            // The one the app used before is the one plain Linux paths mean.
+            const std::string used = nebula::json_io::load_object((nebula_root() / "wsl.json").string()).value("listed", "");
+            std::stable_partition(names.begin(), names.end(), [&](const std::string& name) {
+                return name == used;
+            });
             host["distributions"] = names;
+        }
     return host;
 }
 

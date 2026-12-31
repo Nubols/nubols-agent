@@ -28,6 +28,7 @@ and sign-ins. Usage shows the Windows side only.
 | --- | --- |
 | `NUBOLS_WSL_RUNTIME` | Windows path of the Linux `nubols` to run in WSL; `off` runs everything on Windows and hides the sessions in WSL |
 | `NUBOLS_WSL_DISTRO` | A distribution whose sessions are listed from the start |
+| `NUBOLS_WSL_LEFT` | Any text; when it changes, that distribution's list is read again |
 | `NUBOLS_WSL_USER` | Its Linux user, if not the default one |
 | `NUBOLS_WSL_CLAUDE` | Its Claude CLI, if not the one on `PATH` |
 

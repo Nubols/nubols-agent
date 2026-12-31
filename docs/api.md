@@ -113,7 +113,7 @@ may differ between runtime versions. A feature set to `false` is explicitly not
 available in the running runtime. `host` says where commands run: `os` is
 `linux`, `macos` or `windows`, and `wsl` names the distribution inside WSL.
 On Windows, `distributions` lists those whose folders sessions can also use, the
-default one first; see [Windows and WSL](windows.md).
+one in use or the default one first; see [Windows and WSL](windows.md).
 
 A session that runs in one of them has `"wsl":"Ubuntu"` in lists and in its own
 answer, and its folders as Windows names them. Requests that name no session,
