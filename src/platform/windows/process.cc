@@ -3,35 +3,141 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
 #endif
-// windows.h first: shellapi.h depends on it.
+// winsock2.h before windows.h, and that before shellapi.h, which depends on it.
+#include <winsock2.h>
+
 #include <windows.h>
 
 #include <shellapi.h>
 
+#include "command_line.hpp"
+
 #include <csignal>
 #include <ctime>
+#include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
 namespace nebula::platform {
 
-// Not yet on Windows: terminals there keep a runtime of their own.
-long long spawn_detached(const std::vector<std::string>&, const std::string&, const std::string&) {
-    return -1;
+namespace {
+// Processes started here, to read how they ended.
+std::mutex g_detached_mutex;
+std::map<DWORD, HANDLE> g_detached;
+} // namespace
+
+long long spawn_detached(const std::vector<std::string>& argv, const std::string& cwd, const std::string& error_log) {
+    if (argv.empty())
+        return -1;
+    SECURITY_ATTRIBUTES inherited{};
+    inherited.nLength = sizeof(inherited);
+    inherited.bInheritHandle = TRUE;
+    constexpr DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    const HANDLE none =
+        CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, share, &inherited, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (none == INVALID_HANDLE_VALUE)
+        return -1;
+    const HANDLE errors = CreateFileW(utf8_to_wide(error_log).c_str(), FILE_APPEND_DATA | SYNCHRONIZE, share, &inherited, OPEN_ALWAYS,
+                                      FILE_ATTRIBUTE_NORMAL, nullptr);
+
+    // Only these two reach the new process: with another of this one's pipes
+    // open in it, whoever reads that pipe would never see it end.
+    HANDLE passed[] = {none, errors};
+    const SIZE_T count = errors == INVALID_HANDLE_VALUE ? 1 : 2;
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    std::vector<unsigned char> storage(size);
+    const auto attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+    PROCESS_INFORMATION started{};
+    BOOL created = FALSE;
+    if (InitializeProcThreadAttributeList(attributes, 1, 0, &size)) {
+        if (UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, passed, count * sizeof(HANDLE), nullptr,
+                                      nullptr)) {
+            STARTUPINFOEXW info{};
+            info.StartupInfo.cb = sizeof(info);
+            info.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            info.StartupInfo.hStdInput = none;
+            info.StartupInfo.hStdOutput = none;
+            info.StartupInfo.hStdError = count == 2 ? errors : none;
+            info.lpAttributeList = attributes;
+            const std::wstring program = utf8_to_wide(argv[0]);
+            const std::wstring directory = utf8_to_wide(cwd);
+            // A console of its own without a window: Ctrl+C in this one does not
+            // reach it, and the commands it runs open no windows either.
+            constexpr DWORD flags =
+                CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
+            // Out of a job that would end it with whoever started it, where that is allowed.
+            for (const DWORD job : {static_cast<DWORD>(CREATE_BREAKAWAY_FROM_JOB), DWORD{0}}) {
+                std::wstring command = build_command_line(argv);
+                created = CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, TRUE, flags | job, nullptr,
+                                         directory.empty() ? nullptr : directory.c_str(), &info.StartupInfo, &started);
+                if (created || GetLastError() != ERROR_ACCESS_DENIED)
+                    break;
+            }
+        }
+        DeleteProcThreadAttributeList(attributes);
+    }
+    CloseHandle(none);
+    if (errors != INVALID_HANDLE_VALUE)
+        CloseHandle(errors);
+    if (!created)
+        return -1;
+    CloseHandle(started.hThread);
+    std::lock_guard<std::mutex> lock(g_detached_mutex);
+    g_detached[started.dwProcessId] = started.hProcess;
+    return static_cast<long long>(started.dwProcessId);
 }
 
-long long hold_loopback_request(int, const std::string&) {
-    return -1;
+int detached_exit_status(long long pid) {
+    std::lock_guard<std::mutex> lock(g_detached_mutex);
+    const auto found = g_detached.find(static_cast<DWORD>(pid));
+    if (found == g_detached.end())
+        return 128;
+    if (WaitForSingleObject(found->second, 0) != WAIT_OBJECT_0)
+        return -1;
+    DWORD status = 128;
+    GetExitCodeProcess(found->second, &status);
+    CloseHandle(found->second);
+    g_detached.erase(found);
+    // A crash ends with a code above INT_MAX, which would read as still running.
+    return status > 255 ? 128 : static_cast<int>(status);
 }
 
-void release_held_request(long long) {}
+long long hold_loopback_request(int port, const std::string& request) {
+    static const bool ready = [] {
+        WSADATA data;
+        return WSAStartup(MAKEWORD(2, 2), &data) == 0;
+    }();
+    if (!ready)
+        return -1;
+    const SOCKET held = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, nullptr, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+    if (held == INVALID_SOCKET)
+        return -1;
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(static_cast<u_short>(port));
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    bool sent = connect(held, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0;
+    for (std::size_t done = 0; sent && done < request.size();) {
+        const int count = send(held, request.data() + done, static_cast<int>(request.size() - done), 0);
+        sent = count > 0;
+        done += sent ? static_cast<std::size_t>(count) : 0;
+    }
+    if (!sent) {
+        closesocket(held);
+        return -1;
+    }
+    return static_cast<long long>(held);
+}
+
+void release_held_request(long long handle) {
+    if (handle >= 0)
+        closesocket(static_cast<SOCKET>(handle));
+}
 
 bool shares_local_runtime() {
-    return false;
-}
-
-int detached_exit_status(long long) {
-    return 128;
+    return true;
 }
 
 namespace {
