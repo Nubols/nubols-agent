@@ -44,8 +44,13 @@ Measured on 2026-12-16 on one x86_64 machine (Linux under WSL 2, and Windows 11
 on the same host), from the v0.3.0 release build with a fresh home
 directory. Numbers vary with hardware; they are a footprint, not a benchmark.
 
-Benchmarks are coming in v0.4.1: task results on current state-of-the-art
-benchmarks, comparing Nubols with other agent harnesses across models.
+First benchmark results, still partial: on Terminal-Bench 4.1, Nubols 0.4.0 with
+Claude Opus 5.6 at Medium effort solved **19 of the 24 tasks run so far** (79%),
+with one attempt per task, for $1.66 per task at API list prices. The tasks run
+in random order; 62 of the benchmark's 66 are planned, as the other 4 need a GPU
+or more processors than the test machine has. With this few tasks the final
+score can differ by a lot. These are our own runs, not an official submission.
+The complete results, compared with another agent harness, are planned for v0.4.2.
 
 | Recorded Linux workload | Runtime memory / coverage |
 | --- | --- |

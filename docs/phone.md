@@ -4,7 +4,7 @@ Open the Nubols on your computer from your phone, wherever you are. The two talk
 over [Tailscale](https://tailscale.com), a private network between your own devices, so your
 chats never pass through Nubols Cloud.
 
-This needs Nubols Desktop newer than 0.4.0, and Tailscale on both devices.
+This needs Nubols Desktop 0.4.1 or newer, and Tailscale on both devices.
 
 ## Machines and remote controls
 

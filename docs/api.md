@@ -103,7 +103,7 @@ when the runtime can accept work.
 Authenticated runtime and protocol version discovery.
 
 ```json
-{"api_version":"1","name":"nubols","version":"0.4.0"}
+{"api_version":"1","name":"nubols","version":"0.4.1"}
 ```
 
 ### `GET /runtime/capabilities`
@@ -124,7 +124,7 @@ such as `/workspace/files`, `/models`, `/agents` or `/commands`, take
 ```json
 {
   "name":"nubols",
-  "version":"0.4.0",
+  "version":"0.4.1",
   "api_version":"1",
   "host":{"os":"linux","wsl":"Ubuntu"},
   "features":{
