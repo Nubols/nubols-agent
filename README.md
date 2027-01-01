@@ -50,7 +50,7 @@ with one attempt per task, for $1.66 per task at API list prices. The tasks run
 in random order; 62 of the benchmark's 66 are planned, as the other 4 need a GPU
 or more processors than the test machine has. With this few tasks the final
 score can differ by a lot. These are our own runs, not an official submission.
-The complete results, compared with another agent harness, are planned for v0.4.2.
+The complete results, compared with another agent harness, are planned for v0.4.3.
 
 | Recorded Linux workload | Runtime memory / coverage |
 | --- | --- |
