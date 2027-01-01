@@ -1,4 +1,5 @@
 #include "agent/runner.hpp"
+#include "config/config.hpp"
 #include "runtime/configuration/capabilities.hpp"
 #include "runtime/configuration/commands.hpp"
 #include "runtime/paths.hpp"
