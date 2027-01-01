@@ -81,8 +81,7 @@ sessions, or **Settings → Machines → Add machine**, adds the other one.
    device on the computer. There is no code to scan. For a computer that is not in your account,
    choose **Use a code instead**.
 
-**You have the desktop app and want to add Cloud:** log in during the welcome setup, or in
-**Settings → Machines → Nubols Cloud**.
+**You have the desktop app and want to add Cloud:** log in from **Settings → Machines → Nubols Cloud**.
 
 A green dot beside a name means it is online, a grey one that Nubols is still connecting, and a red
 one that it cannot be reached. A computer that is switched off turns red after about 10 seconds.
