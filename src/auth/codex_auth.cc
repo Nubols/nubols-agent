@@ -3,7 +3,6 @@
 #include "platform/loopback_port.hpp"
 #include "platform/tls.hpp"
 #include "remote/model_catalog.hpp"
-#include "remote/model_registry.hpp"
 #include "runtime/configuration/credential_store.hpp"
 #include "runtime/usage/plan_limits.hpp"
 #include "session/session.hpp"
@@ -12,6 +11,7 @@
 #include "runtime/execution/background_events.hpp"
 
 #include "util/crypto.hpp"
+#include "util/model_name.hpp"
 #include <memory>
 
 #include <algorithm>

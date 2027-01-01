@@ -1,5 +1,4 @@
 #include "cli/batch.hpp"
-#include "agent/provider_setup.hpp"
 #include "agent/subagent.hpp"
 #include "cli/batch_output.hpp"
 #include "config/agent_md.hpp"
@@ -18,6 +17,7 @@
 #include "tools/bash.hpp"
 #include "tools/builtins.hpp"
 #include "tools/terminals.hpp"
+#include "tui/provider_setup.hpp"
 #include "util/debug_log.hpp"
 #include <iomanip>
 

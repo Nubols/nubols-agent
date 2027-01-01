@@ -4,6 +4,7 @@
 
 #include "util/allocator.hpp"
 #include "util/json.hpp"
+#include "util/model_name.hpp"
 
 #include <curl/curl.h>
 
@@ -618,12 +619,6 @@ std::string remembered_model_name(const std::string& model) {
     ensure_names_loaded(state);
     // Names saved by earlier versions still have the dash.
     return clean_model_name(state.names.value(name_key(model), ""));
-}
-
-std::string clean_model_name(std::string name) {
-    if (name.rfind("GPT-", 0) == 0)
-        std::replace(name.begin() + 4, name.end(), '-', ' ');
-    return name;
 }
 
 int remembered_context_window(const std::string& provider, const std::string& model) {

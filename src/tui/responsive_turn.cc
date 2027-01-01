@@ -1,4 +1,3 @@
-#include "agent/provider_setup.hpp"
 #include "tui/app.hpp"
 #include "tui/background_view.hpp"
 #include "tui/chat.hpp"
@@ -10,6 +9,7 @@
 #include "tui/live_runs.hpp"
 #include "tui/live_screen.hpp"
 #include "tui/prompt_marker.hpp"
+#include "tui/provider_setup.hpp"
 #include "tui/runtime.hpp"
 #include "tui/selector.hpp"
 #include "tui/stream_pacer.hpp"

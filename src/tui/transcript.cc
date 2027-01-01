@@ -1,6 +1,6 @@
 #include "tui/transcript.hpp"
-#include "agent/provider_setup.hpp"
 #include "linenoise.h"
+#include "tui/provider_setup.hpp"
 
 #include "tui/colors.hpp"
 #include "tui/markdown.hpp"

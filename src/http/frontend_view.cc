@@ -15,6 +15,7 @@
 #include "session/session.hpp"
 #include "session/session_explain.hpp"
 #include "session/session_manager.hpp"
+#include "util/model_name.hpp"
 
 #include <algorithm>
 #include <cctype>
