@@ -765,7 +765,7 @@ class ClaudeCliSource final : public EventSource {
             auto line = session.process.next(200ms);
             if (!line) {
                 if (session.process.ended()) {
-                    push(Event::error_event("Claude Code stopped unexpectedly. Check its sign-in and version."));
+                    push(Event::error_event("Claude Code stopped unexpectedly. Run `claude update` in a terminal, check its sign-in, then try again."));
                     return Step::Failed;
                 }
                 if (std::chrono::steady_clock::now() - last_output > kQuietLimit) {
