@@ -271,6 +271,8 @@ ToolExecutionResult execute_tool_call(const PendingToolCall& call, json& message
             const auto path = std::filesystem::path(
                 resolve_tool_path(path_context, path_arg == call.args.end() ? "." : path_arg->get<std::string>()));
             const auto directory = call.name == "read_file" || call.name == "edit_file" ? path.parent_path() : path;
+            // A rule may have been edited while the model answered.
+            nebula::runtime::files_changed();
             nebula::runtime::observe_rule_directory(session_name, directory.string());
             if (const auto session = SessionManager::instance().get(session_name)) {
                 std::map<std::string, std::string> current_rules;
