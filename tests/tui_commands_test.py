@@ -153,7 +153,12 @@ with temporary_home('nubols-command-ui-') as directory:
         assert '\n\nDaily estimated API cost' in command('/usage costs')
         rows = [line for line in usage_text.splitlines() if re.match(r'^[A-Z][a-z]{2} \d{2}\s+',line)]
         assert len({re.search(r'(?:[0-9,]+|unknown)[* ]?$',line).end() for line in rows}) == 1, rows
-        assert all(line.index('  ',6) == 6 for line in rows), rows
+        # Days of last year, seen in January, also say their year.
+        this_year = time.localtime().tm_year
+        for age, line in zip(range(6, -1, -1), rows):
+            year = time.localtime(time.time() - age * 86400).tm_year
+            label = 6 if year == this_year else 10
+            assert line.index('  ', 6) == label and (label == 6 or line[6:10] == " '%02d" % (year % 100)), rows
         begin = len(output); tall = command('/usage 30d')
         chart = [line for line in tall.splitlines() if any(ch in line for ch in '▁▂▃▄▅▆▇█')]
         assert len(chart) == 2 and all(len(line) == 30 for line in chart), chart

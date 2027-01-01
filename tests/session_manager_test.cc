@@ -405,8 +405,6 @@ int main() {
     require(sessions.get("default-profile-live")->security_mode == SecurityMode::Default,
             "Default is a choice of its own, also with an agent in Sandbox");
     nebula::runtime::configure_security_mode("chosen-default", SecurityMode::Default);
-    require(!load_session_security_mode("chosen-default"), "with an agent in Default there is nothing to keep");
-    save_session_security_mode("chosen-default", SecurityMode::Default);
     require(load_session_security_mode("chosen-default") == SecurityMode::Default, "a chosen Default persists");
     save_session_security_mode("chosen-default", std::nullopt);
     require(!load_session_security_mode("chosen-default"), "and can be cleared");
@@ -416,6 +414,8 @@ int main() {
     std::ofstream(default_file) << "---\nmodel: profile-model\n---\n";
     default_profile.security_mode = SecurityMode::Default;
     sessions.refresh_agent_profile("Default", default_profile, true);
+    nebula::runtime::configure_security_mode("plain-default", SecurityMode::Default);
+    require(!load_session_security_mode("plain-default"), "with an agent in Default there is nothing to keep");
     require(sessions.get("default-profile-live")->security_mode == SecurityMode::Full,
             "profile refresh preserves an explicit session security mode");
 
