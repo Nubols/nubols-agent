@@ -78,6 +78,9 @@ CommandOutput run_command_capture(const SubprocessOptions& options, const std::s
 //   Windows: $NUBOLS_SHELL or pwsh.exe -> powershell.exe -NoProfile -Command <cmd>
 std::vector<std::string> shell_command_argv(const std::string& command);
 
+// The command line that runs one program in that shell and ends with its exit code.
+std::string shell_program_command(const std::vector<std::string>& argv);
+
 // Run an interactive command inheriting stdin/stdout/stderr (e.g. $EDITOR).
 // Returns exit code or -1 on failure.
 int run_interactive_command(const std::vector<std::string>& argv, const std::string& cwd = {});

@@ -310,6 +310,9 @@ std::unique_ptr<TerminalBackend> TerminalBackend::start(const TerminalLaunchSpec
 
     STARTUPINFOEXW si{};
     si.StartupInfo.cb = sizeof(si);
+    // Without this, a program started by a runtime whose own output goes to a log
+    // inherits that log, and the terminal stays empty.
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     si.lpAttributeList = attr_list;
 
     std::wstring cmdline = build_command_line(interactive_shell_argv(spec));

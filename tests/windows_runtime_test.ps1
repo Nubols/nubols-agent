@@ -14,6 +14,7 @@ function Attach {
     $info.UseShellExecute = $false; $info.CreateNoWindow = $true
     $info.RedirectStandardInput = $true; $info.RedirectStandardOutput = $true; $info.WorkingDirectory = $root
     $info.EnvironmentVariables['NUBOLS_DIR'] = $state
+    $info.EnvironmentVariables['NUBOLS_CLAUDE_CODE'] = Join-Path $root "it's claude.cmd"
     if ($Outside) { $info.EnvironmentVariables['NUBOLS_START_OUTSIDE'] = '1' }
     $info.EnvironmentVariables['NUBOLS_SHARED_RUNTIME_IDLE_SECONDS'] = '2'
     $info.EnvironmentVariables['NUBOLS_MODELS_PREFETCH'] = '0'; $info.EnvironmentVariables['NUBOLS_MODELS_FETCH'] = '0'
@@ -37,6 +38,8 @@ try {
     New-Item -ItemType Directory -Force $state | Out-Null
     $exe = Join-Path $root 'nubols.exe'; Copy-Item $Binary $exe
     '{"provider":"mock","model":"mock-model","url":"http://127.0.0.1:1"}' | Set-Content -Encoding ascii (Join-Path $state 'config.json')
+    $claude = Join-Path $root "it's claude.cmd"
+    "@echo off`r`nif `"%2`"==`"status`" echo {`"loggedIn`":false}& exit /b 1`r`necho signing in with %1 %2`r`nexit /b 7" | Set-Content -Encoding ascii $claude
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $first = Attach; $endpoint = Details $first
     Write-Output "     first start: $($watch.ElapsedMilliseconds) ms"
@@ -52,6 +55,15 @@ try {
     Check $refused 'it refuses requests without its token'
     $name = Ask $endpoint GET '/runtime/capabilities'; Check ($name.name -eq 'nubols') 'it answers with it'
     $where = Ask $endpoint PUT '/chat/windows-test/cwd' @{ path = $root }; Check $where.ok 'a session opens a Windows folder'
+    $login = Ask $endpoint POST '/auth/claude' @{ rows = 24; columns = 80; term = 'xterm-256color' }
+    $shown = ''
+    try {
+        $reply = Invoke-WebRequest "http://127.0.0.1:$($endpoint.port)/chat/$([Uri]::EscapeDataString($login.chat))/terminals/$([Uri]::EscapeDataString($login.terminal))/stream" -Headers @{ Authorization = "Bearer $($endpoint.token)" } -TimeoutSec 20 -UseBasicParsing
+        $shown = if ($reply.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($reply.Content) } else { $reply.Content }
+    } catch { $shown = "$_" }
+    $bytes = [regex]::Matches($shown, '"data":"([^"]*)"') | ForEach-Object { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_.Groups[1].Value)) }
+    Check ((-join $bytes) -match 'signing in with auth login') "a provider's sign-in runs and shows its output"
+    Check ($shown -match '"exit_code":7') 'and ends with its own exit code'
     $first.Process.Kill(); $others[0].Process.Kill(); Start-Sleep 4
     Check (Alive $runtime) 'it stays while another frontend uses it, whoever started it'
     $others[1].Process.StandardInput.Close(); $others[2].Process.StandardInput.Close()

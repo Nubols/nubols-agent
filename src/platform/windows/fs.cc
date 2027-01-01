@@ -271,7 +271,13 @@ std::string find_program(const std::string& name) {
         if (!dir.empty() && usable(fs::path(dir) / (name + ".exe")))
             return (fs::path(dir) / (name + ".exe")).string();
     const fs::path local = fs::path(home_dir()) / ".local/bin" / (name + ".exe");
-    return usable(local) ? local.string() : "";
+    if (usable(local))
+        return local.string();
+    // Some installers, such as Antigravity's, use a folder of their own. PATH
+    // has it only in programs started after the installation.
+    const char* data = std::getenv("LOCALAPPDATA");
+    const fs::path own = data && *data ? fs::path(data) / name / "bin" / (name + ".exe") : fs::path();
+    return !own.empty() && usable(own) ? own.string() : "";
 }
 
 bool stat_file_stamp(const std::string& path, FileStamp& out) {

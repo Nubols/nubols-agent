@@ -1,4 +1,5 @@
 #include "runtime/execution/shell_command.hpp"
+#include "platform/subprocess.hpp"
 #include "remote/antigravity_source.hpp"
 #include "remote/claude_cli_source.hpp"
 #include "runtime/execution/process_state.hpp"
@@ -223,12 +224,9 @@ std::shared_ptr<ShellRun> start_claude_login(const ShellRequest& request, std::s
         *error = "Claude Code cannot sign in here (" + status + ")";
         return nullptr;
     }
-    std::string executable = "'";
-    for (const char c : claude_cli_executable())
-        executable += c == '\'' ? std::string("'\\''") : std::string(1, c);
     TerminalSpec spec;
     spec.chat = "~auth";
-    spec.command = "exec " + executable + "' auth login";
+    spec.command = nebula::platform::shell_program_command({claude_cli_executable(), "auth", "login"});
     spec.working_directory = nebula_workspace_root();
     spec.security_mode = SecurityMode::Full; // the user's own sign-in
     spec.notify = false;
@@ -271,12 +269,9 @@ std::shared_ptr<ShellRun> start_antigravity_login(const ShellRequest& request, s
         *error = "Antigravity cannot sign in here (" + status + ")";
         return nullptr;
     }
-    std::string executable = "'";
-    for (const char c : antigravity_executable())
-        executable += c == '\'' ? std::string("'\\''") : std::string(1, c);
     TerminalSpec spec;
     spec.chat = "~auth";
-    spec.command = "exec " + executable + "' acp --login";
+    spec.command = nebula::platform::shell_program_command({antigravity_executable(), "acp", "--login"});
     spec.working_directory = nebula_workspace_root();
     spec.security_mode = SecurityMode::Full; // the user's own sign-in
     spec.notify = false;

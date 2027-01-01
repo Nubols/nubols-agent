@@ -446,6 +446,17 @@ std::vector<std::string> shell_command_argv(const std::string& command) {
     return {has_pwsh ? "pwsh.exe" : "powershell.exe", "-NoProfile", "-Command", command};
 }
 
+std::string shell_program_command(const std::vector<std::string>& argv) {
+    std::string command = "&"; // PowerShell has no exec
+    for (const auto& argument : argv) {
+        command += " '";
+        for (const char c : argument)
+            command += c == '\'' ? std::string("''") : std::string(1, c);
+        command += '\'';
+    }
+    return command + "; exit $LASTEXITCODE";
+}
+
 int run_interactive_command(const std::vector<std::string>& argv, const std::string& cwd) {
     SubprocessOptions opts;
     opts.argv = argv;

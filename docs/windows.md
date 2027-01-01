@@ -27,7 +27,7 @@ inside a WSL distribution.
   limits, such as asking on the computer first, hold in WSL sessions too.
 
 Some things stay apart: Claude Code and Antigravity sign in with their own
-programs on each side, and the record used to undo file changes stays where they
+programs on each side, so install and sign in to them on each side you use them, and the record used to undo file changes stays where they
 were made. Sessions in WSL save to the Windows disk, which adds about a tenth
 of a second to each message.
 
