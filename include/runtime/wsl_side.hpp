@@ -39,6 +39,8 @@ struct Setup {
     std::string mode;    // "folder", "windows" or "wsl"
     std::string distro;  // of the mode "wsl"
     std::map<std::string, std::string> users, claude;
+    // The user's Claude CLI in `distro`, when it is not where it is looked for.
+    std::string claude_in(const std::string& distro) const;
 };
 Setup setup();
 void remember_setup(const std::string& nubols_dir);
@@ -57,5 +59,18 @@ struct Launch {
 };
 // How to start a program here, or on the other side when only that has it.
 Launch launch(std::vector<std::string> argv, const std::string& cwd, std::map<std::string, std::string> env);
+
+// For the side in WSL: Claude Code on Windows, for when WSL has none. Empty
+// without it, and where everything runs in WSL.
+std::string windows_claude();
+// A program of Windows, started from WSL, sees only the variables named for it.
+bool windows_program(const std::string& executable);
+void share(std::map<std::string, std::string>& env);
+
+// For the side on Windows: where each distribution in use has these programs.
+struct Found {
+    std::string distro, claude, antigravity, error;
+};
+std::optional<Found> look_in_wsl();
 
 } // namespace nebula::runtime::wsl

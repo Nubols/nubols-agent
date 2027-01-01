@@ -13,6 +13,7 @@
 #include "runtime/paths.hpp"
 #include "runtime/runtime_info.hpp"
 #include "runtime/usage/plan_limits.hpp"
+#include "runtime/wsl_side.hpp"
 #include "security/security_mode.hpp"
 #include "session/session_manager.hpp"
 
@@ -902,7 +903,10 @@ private:
     bool begin_turn() {
         const std::string exe = executable_path();
         if (exe.empty()) {
-            pending_.push_back(Event::setup_error_event("Antigravity CLI (agy) is not installed."));
+            pending_.push_back(Event::setup_error_event(
+                nebula::runtime::wsl::joined()
+                    ? "Antigravity runs commands itself, so a folder in WSL needs its CLI (agy) installed in WSL."
+                    : "Antigravity CLI (agy) is not installed."));
             return false;
         }
         const auto* ctx = current_run_context();

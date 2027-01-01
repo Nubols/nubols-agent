@@ -4,6 +4,7 @@
 #include "platform/fs.hpp"
 #include "platform/process.hpp"
 #include "platform/subprocess.hpp"
+#include "remote/claude_cli_source.hpp"
 #include "runtime/execution/run_registry.hpp"
 #include "runtime/execution/run_status_bus.hpp"
 #include "runtime/execution/task_supervisor.hpp"
@@ -69,7 +70,8 @@ fi
 cd "$HOME"
 state="$HOME/.local/state/nubols/$(printf %s "$5" | cksum | cut -d" " -f1)"
 mkdir -p -- "$state"
-exec env NUBOLS_CLAUDE_CODE="$2" NUBOLS_HTTP_ALLOWED_ORIGINS="$3" NUBOLS_WSL_SIDE="$4" NUBOLS_DIR="$(wslpath -u "$5")" \
+test -z "${7:-}" || export NUBOLS_ANTIGRAVITY_CLI="$7"
+exec env NUBOLS_CLAUDE_CODE="$2" NUBOLS_WINDOWS_HOME="${8:-}" NUBOLS_WINDOWS_CLAUDE="${9:-}" NUBOLS_HTTP_ALLOWED_ORIGINS="$3" NUBOLS_WSL_SIDE="$4" NUBOLS_DIR="$(wslpath -u "$5")" \
   NUBOLS_WORKSPACE_ROOT="$(wslpath -u "$6")" NUBOLS_STATE_DIR="$state" "$target" --local-runtime)sh";
 
 std::string text(const json& object, const char* key) {
@@ -186,10 +188,11 @@ private:
         if (const auto user = setup.users.find(distro_); user != setup.users.end())
             options.argv.insert(options.argv.end(), {"--user", user->second});
         const char* origins = std::getenv("NUBOLS_HTTP_ALLOWED_ORIGINS");
-        const auto claude = setup.claude.find(distro_);
-        options.argv.insert(options.argv.end(), {"--cd", "~", "--exec", "sh", "-c", kJoin, "nubols-wsl", program,
-                                                 claude == setup.claude.end() ? "" : claude->second, origins ? origins : "", distro_,
-                                                 nebula_dir(), nebula_workspace_root()});
+        const char* antigravity = std::getenv("NUBOLS_WSL_ANTIGRAVITY");
+        options.argv.insert(options.argv.end(),
+                            {"--cd", "~", "--exec", "sh", "-c", kJoin, "nubols-wsl", program, setup.claude_in(distro_),
+                             origins ? origins : "", distro_, nebula_dir(), nebula_workspace_root(), antigravity ? antigravity : "",
+                             nebula::platform::home_dir(), claude_cli_executable()});
         options.env["WSL_UTF8"] = "1";
         options.stdin_pipe = options.stdout_pipe = options.stderr_pipe = true;
         std::string error;
@@ -687,7 +690,7 @@ bool pass_on(const httplib::Request& request, httplib::Response& response, bool 
     const std::string chat = chat_in(request.path);
     std::string distro;
     if (!chat.empty()) {
-        distro = distro_of(chat);
+        distro = chat == "~auth" ? side::place("") : distro_of(chat); // the terminal of a provider's sign-in
         if (request.method == "PUT" && request.path == "/chat/" + chat + "/cwd")
             if (const auto path = text(json::parse(request.body, nullptr, false), "path"); !path.empty()) {
                 // The new folder decides, once nothing runs where it was.
@@ -730,7 +733,9 @@ bool pass_on(const httplib::Request& request, httplib::Response& response, bool 
         }
     } else if (request.path == "/files/upload") {
         distro = side::place(request.get_param_value("cwd"));
-    } else if (request.method == "POST" && request.path == "/chats/transient") {
+    } else if ((request.method == "POST" && request.path == "/chats/transient") || request.path == "/auth/claude" ||
+               request.path == "/auth/antigravity" || request.path == "/models") {
+        // Where everything runs in WSL, so do the providers' own programs.
         distro = side::place("");
     } else if (request.method == "POST" && request.path.rfind("/runs/", 0) == 0) {
         for (const auto& [name, there] : known_sides())

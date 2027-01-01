@@ -72,7 +72,9 @@ cd '%s' && exec env -u NUBOLS_WSL_RUNTIME -u NUBOLS_WSL_DISTRO HOME='%s' WSL_DIS
     for tool in tools.iterdir():
         tool.chmod(0o755)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("NUBOLS_", "WSL"))}
-    env.update(HOME=str(windows), PATH=str(tools) + ":" + env["PATH"], NUBOLS_SHARED_RUNTIME_IDLE_SECONDS="2",
+    # Without the Claude Code of whoever runs this.
+    plain = [part for part in env["PATH"].split(":") if part and not (Path(part) / "claude").exists() and not (Path(part) / "agy").exists()]
+    env.update(HOME=str(windows), PATH=":".join([str(tools), *plain]), NUBOLS_SHARED_RUNTIME_IDLE_SECONDS="2",
                NUBOLS_MODELS_PREFETCH="0", NUBOLS_MODELS_FETCH="0", OPENAI_API_KEY="test")
 
     def attach(**extra):
@@ -222,10 +224,42 @@ cd '%s' && exec env -u NUBOLS_WSL_RUNTIME -u NUBOLS_WSL_DISTRO HOME='%s' WSL_DIS
         process, details = attach(NUBOLS_WSL_RUNTIME=binary, NUBOLS_WSL_MODE=mode, **extra)
         return process, details
     everything = {"in-wsl", "plain"}
+    # Claude Code on Windows serves folders in WSL while WSL has none.
+    def put_claude(path, signed_in):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/sh\necho '%s'\n" % json.dumps({"loggedIn": signed_in, "authMethod": "claude.ai"}))
+        path.chmod(0o755)
+
+    def claude(**params):
+        query = "&".join("%s=%s" % item for item in {"refresh": "1", **params}.items())
+        return request(main, "GET", "/auth/claude?" + query)[1]["status"]
+
+    def doctor(**extra):
+        answer = subprocess.run([binary, "doctor", "--output", "json"], env={**env, **extra}, cwd=temp, capture_output=True, text=True, timeout=60)
+        return {item["name"]: item["detail"] for item in json.loads(answer.stdout)["checks"]}
+
+    both, main = with_mode("folder", NUBOLS_WSL_DISTRO="Ubuntu")
+    put_claude(windows / ".local/bin/claude.exe", False)
+    check(claude(wsl="Ubuntu") == "signed_out", "WSL uses the one on Windows")
+    found = doctor()
+    check(found["Claude Code (WSL)"].startswith("Ubuntu: not installed"), "doctor says WSL has none: %s" % found)
+    put_claude(linux / ".local/bin/claude", True)
+    check(claude(wsl="Ubuntu") == "connected", "its own goes first")
+    check(doctor()["Claude Code (WSL)"] == "Ubuntu: " + str(linux / ".local/bin/claude"), "doctor shows where")
+    put_claude(temp / "elsewhere/agy", True)
+    check(doctor(NUBOLS_WSL_ANTIGRAVITY=str(temp / "elsewhere/agy"))["Antigravity (WSL)"] == "Ubuntu: " + str(temp / "elsewhere/agy"),
+          "a path the user set counts")
+    (linux / ".local/bin/claude").unlink()
+    both.stdin.close()
+    wait(lambda: not (windows / ".nubols/runtime.json").exists(), "it ends")
+
     alone, main = with_mode("windows")
     check(set(rows()) == everything and not any(row.get("wsl") for row in rows().values()), "always Windows lists all, here: %s" % rows())
     check("shared" in names("") and rows()["in-wsl"]["agent_icon"] == "science", "with their agents")
     running, joined = with_mode("wsl", NUBOLS_WSL_DISTRO="Ubuntu")
+    check(claude() == "missing", "always WSL uses only the Claude Code there: " + claude())
+    put_claude(linux / ".local/bin/claude", True)
+    check(claude() == "connected", "and its provider page asks there")
     check(joined["port"] == main["port"], "a running runtime learns of the change")
     check(set(rows()) == everything and all(row.get("wsl") == "Ubuntu" for row in rows().values()), "always WSL lists all, there: %s" % rows())
     check(rows()["plain"]["cwd"] == str(windows / "own"), "in the same folders: %s" % rows()["plain"]["cwd"])

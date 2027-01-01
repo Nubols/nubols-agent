@@ -72,7 +72,8 @@ one of Claude Code's other supported authentication methods. In Nubols, use
 a model from the Claude Code catalog. The TUI and Desktop show resolved model
 IDs when Claude Code provides them. Older CLIs can fall back to model aliases.
 Access depends on your Claude configuration. Set `NUBOLS_CLAUDE_CODE`
-to an executable path if Nubols cannot find the binary.
+to an executable path if Nubols cannot find the binary. On Windows, sessions in
+WSL can use the same installation; see [Windows and WSL](windows.md).
 
 In Cloud, the same provider card offers **Install Claude Code** and **Sign in**.
 Setup runs the official CLI in your workspace's authenticated Console. Open the

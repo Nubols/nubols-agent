@@ -11,6 +11,7 @@
 #include "runtime/execution/run_context.hpp"
 #include "runtime/input_images.hpp"
 #include "runtime/runtime_info.hpp"
+#include "runtime/wsl_side.hpp"
 #include "session/session_manager.hpp"
 #include "util/debug_log.hpp"
 
@@ -48,7 +49,8 @@ std::string executable_path() {
         std::error_code error;
         return std::filesystem::is_regular_file(override, error) ? override : "";
     }
-    return nebula::platform::find_program("claude");
+    const auto own = nebula::platform::find_program("claude");
+    return own.empty() ? nebula::runtime::wsl::windows_claude() : own;
 }
 
 Connection connection(const std::atomic<bool>* stop_flag = nullptr) {
@@ -566,6 +568,7 @@ class ClaudeCliSource final : public EventSource {
                 session->tools[short_tool_name(tool.value("name", ""))] = tool.value("name", "");
 
         const bool offered = !session->tools.empty();
+        const bool on_windows = nebula::runtime::wsl::windows_program(status.executable);
         std::vector<std::string> args = {status.executable,
                                          "--output-format",
                                          "stream-json",
@@ -590,13 +593,13 @@ class ClaudeCliSource final : public EventSource {
                                          "",
                                          "--no-session-persistence",
                                          "--system-prompt-file",
-                                         session->prompt_path};
+                                         on_windows ? nebula::runtime::wsl::saved_path(session->prompt_path) : session->prompt_path};
         if (!model.empty() && model.front() != '-')
             args.insert(args.end(), {"--model", model});
         if (effort == "low" || effort == "medium" || effort == "high" || effort == "xhigh" || effort == "max")
             args.insert(args.end(), {"--effort", effort});
         // Claude Code features that duplicate Nubols' stay off; Nubols' win.
-        const std::map<std::string, std::string> isolation = {
+        std::map<std::string, std::string> isolation = {
             {"CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"},
             {"CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"},
             {"DISABLE_AUTO_COMPACT", "1"},
@@ -610,6 +613,8 @@ class ClaudeCliSource final : public EventSource {
         // (held calls can wait on approvals and long commands).
         const std::vector<std::string> unset = {"CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_EFFORT_LEVEL", "MCP_TOOL_TIMEOUT",
                                                 "CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK"};
+        if (on_windows)
+            nebula::runtime::wsl::share(isolation);
         if (!session->process.start(std::move(args), directory, isolation, unset)) {
             error = "Could not start Claude Code.";
             return nullptr;
@@ -765,7 +770,8 @@ class ClaudeCliSource final : public EventSource {
             auto line = session.process.next(200ms);
             if (!line) {
                 if (session.process.ended()) {
-                    push(Event::error_event("Claude Code stopped unexpectedly. Run `claude update` in a terminal, check its sign-in, then try again."));
+                    push(Event::error_event(
+                        "Claude Code stopped unexpectedly. Run `claude update` in a terminal, check its sign-in, then try again."));
                     return Step::Failed;
                 }
                 if (std::chrono::steady_clock::now() - last_output > kQuietLimit) {

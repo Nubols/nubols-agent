@@ -224,6 +224,8 @@ std::string look_up(const std::string& program, const std::vector<std::string>& 
     known[program] = {found, now};
     return found;
 }
+} // namespace
+
 // The names of these variables, for Windows and WSL to pass them to each other.
 void share(std::map<std::string, std::string>& env) {
     std::string names = env_value("WSLENV");
@@ -232,7 +234,65 @@ void share(std::map<std::string, std::string>& env) {
     if (!env.empty())
         env["WSLENV"] = names;
 }
-} // namespace
+
+std::string Setup::claude_in(const std::string& distro) const {
+    const auto saved = claude.find(distro);
+    return saved != claude.end() ? saved->second : env_value("NUBOLS_WSL_CLAUDE");
+}
+
+bool windows_program(const std::string& executable) {
+    const std::string name = lowered(executable);
+    return joined() && name.size() > 4 && name.compare(name.size() - 4, 4, ".exe") == 0;
+}
+
+std::string windows_claude() {
+    const std::string home = own_path(env_value("NUBOLS_WINDOWS_HOME"));
+    // Read here each time: the mode can change while this side runs.
+    if (!joined() || home.empty() || text(nebula::json_io::load_object((nebula_root() / "wsl.json").string()), "mode") == "wsl")
+        return "";
+    std::error_code ignored;
+    for (const auto& path : {own_path(env_value("NUBOLS_WINDOWS_CLAUDE")), home + "/.local/bin/claude.exe"})
+        if (windows_program(path) && std::filesystem::is_regular_file(path, ignored))
+            return path;
+    const auto found =
+        own_path(look_up("claude.exe", {"/mnt/c/Windows/System32/cmd.exe", "/d", "/c", "where", "claude.exe"}, "/mnt/c"));
+    return windows_program(found) ? found : "";
+}
+
+std::optional<Found> look_in_wsl() {
+    const Setup now = setup();
+    const auto known = distributions();
+    Found found{!now.distro.empty() ? now.distro : known.empty() ? "" : known.front(), "", "", ""};
+    if (now.program.empty() || now.mode == "windows" || found.distro.empty())
+        return std::nullopt;
+    nebula::platform::SubprocessOptions options;
+    options.argv = {"wsl.exe", "--distribution", found.distro};
+    if (const auto user = now.users.find(found.distro); user != now.users.end())
+        options.argv.insert(options.argv.end(), {"--user", user->second});
+    // As the runtime there looks: what the user set, PATH, then ~/.local/bin.
+    options.argv.insert(options.argv.end(),
+                        {"--cd", "~", "--exec", "sh", "-c",
+                         "look() { if test -n \"$2\"; then test -f \"$2\" && echo \"$1=$2\"; return; fi\n"
+                         "p=$(command -v -- \"$1\") || p=$HOME/.local/bin/$1; test -f \"$p\" && echo \"$1=$p\"; }\n"
+                         "look claude \"$1\"; look agy \"$2\"; echo done=",
+                         "nubols", now.claude_in(found.distro), env_value("NUBOLS_WSL_ANTIGRAVITY")});
+    options.env["WSL_UTF8"] = "1";
+    options.stderr_null = true;
+    const auto result = nebula::platform::run_command_capture(options, "", 20000);
+    std::istringstream lines(result.stdout_data);
+    bool answered = false;
+    for (std::string line; std::getline(lines, line);) {
+        line = first_line(line);
+        if (line.rfind("claude=", 0) == 0)
+            found.claude = line.substr(7);
+        else if (line.rfind("agy=", 0) == 0)
+            found.antigravity = line.substr(4);
+        answered = answered || line == "done=";
+    }
+    if (!answered)
+        found.error = "WSL did not answer";
+    return found;
+}
 
 Launch launch(std::vector<std::string> argv, const std::string& cwd, std::map<std::string, std::string> env) {
     if (argv.empty())

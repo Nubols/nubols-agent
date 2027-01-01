@@ -26,9 +26,14 @@ inside a WSL distribution.
 - Phones and other machines connect to the Windows runtime only. A phone's
   limits, such as asking on the computer first, hold in WSL sessions too.
 
-Some things stay apart: Claude Code and Antigravity sign in with their own
-programs on each side, so install and sign in to them on each side you use them, and the record used to undo file changes stays where they
-were made. Sessions in WSL save to the Windows disk, which adds about a tenth
+Claude Code works from either side. A session in WSL uses the one installed
+there or, without one, the one on Windows, so installing and signing in on
+Windows is enough. With everything in WSL, only the one in WSL is used.
+Antigravity runs commands itself, so folders in WSL need its CLI installed and
+signed in inside WSL. `nubols doctor` on Windows shows where each one is.
+
+The record used to undo file changes stays on the side where they were made.
+Sessions in WSL save to the Windows disk, which adds about a tenth
 of a second to each message.
 
 `nubols` started by hand in a WSL terminal still uses the `~/.nubols` there.
@@ -42,6 +47,8 @@ of a second to each message.
 | `NUBOLS_WSL_DISTRO` | The distribution for `wsl` mode, and for MCP servers that need Linux |
 | `NUBOLS_WSL_USER` | Its Linux user, if not the default one |
 | `NUBOLS_WSL_CLAUDE` | Its Claude CLI, if not the one on `PATH` |
+| `NUBOLS_WSL_ANTIGRAVITY` | Its Antigravity CLI (`agy`), if not the one on `PATH` |
+| `NUBOLS_CLAUDE_CODE`, `NUBOLS_ANTIGRAVITY_CLI` | The same for the ones on Windows |
 
 They are remembered in `wsl.json` in the Nubols folder. The runtime in WSL keeps
 its address and logs in `~/.local/state/nubols`.

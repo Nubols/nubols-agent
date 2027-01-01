@@ -16,6 +16,7 @@
 #include "remote/provider_discovery.hpp"
 #include "runtime/paths.hpp"
 #include "runtime/runtime_info.hpp"
+#include "runtime/wsl_side.hpp"
 #include "session/session.hpp"
 #include "util/json_io.hpp"
 
@@ -100,6 +101,9 @@ std::vector<DoctorCheck> run_doctor_checks() {
     auto claude = std::async(std::launch::async, [] {
         return claude_cli_status();
     });
+    auto in_wsl = std::async(std::launch::async, [] {
+        return nebula::runtime::wsl::look_in_wsl();
+    });
     auto antigravity = std::async(std::launch::async, [] {
         return antigravity_status();
     });
@@ -179,7 +183,7 @@ std::vector<DoctorCheck> run_doctor_checks() {
     const bool claude_ready = claude_state == "connected";
     add("Providers", "Claude Code", claude_ready ? "ok" : (active_provider == "claude-agent" ? "fail" : "off"),
         claude_ready                   ? "connected (" + claude_cli_executable() + ")"
-        : claude_state == "signed_out" ? "installed but not signed in; run /auth claude"
+        : claude_state == "signed_out" ? "installed but not signed in; run /auth claude (" + claude_cli_executable() + ")"
                                        : "claude CLI not found on PATH");
     provider_ready.push_back({"claude-agent", claude_ready});
 
@@ -188,9 +192,24 @@ std::vector<DoctorCheck> run_doctor_checks() {
     const bool agy_ready = agy_state == "connected";
     add("Providers", "Antigravity", agy_ready ? "ok" : (active_provider == "antigravity" ? "fail" : "off"),
         agy_ready                   ? "connected (" + antigravity_executable() + ")"
-        : agy_state == "signed_out" ? "installed but not signed in; run /auth antigravity"
+        : agy_state == "signed_out" ? "installed but not signed in; run /auth antigravity (" + antigravity_executable() + ")"
                                     : "agy CLI not found on PATH");
     provider_ready.push_back({"antigravity", agy_ready});
+
+    // Folders in WSL use the programs there.
+    if (const auto found = in_wsl.get()) {
+        const std::string where = found->distro + ": ";
+        const bool only_wsl = nebula::runtime::wsl::setup().mode == "wsl";
+        add("Providers", "Claude Code (WSL)", found->claude.empty() ? "off" : "ok",
+            where + (!found->error.empty()                         ? found->error
+                     : !found->claude.empty()                      ? found->claude
+                     : only_wsl || claude_cli_executable().empty() ? "not installed"
+                                                                   : "not installed; folders there use the one on Windows"));
+        add("Providers", "Antigravity (WSL)", found->antigravity.empty() ? "off" : "ok",
+            where + (!found->error.empty()         ? found->error
+                     : !found->antigravity.empty() ? found->antigravity
+                                                   : "not installed; folders there need it"));
+    }
 
     credential("opencode-go", "OpenCode Go", "run /auth opencode or set NUBOLS_OPENCODE_GO_API_KEY");
     if (opencode.valid()) {
